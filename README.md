@@ -7,9 +7,6 @@ Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The current release is **2.4.3**.
 
-Implementation details, validation history, and the TokenX comparison ledger live
-in [FEATURE_UPDATES.md](FEATURE_UPDATES.md).
-
 <p align="center">
   <img src="assets/light.png?v=2.4.0" width="380" alt="Kobashi — light mode">
   &nbsp;&nbsp;

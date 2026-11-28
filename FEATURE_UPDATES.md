@@ -264,7 +264,8 @@ macOS/Windows 安装包已通过 `v2.4.3` 正式发布。这里的
   台账覆盖，因此首页压缩为下载、安装、快速使用、能力摘要和构建入口；保留明暗主题
   截图。删除旧 RAR 解压及 “cannot open” 故障段，macOS 首次打开改为对可信 GitHub
   下载执行一次 `sudo xattr -dr com.apple.quarantine /Applications/Kobashi.app`，并明确
-  该命令只移除此 App 的 quarantine，不全局关闭 Gatekeeper。
+  该命令只移除此 App 的 quarantine，不全局关闭 Gatekeeper。README 不再展示
+  TokenX 文案或内部能力台账链接；`FEATURE_UPDATES.md` 文件及其历史完整保留。
 - **验证与发布状态：** 核对 README 中下载链接、截图路径、命令及当前 v2.4.3 能力
   摘要；同时移除 GitHub v2.4.0 Release 正文中会触发账号提及的 `@demo`，截图文件
   保持不变。未修改程序源码、未重新构建安装包、未产生新版本发布。
