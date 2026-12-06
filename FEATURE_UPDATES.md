@@ -317,7 +317,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-013 · macOS 状态栏品牌与 Bridge 状态菜单
 
-- **状态：原生 3.0.0 源码已具备。** macOS
+- **状态：已随 v3.0.0 正式发布。** macOS
   状态栏使用可随菜单栏明暗和选中状态自适应的 Kobashi `<` 品牌标记，不再使用字母 `K`。
 - 下拉菜单固定显示 Claude、Codex、Grok 三项，去掉 `Bridge` 后缀。启用项使用正常菜单色，
   暂停项保持可点击并以灰色显示；点击复用现有 toggle API，状态来自既有刷新与开关响应。
@@ -339,8 +339,18 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   图片、Fast 和窗口生命周期能力，并纳入本轮模型目录、上下文、effort、菜单与打包修复。
 - 正式发布只提供 Apple Silicon、Intel 和 Windows x64 三个安装文件。源码验证包括
   完整 Go race、Go vet、Windows 目标 vet、旧版行为对照与隔离 Cocoa 生命周期测试。
-- **构建/发布状态：** 正式提交、三架构构建、标签和 GitHub Release 正在执行；完成后
-  在本条补记提交、文件大小、SHA-256、逐平台验证边界和 Release 资产复核。
+- **构建/发布状态：** 正式源码提交为 `500c27e`，带注释标签 `v3.0.0` 指向该提交，
+  GitHub Release 已正式发布且仅包含三个安装文件：`Kobashi-macOS-arm64.zip`
+  3,549,363 bytes，SHA-256 `6cdc7ef5ddae9a3843415dac7a0977eddff832ca9c9a0908039db6436e52acea`；
+  `Kobashi-macOS-x64.zip` 3,919,453 bytes，SHA-256
+  `4106bc4fd566c017ed9e384ade9d34ce595ae903c2b003e976e978631b2074c1`；
+  `Kobashi.exe` 8,838,144 bytes，SHA-256
+  `71cdcf2d36290bc24f9ccb49b9c9da3bd30798f6f7dccbdf41b4ae82ebde5d31`。
+  三个 Release 资产回下载后与本地产物及 GitHub 记录的 digest 逐字节一致。两个 Mac
+  包均确认 wrapper/core 为对应单一架构、执行位为 0755，且完整 bundle 通过 deep strict
+  ad-hoc 签名验证；Apple Silicon runtime self-test 通过，Intel 包仅做静态验证。
+  Windows 包完成 PE32+ GUI AMD64、图标组、版本资源、manifest 与 Go 元数据静态验证，
+  未在 Windows 目标机实际运行。
 - **TokenX 对齐：** 以 3.0.0 正式提交为同步点，按 KB 编号核对，不把 beta 构建或历史
   Universal 包当作当前发布接口。
 
@@ -357,7 +367,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双 Mac 包批量发布/回滚和三项校验和断言均通过。三包曾按同一源码快照完成重建，
   详细大小、SHA-256、逐架构 self-test 与来源摘要记录在 `dist/SHA256SUMS.txt` 和
   `output/last-native-*-build.json`。菜单最终交互已纳入本轮三架构重建，产物来源摘要
-  与当前工作树一致。未公开发布。本条不改历史发布记录。
+  与正式源码提交一致，并已作为 v3.0.0 的三项 Release 资产公开发布。本条不改历史发布记录。
 - **TokenX 对齐。** 下载页和自动发布清单按 CPU 架构给出明确文件，避免 Universal 与
   thin 包并存造成选错；保留跨架构“静态验证”和“本机执行”的区别。
 
@@ -375,8 +385,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   三项固定显示、暂停项语义灰色且保持 enabled，并会触发对应一次 toggle。生命周期断言
   覆盖菜单 target/action、重复与不匹配版本。
   Windows 托盘菜单只有 Show/Quit 文字项，没有对应 Bridge row 图标。About 和第一版纯色
-  template 图及最终的尺寸统一、固定三项和可点击灰色状态均已纳入本轮三架构候选。
-  未公开发布、替换或重启应用。
+  template 图及最终的尺寸统一、固定三项和可点击灰色状态均已随 v3.0.0 发布。
+  发布过程没有替换或重启正在运行的应用。
 - **TokenX 对齐。** 若其 macOS 菜单包含 Bridge 图标，统一 template 语义；About 应区分
   marketing/build/core 的含义，避免相同版本重复展示。
 
@@ -404,7 +414,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   例如 400K 且支持 xhigh 的模型，原生 CLI 使用可保留 xhigh 的模板时会显示 1M，实际由 Copilot
   执行其较小的输入限制。独立 Grok App 可读取每模型的整数窗口，既有 profile 可能保存历史值，
   应以刷新后当前账号目录为依据。没有进行超长推理、Windows 图形界面验收或应用重启。
-  本条已纳入当前三架构候选，未公开发布。
+  本条已纳入 v3.0.0 三架构正式包。
 - **TokenX 对齐。** 比较真实启动顺序、账号隔离、profile 与在线发现的各自字段、Grok 稳定
   子模型及刷新所有权；分别验证菜单显示、客户端实际发出的请求及上游限制。
 
