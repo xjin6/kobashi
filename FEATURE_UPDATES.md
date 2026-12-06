@@ -4,9 +4,9 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-11-28**。基线来自仓库源码、测试和 Git 历史，版本字段当前为
-**2.4.3**；本次无密钥图片工具兼容修复已在源码实现，构建/发布状态见最新记录。
-macOS/Windows 安装包已通过 `v2.4.3` 正式发布。这里的
+基线核对日期：**2026-12-06**。本分支版本字段为 **3.0.0-beta.1**，原生源码以
+已发布 **v2.4.3** 的行为为迁移基准。最近的正式公开版本仍为 v2.4.3；本分支原生
+候选不是已发布更新，构建与验证状态见最新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
 本文没有检查 TokenX 当前源码，因此不预设它缺少哪些能力。
@@ -23,6 +23,25 @@ macOS/Windows 安装包已通过 `v2.4.3` 正式发布。这里的
 此约定同时写入 [AGENTS.md](AGENTS.md) 和 [CLAUDE.md](CLAUDE.md)。
 
 ## 当前能力基线
+
+**原生迁移分支说明（2026-12-06）：** 下列能力已有共享 Go 核心与 Cocoa/Win32
+实现。原有 JS 和 Node 测试保留作 v2.4.3 行为对照，不进入原生安装包；条目里的
+旧 JS 链接是参考入口，实际原生入口见下表。旧 PR 的功能范围没有被当作当前基线。
+Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 macOS 原生窗口测试
+已通过；Windows 仅完成交叉编译与 PE 检查，本机 GUI/系统集成尚未验收。
+迁移设计与验证边界见 [docs/NATIVE_MIGRATION.md](docs/NATIVE_MIGRATION.md)。
+
+| 能力 | 本分支原生实现入口 |
+| --- | --- |
+| KB-001 | `internal/bridge/app.go`、`network.go`、`usage.go`、`platform_*.go` |
+| KB-002、003、011 | `internal/bridge/models.go`、`lifecycle.go`、`proxy.go`、`compat.go`、`sse.go`、`codex_service_tier.go` |
+| KB-004 | `internal/bridge/config.go`、`toml.go`；默认保留原生登录，保留显式 legacy preference |
+| KB-005、006 | `internal/bridge/claude_{routes,input,output,gateway,desktop,search}.go` |
+| KB-007 | `internal/bridge/grok_{gateway,profile,standalone}.go`、`session_context.go` |
+| KB-008 | `internal/bridge/desktop_launch.go`、`desktop_launch_scripts.go`、原生 UI 的三个启动动作 |
+| KB-009 | `macos/main.swift`、`internal/desktop/windows.go`、`appearance_windows.go`、`assets/native-messages.json` |
+| KB-010 | `cmd/build`、`cmd/kobashi`、`macos/tests`、`internal/desktop` |
+| KB-012 | `internal/bridge/images.go`、`internal/imagemcp`、`config.go`、`models.go` |
 
 ### KB-001 · GitHub 登录、额度与代理连接
 
@@ -116,6 +135,10 @@ macOS/Windows 安装包已通过 `v2.4.3` 正式发布。这里的
   再打开，不强停应用。
 - Grok App 使用本地网关密钥，GitHub 凭证保留在 Kobashi。语音、Imagine 等官方服务
   仍使用 Grok 自己的连接。桌面 profile 启动流程目前以 macOS 为已实现平台。
+- 原生开发入口提供 `--grok-only` 和 `--grok-prepare`，分别运行独立网关与准备受管
+  profile；旧 Node 开发脚本留作参考，旧 `grok:desktop` npm 入口被原生准备命令和
+  UI 启动动作替代。独立网关只读取桌面持有的 session/revision，不取得 Codex/Claude
+  配置所有权；账号或持久 revision 变化会取消旧请求。
 - **实现：** [lib/grok-gateway.js](lib/grok-gateway.js)、
   [lib/grok-launch-profile.js](lib/grok-launch-profile.js)、
   [lib/grok-desktop-launcher.js](lib/grok-desktop-launcher.js)、
@@ -139,13 +162,15 @@ macOS/Windows 安装包已通过 `v2.4.3` 正式发布。这里的
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：源码已具备。** 当前面板内容区目标为 **400×576**；macOS 原生窗口使用
-  该内容尺寸，Windows 会计算窗口装饰及 DPI 并限制在显示器工作区内。普通浏览器
-  fallback 里的卡片也保持紧凑，不随整个大窗口铺满。
+- **状态：原生源码已具备。** 面板目标仍为 **400×576**；macOS 使用 Cocoa 控件，
+  Windows 使用 Win32/GDI。**原生包替代原有 WebKit/浏览器界面，不再提供浏览器
+  fallback。** Windows 保持正常 DPI 下逻辑尺寸；工作区不足时缩放画布，确保
+  控件可访问。两边分别实现相同设计，并在同次 UI 变更中同步维护。
 - 登录、已连接视图共享布局；三条 Bridge 卡片、账户额度、主题切换和底部动画共同
   适配该尺寸。支持系统明暗主题跟随及手动切换。
 - 可点击启动图标在 hover 时使用蓝色柔光 `0 0 20px rgba(88,166,255,.16)`，禁用态
-  不触发，过渡为 0.2 秒。**2026-11-27 的提交明确是对齐 TokenX 的既有光效**，
+  不触发；原生版本用各自绘图实现相应反馈，字体与系统焦点环可能有平台差异。
+  旧 Web UI 的过渡为 0.2 秒。**2026-11-27 的提交明确是对齐 TokenX 的既有光效**，
   不能据此认定 TokenX 还缺少它。
 - **实现：** [assets/ui.html](assets/ui.html)、[macos/main.swift](macos/main.swift)、
   [lib/windows-dashboard.js](lib/windows-dashboard.js)。
@@ -157,16 +182,23 @@ macOS/Windows 安装包已通过 `v2.4.3` 正式发布。这里的
 
 - **状态：源码已具备。** macOS 关闭红色窗口按钮后桥接继续运行，Dock 可恢复同一
   窗口及状态；只有正常 Quit 才结束桥接并执行配置恢复。
+- 原生 macOS 的 Swift 父进程通过自己的 stdin pipe 结束 Go 子进程；父进程异常
+  退出的 EOF 同样触发清理。Windows 单一 Go/Win32 EXE 支持系统托盘恢复与退出。
+  动画在隐藏、最小化、桥接全暂停或减少动画设置下停止。没有默认开启开机启动。
 - macOS Apple Silicon/Intel 打包为 ZIP，解压后复验三个可执行文件权限、架构及完整
-  bundle 签名；Windows 生成单一 EXE。Windows 本机构建会执行 runtime 自检及核对
-  assets，跨平台构建会验证 x64 GUI PE 结构；两者均保存源码快照。
+  bundle 签名；Windows 生成单一 EXE，图标/版本/manifest 资源原生链接。构建入口
+  已从 Node/pkg 改为 `cmd/build`，仅携带 Go/Swift 和资源；不包含 Node/V8、HTML UI。
+  Windows 本机构建会执行 `--self-test`，跨平台构建只验证 x64 GUI PE、Go 程序身份
+  及资源；两者均保存源码快照，源码途中变化则拒绝发布该构建。
+- **兼容变化：** Go 1.26 工具链的最低 macOS 为 **12.0**，替代旧 Swift wrapper
+  10.15（Intel）/11（Apple Silicon）目标；继续提供 Intel/Apple Silicon。Windows
+  仍为 10/11 x64。旧 macOS 可继续使用已发布 v2.4.3，不能宣称原生包仍支持旧目标。
 - 所有编译、版本标记、临时 bundle 均在 checkout/OneDrive 以外的临时目录完成。
   成功后才把最终包及校验和写回 `dist`，失败保留旧包；版本取自 `package.json`。
-- **实现：** [macos/main.swift](macos/main.swift)、[scripts/build-local.js](scripts/build-local.js)、
-  [scripts/build-mac-app.sh](scripts/build-mac-app.sh)、[scripts/build-win.sh](scripts/build-win.sh)、
-  [scripts/verify-mac-package.js](scripts/verify-mac-package.js)、
-  [scripts/verify-win-package.js](scripts/verify-win-package.js)。
-- **验证入口：** `test/build-local.test.js`、`test/mac-package.test.js`、`npm run test:mac`。
+- **实现：** [cmd/build/main.go](cmd/build/main.go)、[cmd/build/verify.go](cmd/build/verify.go)、
+  [macos/main.swift](macos/main.swift)、[cmd/kobashi/main.go](cmd/kobashi/main.go)。
+  旧 shell 构建命令转调 Go；保留的 Node build helpers 是历史参考，不是当前构建链。
+- **验证入口：** `go test -race ./...`、`go run ./cmd/build -test-mac`、`internal/desktop`。
   原生检查使用隔离测试应用；不得终止用户正在使用的 Kobashi 来做验证。
 
 ### KB-011 · Codex Fast 服务档适配
@@ -256,6 +288,57 @@ macOS/Windows 安装包已通过 `v2.4.3` 正式发布。这里的
   不要把图片型号伪装成 `/responses` 聊天模型。
 
 ## 更新记录
+
+### 2026-12-06 · Go 共享核心与双平台纯原生候选 3.0.0-beta.1
+
+- **涉及：** KB-001～KB-012；用户要求纯原生 macOS/Windows，同时保留当前版本全部
+  能力。当前实现工作在独立开发分支进行，已安装程序不被替换或重启。
+- **实现方向：** Go 共享协议、登录、配置和模型核心；Swift/Cocoa 与 Go/Win32
+  分别提供原生 UI，普通 UI 需求在同次改动同步两个平台。原生构建不携带
+  Node/V8、HTML UI 或浏览器引擎。PR #5 只提供部分代码参考，行为以 v2.4.3
+  源码和本台账为准；原型中的默认开机启动、旧账户恢复、双卡片界面等不直接沿用。
+- **入口：** `cmd/kobashi`、`internal/bridge`、`internal/imagemcp`、
+  `internal/desktop`、`macos`、`cmd/build`；保留 JS 仅用于开发回归对照。
+- **本轮已验证：** `go test -race ./... -count=1` 和 `go vet ./...` 通过；127 项既有
+  行为、85 项 Codex/Fast/指令、88 项 Claude/Grok/WebSearch oracle 共 **300 项**
+  直接使用当前 JS 生成 expected 并与 Go 比较。另有 mock HTTP、临时配置/文件、
+  流式断开与取消、账号/桥接世代、严格目录刷新、鉴权一次重试、图片大小/路径/
+  symlink/超时、原始字节保存、profile/journal 恢复等回归。
+- 隔离复制并签名本机 Codex executable，以合成账号、测试 CA 和 loopback 上游验证
+  原生账号和无账号状态、插件使用原生账号鉴权、推理走受管理 provider，以及新编译
+  Go `--image-mcp` 被真实 app-server 自动启动并报告 ready。没有调用真实账号推理。
+- macOS 的隔离 Cocoa harness 通过真实鼠标事件、三卡开关与独立 launcher、状态
+  响应竞争、窗口/Dock/EOF 生命周期、密码输入与动画停止检查；已检查明暗主题下
+  登录/Token/设备码/已连接共八张合成状态快照。Windows desktop/bridge 测试代码
+  已交叉编译，但未在 Windows 执行 GUI、托盘、真实 DPI 或桌面启动器验收。
+- **独立审查修复：** 去除旧 PR 多轮付费 agent replay probe、旧 Ultra gating 与错误
+  帧合并；补齐严格图片目录、账号切换后请求保护、原生 auth preference、MCP 配置
+  所有权、离线启动恢复、禁止自动 HTTP 重定向、Windows AppData/helper 窗口、Grok
+  foreign provider 拒绝以及 WebSearch dot-segment 路径过滤。保留旧能力边界，不把
+  旧原型的可编译状态当作当前功能完整。
+- **构建/发布状态：** 已顺序生成同源码快照的 **3.0.0-beta.1** 原生候选包，两个
+  provenance 的 96 项源码摘要完全一致且匹配当前源码。`dist/Kobashi.zip` 为
+  **7,181,375 bytes**，SHA-256
+  `94f2ba792a3a2ee2a0c82086d9c081e078b576f0af9dd8206275064eb5426ad1`；
+  `dist/Kobashi.exe` 为 **8,713,216 bytes**，SHA-256
+  `f6a7c0539aea8548e40c86c93ebe696015d13eb19dd9dd8fd36118579af8c3fc`。
+  相对 v2.4.3 台账发布包分别缩小约 **80.85% / 85.08%**，`SHA256SUMS.txt` 校验
+  两项均为 OK；此比较只涉及包体积，没有据此声称内存/推理速度提升。
+- macOS ZIP 独立解压后 11 个文件合计 **17,098,263 bytes**；Swift launcher 为
+  universal arm64/x86_64，两个 Go core 分别为 arm64/x86_64，三个入口均 755，
+  完整 bundle ad-hoc 签名有效（不是 Developer ID/notarization）。包内 arm64
+  `--self-test` 返回 Go/native/正确版本；`--image-mcp` 在隔离 home 下初始化并列出
+  imagegen，stderr 为空。Intel core 仅做架构/签名静态验证，未在 Intel 真机运行。
+- Windows EXE 已读回 x64 GUI PE（Subsystem 2）、Go 程序身份、7 个图标、图标组、
+  版本资源和 manifest；显示版本为 beta，manifest 使用数字 `3.0.0.0`。本轮在
+  macOS 交叉构建，未执行 Windows 成品，provenance 的 `runtimeSelfTest=false`。
+  构建来源记录在 `output/last-native-darwin-build.json` 与
+  `output/last-native-windows-build.json`。没有发布远端新版本，也没有安装、替换或
+  重启当前应用。真实上游全链路与 Windows 本机验收仍需后续使用验证，不能以
+  mock/交叉编译替代；现阶段保持候选版本状态。
+- **TokenX 对齐：** 以稳定 KB 编号检查行为与平台覆盖；如采用原生架构，分别对照
+  共享核心与平台 UI，保持配置所有权、登录、流式取消、Fast 和图片 MCP 的边界。
+  本次没有检查 TokenX 源码，不预设其实现情况。
 
 ### 2026-11-28 · README 精简与 macOS 安装说明维护
 

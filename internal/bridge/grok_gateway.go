@@ -1,0 +1,318 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+)
+
+var grokModelID = regexp.MustCompile(`(?i)^(?:x[.-]?ai/)?grok(?:[-.][a-z0-9][a-z0-9._-]*)?$`)
+var grokVendor = regexp.MustCompile(`(?i)^x[ .-]?ai$`)
+
+func grokEndpoints(model object) []string {
+	value, ok := model["supported_endpoints"]
+	if !ok || value == nil {
+		return []string{"/chat/completions"}
+	}
+	out := []string{}
+	for _, path := range stringsOf(value) {
+		if contains([]string{"/v1/chat/completions", "/chat/completions", "/v1/responses", "/responses"}, path) && !contains(out, path) {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+func selectGrokModels(raw []object) []object {
+	out := []object{}
+	seen := map[string]bool{}
+	for _, model := range raw {
+		id := str(model["id"])
+		if seen[id] || !grokModelID.MatchString(id) {
+			continue
+		}
+		owner := str(model["vendor"])
+		if owner == "" {
+			owner = strings.SplitN(id, "/", 2)[0]
+		}
+		if !grokVendor.MatchString(strings.TrimSpace(owner)) {
+			continue
+		}
+		if nested(model, "capabilities", "type") != "chat" || nested(model, "capabilities", "supports", "streaming") == false || nested(model, "capabilities", "supports", "tool_calls") == false || len(grokEndpoints(model)) == 0 {
+			continue
+		}
+		if value, ok := model["model_picker_enabled"]; ok && value != true {
+			continue
+		}
+		if state := str(nested(model, "policy", "state")); state != "" && state != "enabled" {
+			continue
+		}
+		if internalModel.MatchString(id + " " + str(model["name"]) + " " + str(model["description"])) {
+			continue
+		}
+		seen[id] = true
+		out = append(out, model)
+	}
+	return out
+}
+func listGrokModels(raw []object) object {
+	data := []any{}
+	for _, model := range selectGrokModels(raw) {
+		id := str(model["id"])
+		name := str(model["name"])
+		if name == "" {
+			name = id
+		}
+		row := object{"id": id, "object": "model", "created": number(model["created"]), "owned_by": "xai", "display_name": name, "supported_endpoints": grokEndpoints(model)}
+		if vision, ok := nested(model, "capabilities", "supports", "vision").(bool); ok {
+			row["supports_vision"] = vision
+		}
+		if value := advertisedEfforts(model); arr(value) != nil {
+			efforts := []string{}
+			for _, e := range stringsOf(value) {
+				if e != "" && !contains(efforts, e) {
+					efforts = append(efforts, e)
+				}
+			}
+			row["reasoning_efforts"] = efforts
+		}
+		context := nested(model, "capabilities", "limits", "max_context_window_tokens")
+		if context == nil {
+			context = nested(model, "capabilities", "limits", "max_prompt_tokens")
+		}
+		if n := number(context); n > 0 && n == float64(int64(n)) {
+			row["context_window"] = n
+		}
+		data = append(data, row)
+	}
+	return object{"object": "list", "data": data}
+}
+func (a *App) GrokGatewayKey() (string, error) { return a.localGatewayKey("grok-gateway.key", true) }
+func (a *App) prepareGrok() error              { _, err := a.GrokGatewayKey(); return err }
+func grokRequestHeaders(token string, body object, path string) http.Header {
+	h := headers(token)
+	h.Set("X-GitHub-Api-Version", "2025-10-01")
+	h.Set("Accept", "application/json")
+	if body["stream"] == true {
+		h.Set("Accept", "text/event-stream")
+	}
+	turns := arr(body["messages"])
+	if path == "/v1/responses" {
+		turns = arr(body["input"])
+	}
+	h.Set("X-Initiator", "user")
+	if len(turns) > 0 {
+		last := obj(turns[len(turns)-1])
+		if last["role"] == "tool" || last["role"] == "assistant" || last["type"] == "function_call_output" {
+			h.Set("X-Initiator", "agent")
+		}
+	}
+	for _, t := range turns {
+		for _, p := range arr(obj(t)["content"]) {
+			if obj(p)["type"] == "image_url" || obj(p)["type"] == "input_image" {
+				h.Set("Copilot-Vision-Request", "true")
+			}
+		}
+	}
+	return h
+}
+func (a *App) grokGateway(w http.ResponseWriter, r *http.Request) {
+	state := a.snapshot()
+	if state.Token == "" || !state.Grok {
+		grokError(w, 401, "Grok bridge not active")
+		return
+	}
+	ctx, cancel, stale := a.bindSession(r.Context(), "grok")
+	defer cancel()
+	valid := func() bool {
+		live := a.snapshot()
+		return !stale() && live.Token == state.Token && live.Grok && live.GrokRevision == state.GrokRevision
+	}
+	fail := func(err error) {
+		status := 502
+		var g *gatewayError
+		if errors.As(err, &g) {
+			status = g.Status
+		}
+		if !valid() {
+			status = 401
+			err = errors.New("Grok bridge session changed")
+		}
+		grokError(w, status, err.Error())
+	}
+	key, err := a.GrokGatewayKey()
+	if err != nil {
+		fail(err)
+		return
+	}
+	if !validGatewayToken(r.Header.Get("Authorization"), key) {
+		grokError(w, 401, "Invalid Grok gateway token")
+		return
+	}
+	if !valid() {
+		fail(gatewayFailure(401, "Grok bridge session changed"))
+		return
+	}
+	path := r.URL.Path
+	if r.Method == "GET" && path == "/v1/models" {
+		raw, e := a.discoverStrict(ctx, false)
+		if e != nil {
+			fail(e)
+			return
+		}
+		if !valid() {
+			fail(gatewayFailure(401, "Grok bridge session changed"))
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		respond(w, 200, listGrokModels(raw))
+		return
+	}
+	if r.Method != "POST" || (path != "/v1/chat/completions" && path != "/v1/responses") {
+		grokError(w, 404, "Unknown Grok gateway endpoint")
+		return
+	}
+	body, err := readObject(r.Body, 256<<20)
+	if err != nil {
+		grokError(w, 400, "Invalid request JSON")
+		return
+	}
+	if strings.TrimSpace(str(body["model"])) == "" {
+		grokError(w, 400, "A model ID is required")
+		return
+	}
+	raw, err := a.discoverStrict(ctx, false)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if !valid() {
+		fail(gatewayFailure(401, "Grok bridge session changed"))
+		return
+	}
+	var model object
+	for _, m := range selectGrokModels(raw) {
+		if m["id"] == body["model"] {
+			model = m
+			break
+		}
+	}
+	if model == nil {
+		grokError(w, 404, "This Grok model is unavailable on the connected Copilot account")
+		return
+	}
+	upstreamPath := ""
+	for _, p := range grokEndpoints(model) {
+		if p == path || "/v1"+p == path {
+			upstreamPath = p
+			break
+		}
+	}
+	if upstreamPath == "" {
+		grokError(w, 400, "This Copilot model does not support "+path)
+		return
+	}
+	bytes := jsonBytes(body)
+	for attempt := 0; attempt < 2; attempt++ {
+		bearer, e := a.ensureToken(ctx)
+		if e != nil {
+			fail(e)
+			return
+		}
+		if !valid() {
+			fail(gatewayFailure(401, "Grok bridge session changed"))
+			return
+		}
+		response, e := a.request(ctx, "POST", "https://api.githubcopilot.com"+upstreamPath, bytes, grokRequestHeaders(bearer, body, path))
+		if e != nil {
+			fail(e)
+			return
+		}
+		if !valid() {
+			response.Body.Close()
+			fail(gatewayFailure(401, "Grok bridge session changed"))
+			return
+		}
+		typ := response.Header.Get("Content-Type")
+		if typ == "" {
+			typ = "application/json"
+			if body["stream"] == true && response.StatusCode == 200 {
+				typ = "text/event-stream"
+			}
+		}
+		stream := response.StatusCode == 200 && strings.Contains(typ, "text/event-stream")
+		if stream {
+			w.Header().Set("Content-Type", typ)
+			w.Header().Set("Cache-Control", "no-store")
+			if retry := response.Header.Get("Retry-After"); retry != "" {
+				w.Header().Set("Retry-After", retry)
+			}
+			w.WriteHeader(response.StatusCode)
+			_, e = io.Copy(&flushingWriter{Writer: w}, &sessionReader{Reader: response.Body, valid: valid})
+			response.Body.Close()
+			if e != nil || !valid() {
+				panic(http.ErrAbortHandler)
+			}
+			return
+		}
+		data, e := readResponse(response, 256<<20)
+		if e != nil {
+			fail(e)
+			return
+		}
+		if !valid() {
+			fail(gatewayFailure(401, "Grok bridge session changed"))
+			return
+		}
+		if authFailure(response.StatusCode, data) {
+			a.invalidateToken(bearer)
+			if attempt == 0 {
+				continue
+			}
+		}
+		w.Header().Set("Content-Type", typ)
+		w.Header().Set("Cache-Control", "no-store")
+		if retry := response.Header.Get("Retry-After"); retry != "" {
+			w.Header().Set("Retry-After", retry)
+		}
+		w.WriteHeader(response.StatusCode)
+		_, _ = w.Write(data)
+		return
+	}
+}
+func grokError(w http.ResponseWriter, status int, message string) {
+	typ := map[int]string{400: "invalid_request_error", 401: "authentication_error", 404: "not_found_error"}[status]
+	if typ == "" {
+		typ = "api_error"
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, status, object{"error": object{"type": typ, "message": message}})
+}
+func (a *App) PrepareGrokProfile(ctx context.Context) (string, string, error) {
+	state := a.snapshot()
+	if state.Token == "" || !state.Grok {
+		return "", "", gatewayFailure(401, "bridge_not_ready")
+	}
+	catalog, err := a.discoverStrict(ctx, false)
+	if err != nil {
+		return "", "", fmt.Errorf("catalog_unavailable: %w", err)
+	}
+	key, err := a.GrokGatewayKey()
+	if err != nil {
+		return "", "", err
+	}
+	return ensureGrokProfile(a.path("grok-desktop"), listGrokModels(catalog), fmt.Sprintf("http://127.0.0.1:%d/v1", a.options.Ports.Grok), key)
+}
+
+// Keep JSON decoding strict when reading profile metadata generated by the app.
+func decodeGrokSettings(data []byte) (object, error) {
+	var value object
+	if json.Unmarshal(data, &value) != nil || value == nil {
+		return nil, errors.New("profile_conflict")
+	}
+	return value, nil
+}

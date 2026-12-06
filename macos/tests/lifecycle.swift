@@ -1,0 +1,210 @@
+func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+    guard condition() else {
+        fputs("FAIL: \(message)\n", stderr)
+        exit(1)
+    }
+    print("PASS: \(message)")
+}
+
+let application = NSApplication.shared
+application.setActivationPolicy(.regular)
+final class IsolatedDelegate: AppDelegate {
+    var requests: [String] = []
+    override func request(_ path: String, body: [String: Any]? = nil, completion: @escaping ([String: Any]?, String?) -> Void) {
+        requests.append(path)
+        if path.hasPrefix("/api/toggle-") {
+            let name = String(path.dropFirst("/api/toggle-".count))
+            completion([name + "Enabled": !(status[name + "Enabled"] as? Bool ?? false)], nil)
+        } else { completion(["ok": true], nil) }
+    }
+    override func refresh() {}
+}
+let subject = IsolatedDelegate()
+let service = Process()
+service.executableURL = URL(fileURLWithPath: "/bin/cat")
+let serviceInput = Pipe()
+service.standardInput = serviceInput
+service.standardOutput = FileHandle.nullDevice
+try service.run()
+subject.serverProcess = service
+subject.serverInput = serviceInput
+defer {
+    serviceInput.fileHandleForWriting.closeFile()
+    service.waitUntilExit()
+}
+subject.setUpStatusItem()
+check(subject.createWindow(), "The native window loads its existing brand artwork")
+check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 576),
+      "The compact window has a fixed 400 by 576 content area")
+check(!subject.window.styleMask.contains(.resizable), "The window cannot be resized")
+check(subject.statusItem?.menu?.items.first?.title == "Show Kobashi",
+      "The menu bar provides a way to restore the window")
+subject.window.performClose(nil)
+check(!subject.window.isVisible, "The red close action hides the window")
+check(application.activationPolicy() == .regular, "Closing preserves the Dock entry")
+check(subject.dither.timer == nil, "Closing suspends the footer animation")
+check(!subject.applicationShouldTerminateAfterLastWindowClosed(application),
+      "Closing the last window does not terminate the application")
+
+let originalWindow = subject.window
+let originalContent = subject.window.contentView
+let lifecycle: NSApplicationDelegate = subject
+_ = lifecycle.applicationShouldHandleReopen?(application, hasVisibleWindows: false)
+check(subject.window.isVisible, "Dock reopening restores a closed window")
+check(subject.window === originalWindow && subject.window.contentView === originalContent,
+      "Dock reopening preserves the same native window and controls")
+
+for _ in 0..<3 {
+    subject.window.performClose(nil)
+    _ = lifecycle.applicationShouldHandleReopen?(application, hasVisibleWindows: false)
+}
+check(subject.window === originalWindow && subject.window.contentView === originalContent,
+      "Repeated close and reopen does not create new UI instances")
+check(subject.serverProcess === service && service.isRunning,
+      "The same child process survives closing and reopening")
+subject.window.miniaturize(nil)
+_ = lifecycle.applicationShouldHandleReopen?(application, hasVisibleWindows: true)
+check(!subject.window.isMiniaturized && subject.window.isVisible,
+      "Dock reopening restores a minimized window")
+application.hide(nil)
+_ = lifecycle.applicationShouldHandleReopen?(application, hasVisibleWindows: false)
+check(subject.window.isVisible, "Dock reopening orders a hidden app's window front")
+check(application.activationPolicy() == .regular, "The application remains Dock-eligible")
+subject.setUpMainMenu()
+let quitItem = application.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "q" }
+check(quitItem?.action == #selector(NSApplication.terminate(_:)),
+      "Cmd-Q still targets application termination")
+subject.closeToTray = false
+check(subject.windowShouldClose(subject.window),
+      "Disabling close to tray allows the native close action")
+check(subject.applicationShouldTerminateAfterLastWindowClosed(application),
+      "Disabling close to tray terminates after the last window closes")
+subject.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+service.waitUntilExit()
+check(!service.isRunning && service.terminationStatus == 0,
+      "Explicit application termination closes its own child input gracefully")
+check(subject.controls["token"] is NSSecureTextField,
+      "Token entry uses a native protected text field")
+check(subject.controls["startup"] is NSButton &&
+      (subject.controls["startup"] as? NSButton)?.action == #selector(AppDelegate.saveStartup),
+      "Startup uses a native checkbox")
+check((subject.controls["startup"] as? NSButton)?.accessibilityRole() == .checkBox,
+      "Custom styling preserves native checkbox accessibility")
+check(subject.controls["settings"] == nil, "Migration does not silently expose additional startup settings")
+check(subject.controls["subtitle"] is NSTextField, "The current routing description is preserved")
+check(NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil) != nil,
+      "The standard Settings gear is available")
+for (key, title, action) in [
+    ("connect", "Connect with GitHub", #selector(AppDelegate.connect)),
+    ("login", "Connect", #selector(AppDelegate.login)),
+    ("disconnect", "Disconnect", #selector(AppDelegate.disconnect))
+] {
+    check((subject.controls[key] as? NSButton)?.title == title &&
+          (subject.controls[key] as? NSButton)?.action == action &&
+          (subject.controls[key] as? NSButton)?.accessibilityLabel() == title &&
+          (subject.controls[key] as? NSButton)?.accessibilityRole() == .button,
+          "The \(key) status retains its native accessible name and action")
+}
+check(subject.controls["claude"]?.frame == NSRect(x: 32, y: 215, width: 336, height: 66) &&
+      subject.controls["codex"]?.frame == NSRect(x: 32, y: 293, width: 336, height: 66) &&
+      subject.controls["grok"]?.frame == NSRect(x: 32, y: 371, width: 336, height: 66),
+      "The three bridge cards preserve the current layout and order")
+check(subject.controls["startup"]?.frame == NSRect(x: 32, y: 118, width: 336, height: 88) &&
+      subject.controls["tray"]?.frame == NSRect(x: 32, y: 218, width: 336, height: 88),
+      "Settings uses consistently padded cards")
+check(subject.controls["done"]?.frame == NSRect(x: 32, y: 372, width: 336, height: 38) &&
+      subject.controls["quit"]?.frame == NSRect(x: 144, y: 418, width: 112, height: 24),
+      "Quit is a centered text action beneath the full-width Done button")
+check((subject.controls["done"] as? NSButton)?.title == "Done" &&
+      (subject.controls["done"] as? NSButton)?.action == #selector(AppDelegate.done),
+      "Done retains native button semantics")
+for connected in [false, true] {
+    subject.status["connected"] = connected
+    subject.currentView = "settings"
+    subject.done()
+    check(subject.currentView == (connected ? "connected" : "idle"),
+          "Done returns to the appropriate main screen")
+}
+if let hint = subject.controls["tokenTeaser"] as? NSTextField,
+   let link = subject.controls["tokenView"] as? NSButton {
+    let font = NSFont.systemFont(ofSize: 12)
+    check(hint.frame.width >= (hint.stringValue as NSString).size(withAttributes: [.font: font]).width + 4 &&
+          link.frame.width >= (link.title as NSString).size(withAttributes: [.font: font]).width + 4,
+          "The token hint and link fit their native font metrics")
+    check(hint.frame.minX >= 32 && hint.frame.maxX + 6 <= link.frame.minX && link.frame.maxX <= 368,
+          "The single-line token prompt stays separated within the content padding")
+} else {
+    check(false, "The token prompt retains native label and button controls")
+}
+subject.tokenView()
+check(subject.controls["connect"]?.isHidden == false && subject.controls["token"]?.isHidden == false,
+      "Token entry expands within the original sign-in screen")
+check((subject.controls["login"] as? NSButton)?.isEnabled == false,
+      "Connect remains disabled for an empty token")
+subject.currentView = "connected"
+subject.status = ["username": "example", "claudeEnabled": true, "codexEnabled": false]
+subject.render()
+check(subject.controls["usageLabel"]?.isHidden == true && subject.controls["usageValue"]?.isHidden == true,
+      "Unavailable usage is hidden rather than displaying zero credits")
+for appearance in ["light", "dark"] {
+    subject.status["appearance"] = appearance
+    subject.render()
+    check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 576),
+          "The \(appearance) appearance keeps the original fixed dimensions")
+}
+subject.status["username"] = "xjin6"
+subject.status["version"] = "2.1.6"
+subject.render()
+check((subject.controls["project"] as? NSButton)?.title == "xjin6 · v2.1.6" &&
+      (subject.controls["project"] as? NSButton)?.accessibilityRole() == .button,
+      "The footer preserves project attribution and version")
+check((subject.controls["account"] as? NSTextField)?.stringValue == "@xjin6",
+      "Removing author attribution preserves the signed-in username")
+
+subject.status = ["connected": true, "username": "example", "version": "3.0.0-beta.1", "claudeEnabled": true,
+                  "codexEnabled": true, "grokEnabled": true, "desktopLaunchSupported": true,
+                  "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": true]
+subject.render()
+for name in ["claude", "codex", "grok"] {
+    let button = subject.controls[name + "Launch"] as! NSButton
+    check(button.isEnabled && button.accessibilityRole() == .button, "\(name) has an independent accessible launcher")
+    let before = (subject.controls[name] as! NSButton).state
+    subject.requests = []
+    button.performClick(nil)
+    check(subject.requests == ["/api/\(name)/open"], "\(name) icon sends only a launch request")
+    check((subject.controls[name] as! NSButton).state == before, "Launching \(name) does not toggle its bridge")
+}
+subject.status["grokEnabled"] = false
+subject.render()
+check((subject.controls["grokLaunch"] as? NSButton)?.isEnabled == false, "Grok launch waits for its bridge")
+subject.toggleGrok()
+check(subject.status["grokEnabled"] as? Bool == true && subject.status["codexEnabled"] as? Bool == true && subject.status["claudeEnabled"] as? Bool == true, "One toggle response preserves the other bridge states")
+for field in ["claudeEnabled", "codexEnabled", "grokEnabled"] { subject.status[field] = false }
+subject.render()
+check(subject.dither.timer == nil && !subject.dither.active, "All paused bridges freeze and dim the footer")
+
+if let directory = ProcessInfo.processInfo.environment["KOBASHI_UI_SNAPSHOT_DIR"] {
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    for theme in ["light", "dark"] {
+        for view in ["idle", "token", "device", "connected"] {
+            subject.currentView = view
+            subject.status["appearance"] = theme
+            subject.status["usage"] = ["creditsUsed": 1200.5, "entitlement": 1000000, "unlimited": false]
+            subject.status["claudeEnabled"] = true
+            subject.status["codexEnabled"] = true
+            subject.status["grokEnabled"] = false
+            subject.verificationURL = "https://github.com/login/device"
+            subject.setLabel("code", "ABCD-1234")
+            subject.render()
+            let content = subject.window.contentView!
+            content.displayIfNeeded()
+            if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                if let png = bitmap.representation(using: .png, properties: [:]) {
+                    try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("macos-\(view)-\(theme).png"))
+                }
+            }
+        }
+    }
+}
+subject.dither.timer?.invalidate()

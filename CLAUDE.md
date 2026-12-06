@@ -1,6 +1,9 @@
 # Kobashi
 
-Local bridge that proxies inference for Codex and Claude Desktop.
+Native local bridge that proxies inference for Codex, Claude Desktop and Grok.
+The shared core is Go; macOS uses Cocoa/Swift and Windows uses Win32/Go. Native
+packages contain no Node.js runtime, browser engine or HTML interface. Retained
+JavaScript files are development references for the v2.4.3 migration baseline.
 
 ## Feature update ledger
 
@@ -38,30 +41,57 @@ Editing files, building, and verifying logic against a copy are all fine — non
 
 - `18921` — Codex bridge (`~/.codex/config.toml` → `model_providers.kobashi`)
 - `18923` — Claude gateway (`~/.claude/settings.json`, Claude Desktop managed-config)
+- `18924` — Grok gateway (managed profile, local gateway key)
+- `18922` — authenticated native window control API
 
-Both are written by kobashi at startup and restored on exit. A port showing as busy is normal operation, not a stale process to clean up.
+Client configuration is written at startup and restored on exit. A port showing
+as busy is normal operation, not a stale process to clean up. Isolated tests use
+temporary homes and unused ports; `--home` also isolates user-environment writes.
 
 ## Config injection
 
-`writeCodexConfig()` / `writeClaudeConfig()` inject; `restoreCodexConfig()` / `restoreClaudeConfig()` undo.
+`App.injectCodex()` / `App.injectClaude()` inject; `App.restoreCodex()` /
+`App.restoreClaude()` undo. Claude Desktop has a separate ownership journal.
 
-`stripInjectedCodexConfig()` exists because the old restore path deleted the user's entire `config.toml` when no `.bak` was present, taking their notify/marketplaces/plugins/mcp_servers config with it. Keep restore surgical — remove only the injected `model_provider` line and `[model_providers.*]` section, never the file.
+`restoreConfig()` in `internal/bridge/toml.go` exists because an old restore path
+deleted the user's entire `config.toml` without a backup. Keep restore surgical:
+remove only managed provider fields and marked `kobashi_image` MCP, preserve
+user-owned configuration and runtime edits, and never delete the config file.
+Native ChatGPT login is the default; only the exact legacy placeholder is migrated,
+and its recovery backup is kept. `codex-native-auth.json` remains an explicit legacy
+compatibility preference. Do not forward the client's account credentials upstream.
 
 ## Session state
 
 `~/.kobashi/session.json` (holds `github_token` — chmod 600).
 
-Migrated from the legacy `~/.codex/ccb-session.json`, which was wrong twice over: kobashi's own state living in Codex's config dir, under a `ccb-` prefix left from when this was called "Copilot Bridge". `migrateLegacySession()` handles the move; don't reintroduce writes under `~/.codex/`.
+Migrated from legacy `~/.codex/ccb-session.json` by `App.initialize()`; do not put
+Kobashi state back in the client directory. Preserve persisted Grok toggle/revision
+and gateway key paths across the Node-to-native upgrade.
 
 ## Build
 
 ```bash
-npm run build:mac     # pkg + swiftc + codesign + ditto → dist/Kobashi.zip
-npm run build:win     # Git Bash on Windows → dist/Kobashi.exe
+go test -race ./...
+go run ./cmd/build -test-mac       # isolated Cocoa tests
+go run ./cmd/build -target darwin  # Go + swiftc + codesign + ditto → dist/Kobashi.zip
+go run ./cmd/build -target windows # Go + native PE resources → dist/Kobashi.exe
 ```
 
-Version comes from `package.json` only. Both scripts delegate to `scripts/build-local.js`, which stages the build sources and dependencies in a unique local temporary directory outside OneDrive. Version/date stamping via `/* BUILD_STAMP */` touches only that copy. The source checkout is never stamped. The temporary workspace is removed on success or failure.
+Go 1.26 and macOS 12+ are required for the native app; a macOS host with Xcode
+Command Line Tools is required for Cocoa builds. Windows targets Windows 10/11 x64.
+Version comes from `package.json` only. `cmd/build` stages sources and compiler
+caches in a unique local temporary directory outside OneDrive, injects version
+through linker flags, and removes the workspace on success or failure. It compares
+source hashes before publication and rejects a build if source changed meanwhile.
 
-Only the finished `Kobashi.zip` / `Kobashi.exe` and `SHA256SUMS.txt` go back into `dist`. Keep all compiler output, `.app` bundles, temporary files, and intermediate binaries outside the synced checkout. `KOBASHI_BUILD_TMPDIR` can select another local scratch directory; it must not be inside OneDrive or the checkout. Do not bypass the staging wrapper. macOS packaging uses the built-in `ditto`; no RAR utility is needed. Validate the extracted ZIP's three executable modes (755), architectures and complete bundle signature before publishing it. RAR extraction through The Unarchiver has been observed stripping execution permissions even when the archive stored them correctly.
+Only finished `Kobashi.zip` / `Kobashi.exe` and `SHA256SUMS.txt` go in `dist`;
+provenance goes in ignored `output`. Keep compiler output, `.app` bundles and
+intermediate binaries outside the synced checkout. `KOBASHI_BUILD_TMPDIR` may select
+another local scratch directory outside OneDrive and the checkout. Do not bypass
+staging. macOS uses `ditto`, followed by extraction, three executable mode (755) and
+architecture checks, full signature verification, and a no-side-effect runtime
+`--self-test`. Windows cross-builds validate x64 GUI PE and resources; Windows-host
+builds also execute `--self-test`. Cross-compilation is not visual Windows testing.
 
 Extract installation archives outside the repository: `open -a Kobashi` matches by bundle id and can launch an unpacked build copy instead of the installed app.

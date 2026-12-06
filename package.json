@@ -1,22 +1,15 @@
 {
   "name": "kobashi",
-  "version": "2.4.3",
+  "version": "3.0.0-beta.1",
   "description": "Route Claude Code, OpenAI Codex and Grok Build through your GitHub Copilot subscription",
-  "main": "index.js",
-  "bin": "index.js",
   "scripts": {
-    "test": "node --test",
-    "test:mac": "node scripts/macos-lifecycle-check.js",
-    "test:mac:smoke": "node scripts/macos-lifecycle-check.js --smoke",
-    "start": "node index.js",
-    "grok:serve": "node index.js --grok-only",
-    "grok:desktop": "node scripts/grok-desktop.js",
-    "build:mac": "bash scripts/build-mac-app.sh",
-    "build:win": "bash scripts/build-win.sh"
-  },
-  "pkg": {
-    "assets": [
-      "assets/**/*"
-    ]
+    "test": "go test ./...",
+    "test:mac": "go run ./cmd/build -test-mac",
+    "test:mac:smoke": "go run ./cmd/build -test-mac -smoke",
+    "start": "go run ./cmd/kobashi --no-open",
+    "grok:serve": "go run ./cmd/kobashi --grok-only",
+    "grok:prepare": "go run ./cmd/kobashi --grok-prepare",
+    "build:mac": "go run ./cmd/build -target darwin",
+    "build:win": "go run ./cmd/build -target windows"
   }
 }

@@ -1,0 +1,93 @@
+# Native migration
+
+The native implementation targets the behavior of **Kobashi v2.4.3**, source
+baseline `52b60cc`. The existing JavaScript implementation remains a development
+reference during migration; it is not part of the native application's runtime.
+
+The native candidate version is **3.0.0-beta.1** and is not a released update.
+Go 1.26 requires macOS 12 or newer; both ARM64 and Intel native targets use this
+minimum. This replaces the old Swift wrapper's macOS 11/10.15 deployment targets.
+Windows remains Windows 10/11 x64. Older macOS systems can continue using the
+released Node-based v2.4.3; native feature parity does not imply identical minimum
+operating-system support.
+
+## Architecture
+
+- `internal/bridge`: shared Go core for account state, upstream transport,
+  Codex/Claude/Grok protocols, model capabilities and configuration ownership.
+- `internal/imagemcp`: standalone stdio image tool, using only the loopback image
+  gateway. It neither reads account credentials nor starts the desktop bridge.
+- `macos`: Cocoa controls rendered by Swift, with a Go service child owned by its
+  parent input pipe. No WebKit or JavaScript runtime.
+- `internal/desktop`: Win32 controls and Windows lifecycle, linked into the Go
+  executable. No browser or WebView dependency.
+- `cmd/build`: staged, reproducible-source packaging of macOS and Windows
+  artifacts. Build intermediates remain outside the source and cloud folders.
+
+All shared UI changes are implemented for both platforms in the same change.
+The intended appearance, navigation, bridge controls and product semantics come
+from the current UI. Platform controls may draw fonts and focus rings differently.
+
+## Baseline and review
+
+PR #5 (`6b9ddf3`) supplied an initial Go and native-control reference. Its old
+behavior is not the migration's specification. In particular, its startup defaults,
+Codex account recovery, two-card layout and service-tier fallback must not replace
+the current product's behavior. Reusable portions are reviewed and updated against
+the feature ledger and current source.
+
+`scripts/refresh-native-parity.cjs` evaluates stored fixture inputs against the
+preserved JavaScript functions. Its output includes source hashes. These fixtures
+are development tests, not a production Node dependency. New capabilities also need
+mock HTTP and filesystem tests; the older fixture set alone is insufficient.
+
+The checked-in oracle sets currently contain 127 baseline cases, 85 Codex/Fast
+cases and 88 Claude/Grok/WebSearch cases. `scripts/codex-parity-fixtures.js`
+generates the Codex set; `node scripts/service-parity-fixtures.cjs --check`
+recomputes and checks the service set without changing files (`--write` is an
+explicit regeneration). These checks use synthetic inputs and pure reference
+modules, never a running bridge or a real upstream account.
+
+| Capability | Native implementation / acceptance area |
+| --- | --- |
+| KB-001 | GitHub device/token login, actual usage counters, TLS and proxy behavior |
+| KB-002 | Account-scoped model discovery, startup probes, Ultra and catalog lifecycle |
+| KB-003 | Request repair, exact retries, SSE identity and interruption |
+| KB-004 | Native account preservation, explicit legacy preference, surgical config restore |
+| KB-005 | Claude protocol routes, model aliases, effort and Desktop managed config |
+| KB-006 | Copilot-hosted WebSearch and result citations |
+| KB-007 | Grok gateway, persisted toggle/revision and isolated profile |
+| KB-008 | Three desktop launch actions, window reuse and constrained local control |
+| KB-009 | Three cards, 400×576 content, theme, usage, icon hover and footer |
+| KB-010 | Native windows, close/reopen, graceful quit, isolated builds and package checks |
+| KB-011 | Verified exact Fast sibling routes, hidden Fast endpoints and response aliases |
+| KB-012 | Image discovery/gateway, local MCP, cancellation, limits and original bytes |
+
+## Validation boundaries
+
+Use temporary homes, unused loopback ports, synthetic credentials and mock upstreams
+for automated checks. `--home` isolates client configuration and user-environment
+changes; `--port-offset` gives the four listeners separate ports. A normal native
+launch uses the production ports and must only be performed after the user quits
+the currently installed application.
+
+Record source parity, tests actually run, built artifact sizes, macOS visual checks
+and Windows execution separately. Cross-compilation proves that the Windows program
+builds; it does not demonstrate its on-screen behavior. No installation or public
+release is implied by an experimental branch or a successful build.
+
+The current source passed the full Go race suite, `go vet`, all three oracle
+sets, isolated Cocoa interaction/lifecycle checks, and an installed-Codex probe
+using a temporary account home and mock upstream. The latter also verifies that
+the compiled Go image MCP starts and reaches `ready`. Windows platform tests
+compile for amd64; actual Windows UI and launcher execution remains pending.
+
+## Candidate artifacts
+
+The 3.0.0-beta.1 local build produced a 7,181,375-byte universal macOS ZIP and an
+8,713,216-byte Windows x64 EXE. Their 96-file source manifests match exactly.
+The extracted macOS application is 17,098,263 bytes, includes two native Go cores
+and a universal Cocoa launcher, and passes permission, architecture and ad-hoc
+signature checks. The arm64 core's self-test and image MCP handshake were run.
+Windows was cross-compiled and its PE resources were checked; it was not executed.
+These are local candidate artifacts, not an installed or public release.

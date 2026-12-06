@@ -13,3 +13,7 @@ index.js.pre-rename.bak
 
 # Machine-specific build provenance and local diagnostics
 output/
+
+# Native local test/build binaries
+*.test
+*.syso

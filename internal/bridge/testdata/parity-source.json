@@ -1,0 +1,13 @@
+{
+  "baseline": "v2.4.3",
+  "sourceCommit": "52b60cc",
+  "cases": 127,
+  "sources": {
+    "lib/codex-config.js": "ec7eb4611164d71115d9193293d2f82a3572c34dba0cc0882e1f092fd2fcdf89",
+    "lib/codex-model-catalog.js": "4a81ab20063c48e3fde00b1740b092d1095baa1a228298f86d2d3bca1dfb0ab1",
+    "lib/codex-request-compat.js": "3a0ea34c711033d296af342622a0ef40c42c27820881329e40ed4d1e9ae44787",
+    "lib/responses-sse-normalizer.js": "dbc8998c3b9d7eae0f9013ac2e5c8d83a9b34da65b249e3a31f479cc958f6f15",
+    "lib/codex-service-tier.js": "0e1ca12629c9744228505e0cb5caa088b90aa1d1e5641f35fe0016415678e8e1",
+    "lib/codex-image-mcp.js": "d5c92b6459a19431a5eb5a1639ec744ccf22b277f3a8898c63ab6315b81280f8"
+  }
+}

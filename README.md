@@ -7,6 +7,12 @@ Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The current release is **2.4.3**.
 
+This branch develops **3.0.0-beta.1**, a native Go core with Cocoa on macOS and
+Win32 on Windows. Its packages do not contain Node.js, a browser engine, or a Web
+UI. The download links below still point to the released Node-based 2.4.3; the
+native candidate has not been published as a release. Existing screenshots also
+show that released version.
+
 <p align="center">
   <img src="assets/light.png?v=2.4.0" width="380" alt="Kobashi — light mode">
   &nbsp;&nbsp;
@@ -39,7 +45,8 @@ The command affects only this app. It does not disable Gatekeeper globally.
 ### Windows
 
 Download `Kobashi.exe` and run it directly. The dashboard opens in an Edge,
-Chrome, or Brave app window when one is available.
+Chrome, or Brave app window in released 2.4.3. The native candidate instead opens
+its own Win32 window and needs no installed browser for its interface.
 
 ## Quick start
 
@@ -103,7 +110,7 @@ client and the signed-in ChatGPT account.
 
 ## Requirements
 
-- macOS on Apple Silicon or Intel, or Windows 10/11 x64
+- Native candidate: macOS 12+ on Apple Silicon or Intel, or Windows 10/11 x64
 - A GitHub Copilot plan that includes the models or tools you want to use
 - Claude Code, OpenAI Codex, or Grok Build for the corresponding bridge
 
@@ -113,12 +120,13 @@ Image generation is billed separately against GitHub AI credits.
 ## Build and test
 
 ```bash
-npm test
-npm run test:mac       # macOS native window and lifecycle checks
-npm run build:mac      # dist/Kobashi.zip
-npm run build:win      # dist/Kobashi.exe
+go test -race ./...
+go run ./cmd/build -test-mac       # isolated native window and lifecycle checks
+go run ./cmd/build -target darwin  # dist/Kobashi.zip
+go run ./cmd/build -target windows # dist/Kobashi.exe
 ```
 
+Go 1.26+ is required; Cocoa builds also require macOS and Xcode Command Line Tools.
 Builds run from a disposable local copy outside the checkout and OneDrive. Only
 the completed installer and `SHA256SUMS.txt` return to `dist`; failed builds leave
 the previous artifacts in place. macOS packaging verifies executable modes,
@@ -126,8 +134,17 @@ architectures, and the completed bundle signature. Windows cross-builds verify t
 x64 GUI executable structure, while Windows-native builds also run the packaged
 self-test.
 
-Do not stop a running Kobashi instance to build or test it. `npm run test:mac`
+Do not stop a running Kobashi instance to build or test it. `go run ./cmd/build -test-mac`
 uses an isolated test app and does not bind the live bridge ports.
+
+For headless development, use `go run ./cmd/kobashi --no-open --home <temporary-home>
+--port-offset 10000`. `--grok-only` serves the standalone Grok gateway using the
+desktop-owned session; `--grok-prepare` prepares the managed desktop profile.
+`--image-mcp` is the bundled stdio image tool and does not launch the app.
+
+The retained JavaScript code and fixture-generating scripts are development-only
+behavior references. They are not included in native packages. Native source,
+package checks, and actual Windows UI validation are reported separately.
 
 ## License
 

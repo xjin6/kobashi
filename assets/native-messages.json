@@ -1,0 +1,13 @@
+{
+  "desktop_not_found": "Install the {app} desktop app, then click its icon again.",
+  "launch_failed": "Could not open {app}. Please try again.",
+  "launch_pending": "{app} is starting. Check for a system prompt before trying again.",
+  "shared_backend_running": "An older shared backend is still running. Stop it before opening the native desktop.",
+  "proxy_settings_unavailable": "Could not read the current system proxy. Please try again.",
+  "unsupported_platform": "Opening {app} from this icon is unavailable on this platform.",
+  "bridge_not_ready": "Connect to GitHub Copilot and enable the {app} bridge before trying again.",
+  "grok_other_profile_running": "Grok is open with a different or unconfirmed profile. Quit Grok, then click its icon here again.",
+  "no_grok_models": "This Copilot account has no available Grok models. Check model access in GitHub Copilot.",
+  "profile_conflict": "An existing Grok profile needs review. Back up and check the managed Grok profile before trying again.",
+  "profile_unavailable": "Could not prepare the Grok profile. Check that Kobashi's data directory is writable, then try again."
+}

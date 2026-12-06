@@ -1,0 +1,639 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type launchRunner func(context.Context, string, []string, []string) (string, error)
+type launchOperation struct {
+	done   chan struct{}
+	result object
+	err    error
+}
+type grokInstance struct{ ASN, PID string }
+type desktopLauncher struct {
+	Platform, Home, CodexHome string
+	Run                       launchRunner
+	Exists                    func(string) bool
+	Wait                      func(context.Context) error
+	mu                        sync.Mutex
+	pending                   map[string]*launchOperation
+	confirmed                 *grokInstance
+	Prepare                   func(context.Context) (string, string, error)
+	Ready                     func() bool
+	NativeAccount             func() (bool, error)
+}
+
+var appLaunchers sync.Map
+
+func desktopExists(path string) bool { _, err := os.Stat(path); return err == nil }
+func boundedLaunch(ctx context.Context, file string, args, env []string) (string, error) {
+	bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	command := exec.CommandContext(bounded, file, args...)
+	hideCommand(command)
+	if env != nil {
+		command.Env = env
+	}
+	out := &limitedLaunchBuffer{limit: 1 << 20}
+	command.Stdout = out
+	command.Stderr = out
+	err := command.Run()
+	return strings.TrimSpace(out.String()), err
+}
+
+type limitedLaunchBuffer struct {
+	bytes.Buffer
+	limit int
+}
+
+func (b *limitedLaunchBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := b.limit - b.Len()
+	if remaining > 0 {
+		_, _ = b.Buffer.Write(p[:min(n, remaining)])
+	}
+	return n, nil
+}
+func waitLaunch(ctx context.Context) error {
+	timer := time.NewTimer(200 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
+	if !contains([]string{"codex", "claude", "grok"}, name) {
+		return nil, errors.New("invalid_request")
+	}
+	value, _ := appLaunchers.LoadOrStore(a, &desktopLauncher{Platform: runtime.GOOS, Home: a.options.Home, CodexHome: a.options.CodexHome, Run: boundedLaunch, Exists: desktopExists, Wait: waitLaunch, pending: map[string]*launchOperation{}, Prepare: a.PrepareGrokProfile, NativeAccount: a.nativeAuthPreference, Ready: func() bool { s := a.snapshot(); return s.Token != "" && s.Grok }})
+	launcher := value.(*desktopLauncher)
+	if name == "grok" {
+		bound, cancel, stale := a.bindSession(ctx, "grok")
+		defer cancel()
+		result, err := launcher.open(bound, name)
+		if stale() {
+			return nil, errors.New("bridge_not_ready")
+		}
+		return result, err
+	}
+	return launcher.open(ctx, name)
+}
+func (l *desktopLauncher) open(ctx context.Context, name string) (object, error) {
+	l.mu.Lock()
+	if op := l.pending[name]; op != nil {
+		l.mu.Unlock()
+		select {
+		case <-op.done:
+			return op.result, op.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	op := &launchOperation{done: make(chan struct{})}
+	l.pending[name] = op
+	l.mu.Unlock()
+	switch name {
+	case "claude":
+		op.result, op.err = l.openClaude(ctx)
+	case "codex":
+		op.result, op.err = l.openCodex(ctx)
+	case "grok":
+		op.result, op.err = l.openGrok(ctx)
+	}
+	if op.err != nil {
+		safe := []string{"unsupported_platform", "desktop_not_found", "launch_failed", "launch_pending", "proxy_settings_unavailable", "shared_backend_running", "bridge_not_ready", "grok_other_profile_running", "no_grok_models", "profile_conflict", "profile_unavailable", "catalog_unavailable"}
+		if !contains(safe, op.err.Error()) {
+			op.err = errors.New("launch_failed")
+		}
+	}
+	l.mu.Lock()
+	delete(l.pending, name)
+	close(op.done)
+	l.mu.Unlock()
+	return op.result, op.err
+}
+func (l *desktopLauncher) run(ctx context.Context, file string, args ...string) (string, error) {
+	return l.Run(ctx, file, args, nil)
+}
+func (l *desktopLauncher) readPlist(ctx context.Context, app string) (object, error) {
+	text, err := l.run(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", filepath.Join(app, "Contents", "Info.plist"))
+	if err != nil {
+		return nil, err
+	}
+	var v object
+	if json.Unmarshal([]byte(text), &v) != nil {
+		return nil, errors.New("desktop_not_found")
+	}
+	return v, nil
+}
+
+var launchASN = regexp.MustCompile(`(?i)ASN:0x[\da-f]+-0x[\da-f]+:`)
+
+func (l *desktopLauncher) macInstances(ctx context.Context, bundle string) ([]string, error) {
+	text, err := l.run(ctx, "/usr/bin/lsappinfo", "-nonames", "find", "-bundleid", bundle)
+	if err != nil {
+		return nil, err
+	}
+	return launchASN.FindAllString(text, -1), nil
+}
+func (l *desktopLauncher) openClaude(ctx context.Context) (object, error) {
+	if l.Platform == "windows" {
+		text, err := l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsClaudeOpen}, nil)
+		if err != nil {
+			return nil, err
+		}
+		if text == "opened" || text == "already_running" {
+			return object{"state": text}, nil
+		}
+		return nil, errors.New(text)
+	}
+	if l.Platform != "darwin" {
+		return nil, errors.New("unsupported_platform")
+	}
+	before, err := l.macInstances(ctx, "com.anthropic.claudefordesktop")
+	if err != nil {
+		return nil, err
+	}
+	text, err := l.run(ctx, "/usr/bin/open", "-b", "com.anthropic.claudefordesktop")
+	if err != nil {
+		if regexp.MustCompile(`(?i)Unable to find application|kLSApplicationNotFoundErr|-10814`).MatchString(text) {
+			return nil, errors.New("desktop_not_found")
+		}
+		return nil, err
+	}
+	deadline := time.Now().Add(7 * time.Second)
+	for {
+		after, e := l.macInstances(ctx, "com.anthropic.claudefordesktop")
+		if e != nil {
+			return nil, e
+		}
+		if len(after) > 0 {
+			state := "opened"
+			for _, id := range after {
+				if contains(before, id) {
+					state = "already_running"
+				}
+			}
+			return object{"state": state}, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("launch_pending")
+		}
+		if e = l.Wait(ctx); e != nil {
+			return nil, e
+		}
+	}
+}
+func parseDesktopProxy(text string) (map[string]string, error) {
+	values := map[string]string{}
+	line := regexp.MustCompile(`^\s*([A-Za-z]+)\s*:\s*(.*?)\s*$`)
+	for _, row := range strings.Split(text, "\n") {
+		if m := line.FindStringSubmatch(row); m != nil {
+			values[m[1]] = m[2]
+		}
+	}
+	result := map[string]string{}
+	for _, item := range [][3]string{{"HTTP", "HTTP_PROXY", "http"}, {"HTTPS", "HTTPS_PROXY", "http"}, {"SOCKS", "ALL_PROXY", "socks5h"}} {
+		if values[item[0]+"Enable"] != "1" {
+			continue
+		}
+		host, port := values[item[0]+"Proxy"], values[item[0]+"Port"]
+		n, e := strconv.Atoi(port)
+		if e != nil || n < 1 || n > 65535 || !regexp.MustCompile(`^[A-Za-z0-9.:[\]_-]+$`).MatchString(host) {
+			return nil, errors.New("proxy_settings_unavailable")
+		}
+		if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+			host = "[" + host + "]"
+		}
+		result[item[1]] = fmt.Sprintf("%s://%s:%d", item[2], host, n)
+	}
+	if len(result) == 0 && (values["ProxyAutoConfigEnable"] == "1" || values["ProxyAutoDiscoveryEnable"] == "1") {
+		return nil, errors.New("proxy_settings_unavailable")
+	}
+	return result, nil
+}
+func desktopCodexArguments(app, home, codex string, proxies map[string]string, nativeAccount bool) []string {
+	values := [][2]string{{"CODEX_HOME", codex}, {"CODEX_ELECTRON_USER_DATA_PATH", filepath.Join(home, "Library", "Application Support", "Codex")}, {"CODEX_CLI_PATH", ""}, {"CODEX_APP_SERVER_WS_URL", ""}, {"CODEX_APP_SERVER_USE_LOCAL_DAEMON", "0"}, {"CODEX_APP_SERVER_FORCE_CLI", ""}, {"NO_PROXY", "127.0.0.1,localhost"}, {"no_proxy", "127.0.0.1,localhost"}}
+	if nativeAccount {
+		values = append(values, [2]string{"OPENAI_API_KEY", ""}, [2]string{"OPENAI_BASE_URL", ""})
+	}
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"} {
+		values = append(values, [2]string{name, proxies[name]}, [2]string{strings.ToLower(name), proxies[name]})
+	}
+	args := []string{}
+	for _, v := range values {
+		args = append(args, "--env", v[0]+"="+v[1])
+	}
+	return append(args, app)
+}
+func (l *desktopLauncher) codexPIDs(ctx context.Context, executable string) ([]string, error) {
+	output, err := l.run(ctx, "/bin/ps", "-axo", "pid=,comm=")
+	if err != nil {
+		return nil, err
+	}
+	pids := []string{}
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.Fields(line)
+		if len(parts) >= 2 && strings.Join(parts[1:], " ") == executable {
+			pids = append(pids, parts[0])
+		}
+	}
+	return pids, nil
+}
+func (l *desktopLauncher) openCodex(ctx context.Context) (object, error) {
+	if l.Platform == "windows" {
+		return l.openWindowsCodex(ctx)
+	}
+	if l.Platform != "darwin" {
+		return nil, errors.New("unsupported_platform")
+	}
+	app, executable := "", ""
+	for _, candidate := range []string{"/Applications/ChatGPT.app", "/Applications/Codex.app", filepath.Join(l.Home, "Applications", "ChatGPT.app"), filepath.Join(l.Home, "Applications", "Codex.app")} {
+		if !l.Exists(filepath.Join(candidate, "Contents", "Info.plist")) {
+			continue
+		}
+		info, e := l.readPlist(ctx, candidate)
+		name := str(info["CFBundleExecutable"])
+		if e != nil || info["CFBundleIdentifier"] != "com.openai.codex" || name == "" || filepath.Base(name) != name {
+			continue
+		}
+		exe := filepath.Join(candidate, "Contents", "MacOS", name)
+		if l.Exists(exe) {
+			app, executable = candidate, exe
+			break
+		}
+	}
+	if app == "" {
+		return nil, errors.New("desktop_not_found")
+	}
+	before, err := l.codexPIDs(ctx, executable)
+	if err != nil {
+		return nil, err
+	}
+	if len(before) == 0 && l.Exists(filepath.Join(l.CodexHome, "app-server-control", "app-server-control.sock")) {
+		return nil, errors.New("shared_backend_running")
+	}
+	output, err := l.run(ctx, "/usr/sbin/scutil", "--proxy")
+	if err != nil {
+		return nil, errors.New("proxy_settings_unavailable")
+	}
+	proxies, err := parseDesktopProxy(output)
+	if err != nil {
+		return nil, err
+	}
+	nativeAccount := true
+	if l.NativeAccount != nil {
+		nativeAccount, err = l.NativeAccount()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, err = l.Run(ctx, "/usr/bin/open", desktopCodexArguments(app, l.Home, l.CodexHome, proxies, nativeAccount), nil); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		after, e := l.codexPIDs(ctx, executable)
+		if e != nil {
+			return nil, e
+		}
+		if len(after) > 0 {
+			state := "opened"
+			for _, id := range after {
+				if contains(before, id) {
+					state = "already_running"
+				}
+			}
+			return object{"state": state}, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("launch_pending")
+		}
+		if e = l.Wait(ctx); e != nil {
+			return nil, e
+		}
+	}
+}
+func replaceLaunchEnv(base []string, values map[string]string) []string {
+	out := []string{}
+	for _, entry := range base {
+		key := strings.SplitN(entry, "=", 2)[0]
+		replace := false
+		for name := range values {
+			if strings.EqualFold(name, key) {
+				replace = true
+				break
+			}
+		}
+		if !replace {
+			out = append(out, entry)
+		}
+	}
+	for key, value := range values {
+		out = append(out, key+"="+value)
+	}
+	return out
+}
+func (l *desktopLauncher) windowsJSON(ctx context.Context, script string) ([]object, error) {
+	text, err := l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var rows []object
+	if json.Unmarshal([]byte(strings.TrimPrefix(text, "\ufeff")), &rows) != nil || rows == nil {
+		return nil, errors.New("launch_failed")
+	}
+	return rows, nil
+}
+func sameWindowsExecutable(a, b string) bool {
+	normalize := func(s string) string {
+		return strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(s, `\\?\`), "/", `\`))
+	}
+	return normalize(a) == normalize(b)
+}
+func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) {
+	store, err := l.windowsJSON(ctx, windowsCodexDiscovery)
+	if err != nil {
+		return nil, err
+	}
+	desktops := []object{}
+	for _, app := range store {
+		file, id := str(app["executable"]), str(app["appId"])
+		base := file[strings.LastIndexAny(file, "/\\")+1:]
+		if regexp.MustCompile(`^OpenAI\.Codex_[A-Za-z0-9]+![A-Za-z0-9._-]+$`).MatchString(id) && regexp.MustCompile(`(?i)^(ChatGPT|Codex)\.exe$`).MatchString(base) && len(file) > 2 && file[1] == ':' && l.Exists(file) {
+			desktops = append(desktops, app)
+		}
+	}
+	local := os.Getenv("LOCALAPPDATA")
+	if local == "" {
+		local = filepath.Join(l.Home, "AppData", "Local")
+	}
+	roots := []string{filepath.Join(local, "Programs", "OpenAI", "Codex"), filepath.Join(local, "Programs", "Codex")}
+	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+		if root := os.Getenv(env); root != "" {
+			roots = append(roots, filepath.Join(root, "OpenAI", "Codex"))
+		}
+	}
+	for _, root := range roots {
+		for _, name := range []string{"Codex.exe", "ChatGPT.exe", "app/Codex.exe", "app/ChatGPT.exe"} {
+			file := filepath.Join(root, filepath.FromSlash(name))
+			if l.Exists(file) {
+				desktops = append(desktops, object{"executable": file})
+			}
+		}
+	}
+	if len(desktops) == 0 {
+		return nil, errors.New("desktop_not_found")
+	}
+	processes, err := l.windowsJSON(ctx, windowsCodexProcesses)
+	if err != nil {
+		return nil, err
+	}
+	matching := func(rows []object, desktop object) []object {
+		out := []object{}
+		for _, row := range rows {
+			if number(row["pid"]) > 0 && sameWindowsExecutable(str(row["executable"]), str(desktop["executable"])) {
+				out = append(out, row)
+			}
+		}
+		return out
+	}
+	desktop := desktops[0]
+	for _, app := range desktops {
+		if len(matching(processes, app)) > 0 {
+			desktop = app
+			break
+		}
+	}
+	before := matching(processes, desktop)
+	target := copyObject(desktop)
+	target["pid"] = nil
+	if len(before) > 0 {
+		target["pid"] = before[0]["pid"]
+	}
+	values := map[string]string{"KOBASHI_CODEX_LAUNCH_TARGET": string(jsonBytes(target))}
+	if str(desktop["appId"]) == "" {
+		for key, value := range map[string]string{"CODEX_HOME": l.CodexHome, "CODEX_CLI_PATH": "", "CODEX_APP_SERVER_WS_URL": "", "CODEX_APP_SERVER_USE_LOCAL_DAEMON": "0", "CODEX_APP_SERVER_FORCE_CLI": "", "NO_PROXY": "127.0.0.1,localhost"} {
+			values[key] = value
+		}
+		nativeAccount := true
+		if l.NativeAccount != nil {
+			nativeAccount, err = l.NativeAccount()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if nativeAccount {
+			values["OPENAI_API_KEY"] = ""
+			values["OPENAI_BASE_URL"] = ""
+		}
+	}
+	if _, err = l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsCodexActivate}, replaceLaunchEnv(os.Environ(), values)); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		rows, e := l.windowsJSON(ctx, windowsCodexProcesses)
+		if e != nil {
+			return nil, e
+		}
+		after := matching(rows, desktop)
+		if len(after) > 0 {
+			state := "opened"
+			for _, row := range after {
+				for _, old := range before {
+					if row["pid"] == old["pid"] {
+						state = "already_running"
+					}
+				}
+			}
+			return object{"state": state}, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("launch_pending")
+		}
+		if e = l.Wait(ctx); e != nil {
+			return nil, e
+		}
+	}
+}
+
+func sameDesktopPath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	left, e1 := filepath.EvalSymlinks(a)
+	right, e2 := filepath.EvalSymlinks(b)
+	return e1 == nil && e2 == nil && left == right
+}
+func (l *desktopLauncher) grokInstance(ctx context.Context, app string) (*grokInstance, error) {
+	asn, err := l.run(ctx, "/usr/bin/lsappinfo", "-nonames", "find", "-bundleid", "com.grokapp.desktop")
+	if err != nil {
+		return nil, err
+	}
+	asn = strings.TrimSpace(asn)
+	if asn == "" {
+		return nil, nil
+	}
+	if !regexp.MustCompile(`(?i)^ASN:0x[\da-f]+-0x[\da-f]+:$`).MatchString(asn) {
+		return nil, errors.New("grok_other_profile_running")
+	}
+	info, err := l.run(ctx, "/usr/bin/lsappinfo", "info", "-only", "pid", "-only", "bundlepath", asn)
+	if err != nil {
+		return nil, err
+	}
+	pid := regexp.MustCompile(`(?m)^"pid"=(\d+)$`).FindStringSubmatch(info)
+	path := regexp.MustCompile(`(?m)^"LSBundlePath"=(.*)$`).FindStringSubmatch(info)
+	var bundle string
+	if len(path) < 2 || json.Unmarshal([]byte(path[1]), &bundle) != nil || len(pid) < 2 || !sameDesktopPath(bundle, app) {
+		return nil, errors.New("grok_other_profile_running")
+	}
+	return &grokInstance{ASN: asn, PID: pid[1]}, nil
+}
+func (l *desktopLauncher) grokOwnsLog(ctx context.Context, instance *grokInstance, root string) bool {
+	logs := filepath.Join(root, "logs")
+	if !l.Exists(logs) {
+		return false
+	}
+	output, err := l.run(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", instance.PID, "-F", "pfan", "+d", logs)
+	if err != nil && output == "" {
+		return false
+	}
+	matching, writable := false, false
+	for _, field := range strings.Split(output, "\n") {
+		if len(field) == 0 {
+			continue
+		}
+		switch field[0] {
+		case 'p':
+			matching = field == "p"+instance.PID
+		case 'f':
+			writable = false
+		case 'a':
+			writable = field == "aw" || field == "au"
+		case 'n':
+			name := field[1:]
+			if matching && writable && regexp.MustCompile(`^app\.log\.\d{4}-\d{2}-\d{2}$`).MatchString(filepath.Base(name)) && sameDesktopPath(filepath.Dir(name), logs) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+const activateGrokScript = `ObjC.import("AppKit");
+function run(args) {
+  const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(args[0]));
+  if (ObjC.unwrap(app.bundleIdentifier) !== args[1] || app.terminated) return "missing";
+  return app.activateWithOptions(3) ? "activated" : "refused";
+}`
+
+func (l *desktopLauncher) openGrok(ctx context.Context) (object, error) {
+	if l.Platform != "darwin" {
+		return nil, errors.New("unsupported_platform")
+	}
+	ready := func() bool { return ctx.Err() == nil && l.Ready != nil && l.Ready() }
+	if !ready() {
+		return nil, errors.New("bridge_not_ready")
+	}
+	root := filepath.Join(l.Home, ".kobashi", "grok-desktop")
+	app := ""
+	for _, candidate := range []string{"/Applications/Grok.app", filepath.Join(l.Home, "Applications", "Grok.app")} {
+		if !l.Exists(filepath.Join(candidate, "Contents", "Info.plist")) || !l.Exists(filepath.Join(candidate, "Contents", "MacOS", "grok-app")) {
+			continue
+		}
+		info, e := l.readPlist(ctx, candidate)
+		if e == nil && info["CFBundleIdentifier"] == "com.grokapp.desktop" && info["CFBundleExecutable"] == "grok-app" {
+			app = candidate
+			break
+		}
+	}
+	if app == "" {
+		return nil, errors.New("desktop_not_found")
+	}
+	focus := func(instance *grokInstance, state string) (object, error) {
+		if !ready() {
+			return nil, errors.New("bridge_not_ready")
+		}
+		result, e := l.run(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", activateGrokScript, instance.PID, "com.grokapp.desktop")
+		if e != nil || strings.TrimSpace(result) != "activated" {
+			return nil, errors.New("launch_failed")
+		}
+		if !ready() {
+			return nil, errors.New("bridge_not_ready")
+		}
+		return object{"state": state}, nil
+	}
+	before, err := l.grokInstance(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	if before != nil {
+		if l.confirmed == nil || *l.confirmed != *before || !l.grokOwnsLog(ctx, before, root) {
+			return nil, errors.New("grok_other_profile_running")
+		}
+		return focus(before, "already_running")
+	}
+	l.confirmed = nil
+	if !ready() {
+		return nil, errors.New("bridge_not_ready")
+	}
+	prepared, agentHome, err := l.Prepare(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if prepared != root || agentHome != filepath.Join(root, "agent-home") {
+		return nil, errors.New("profile_conflict")
+	}
+	if !ready() {
+		return nil, errors.New("bridge_not_ready")
+	}
+	if instance, e := l.grokInstance(ctx, app); e != nil {
+		return nil, e
+	} else if instance != nil {
+		return nil, errors.New("grok_other_profile_running")
+	}
+	if _, err = l.run(ctx, "/usr/bin/open", "-g", "--env", "GROK_APP_HOME="+root, "--env", "GROK_HOME="+agentHome, app); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if !ready() {
+			return nil, errors.New("bridge_not_ready")
+		}
+		instance, e := l.grokInstance(ctx, app)
+		if e != nil {
+			return nil, e
+		}
+		if instance != nil && l.grokOwnsLog(ctx, instance, root) {
+			l.confirmed = instance
+			return focus(instance, "opened")
+		}
+		if time.Now().After(deadline) {
+			if instance != nil {
+				return nil, errors.New("grok_other_profile_running")
+			}
+			return nil, errors.New("launch_pending")
+		}
+		if e = l.Wait(ctx); e != nil {
+			return nil, e
+		}
+	}
+}

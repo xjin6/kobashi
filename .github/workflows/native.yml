@@ -1,0 +1,41 @@
+name: Native parity and packages
+
+on:
+  push:
+    branches: [codex/native-go]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: darwin
+          - os: windows-latest
+            target: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test shared core and platform code
+        run: go test -race ./...
+      - name: Build and verify native package
+        run: go run ./cmd/build -target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kobashi-native-${{ matrix.target }}
+          path: |
+            dist/Kobashi.zip
+            dist/Kobashi.exe
+            dist/SHA256SUMS.txt
+            output/*build*.json
+          if-no-files-found: error
