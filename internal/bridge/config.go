@@ -305,7 +305,7 @@ func (a *App) injectClaude() error {
 	if settingsError != nil && !errors.Is(settingsError, errInvalidJSONConfiguration) {
 		return settingsError
 	}
-	desktopError := a.injectClaudeDesktop()
+	desktopError := a.prepareClaudeDesktop(a.ctx, false)
 	if desktopError != nil {
 		// A failed Desktop transaction rolls itself back. If the CLI write had
 		// succeeded, restore it too so a failed toggle never leaves half-owned

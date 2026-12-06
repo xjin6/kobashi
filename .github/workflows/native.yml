@@ -31,11 +31,22 @@ jobs:
       - name: Build and verify native package
         run: go run ./cmd/build -target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
+        if: matrix.target == 'darwin'
         with:
           name: kobashi-native-${{ matrix.target }}
           path: |
-            dist/Kobashi.zip
+            dist/Kobashi-macOS-arm64.zip
+            dist/Kobashi-macOS-x64.zip
+            dist/SHA256SUMS.txt
+            output/last-native-darwin-arm64-build.json
+            output/last-native-darwin-amd64-build.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'windows'
+        with:
+          name: kobashi-native-windows
+          path: |
             dist/Kobashi.exe
             dist/SHA256SUMS.txt
-            output/*build*.json
+            output/last-native-windows-build.json
           if-no-files-found: error

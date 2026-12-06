@@ -124,14 +124,14 @@ func TestGrokLauncherRequiresProfileEvidenceAndReusesConfirmedWindow(t *testing.
 		t.Fatal(result, e, prepared, launched)
 	}
 	result, e = l.open(context.Background(), "grok")
-	if e != nil || result["state"] != "already_running" || prepared != 1 || launched != 1 {
+	if e != nil || result["state"] != "already_running" || prepared != 2 || launched != 1 {
 		t.Fatal(result, e, prepared, launched)
 	}
 	l.confirmed = nil
 	if _, e = l.open(context.Background(), "grok"); e == nil || e.Error() != "grok_other_profile_running" {
 		t.Fatal("adopted foreign process", e)
 	}
-	if launched != 1 || prepared != 1 {
+	if launched != 1 || prepared != 2 {
 		t.Fatal("mutated foreign profile")
 	}
 }

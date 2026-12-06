@@ -19,11 +19,11 @@ import (
 	"time"
 )
 
-func TestReleaseArchitecturePlansKeepUniversalAndSeparateDownloads(t *testing.T) {
+func TestReleaseArchitecturePlansPublishOnlyThinDownloads(t *testing.T) {
 	for _, tc := range []struct {
 		target, arch, name string
 		arches             []string
-	}{{"darwin", "", "Kobashi.zip", []string{"arm64", "amd64"}}, {"darwin", "universal", "Kobashi.zip", []string{"arm64", "amd64"}}, {"darwin", "arm64", "Kobashi-macOS-arm64.zip", []string{"arm64"}}, {"darwin", "amd64", "Kobashi-macOS-x64.zip", []string{"amd64"}}, {"windows", "", "Kobashi.exe", []string{"amd64"}}, {"windows", "amd64", "Kobashi.exe", []string{"amd64"}}} {
+	}{{"darwin", "arm64", "Kobashi-macOS-arm64.zip", []string{"arm64"}}, {"darwin", "amd64", "Kobashi-macOS-x64.zip", []string{"amd64"}}, {"windows", "", "Kobashi.exe", []string{"amd64"}}, {"windows", "amd64", "Kobashi.exe", []string{"amd64"}}} {
 		p, err := planRelease(tc.target, tc.arch)
 		if err != nil || p.Filename != tc.name || !reflect.DeepEqual(p.Architectures, tc.arches) {
 			t.Fatal(tc, p, err)
@@ -40,12 +40,16 @@ func TestReleaseArchitecturePlansKeepUniversalAndSeparateDownloads(t *testing.T)
 			}
 		}
 	}
-	for _, tc := range [][2]string{{"darwin", "x64"}, {"darwin", "386"}, {"windows", "arm64"}, {"windows", "universal"}, {"linux", "amd64"}} {
+	for _, tc := range [][2]string{{"darwin", "universal"}, {"darwin", "x64"}, {"darwin", "386"}, {"windows", "arm64"}, {"windows", "universal"}, {"linux", "amd64"}} {
 		if _, err := planRelease(tc[0], tc[1]); err == nil {
 			t.Fatal("unsupported target accepted", tc)
 		}
 	}
-	for _, arches := range [][]string{nil, {}, {"arm64", "arm64"}, {"386"}, {"arm64", "amd64", "arm64"}} {
+	plans, err := releasePlans("darwin", "")
+	if err != nil || len(plans) != 2 || plans[0].Filename != macArmZIP || plans[1].Filename != macIntelZIP {
+		t.Fatal(plans, err)
+	}
+	for _, arches := range [][]string{nil, {}, {"arm64", "amd64"}, {"arm64", "arm64"}, {"386"}, {"arm64", "amd64", "arm64"}} {
 		if _, err := macArchitectures(arches); err == nil {
 			t.Fatal("invalid architecture list", arches)
 		}
@@ -59,11 +63,11 @@ func TestSingleArchitecturePublishKeepsAllOtherPackagesAndDigests(t *testing.T) 
 	}
 	for _, name := range []string{"Kobashi-macOS-arm64.zip", "Kobashi-macOS-x64.zip"} {
 		fixture(t, scratch, map[string]string{name: "new " + name})
-		if err := publish(dist, filepath.Join(scratch, name), name); err != nil {
+		if err := publishReleases(dist, map[string]string{name: filepath.Join(scratch, name)}, "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"Kobashi.zip", "Kobashi.exe"} {
+	for _, name := range []string{"Kobashi.exe"} {
 		data, _ := os.ReadFile(filepath.Join(dist, name))
 		if string(data) != "old "+name {
 			t.Fatal("overwrote other release", name)
@@ -74,7 +78,7 @@ func TestSingleArchitecturePublishKeepsAllOtherPackagesAndDigests(t *testing.T) 
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 4 {
+	if len(lines) != 3 {
 		t.Fatal(string(data))
 	}
 	for _, line := range lines {
@@ -89,7 +93,7 @@ func TestSingleArchitecturePublishKeepsAllOtherPackagesAndDigests(t *testing.T) 
 func TestArchitectureProvenanceDescribesHostCoverageAndUnpackedSize(t *testing.T) {
 	source, destination := t.TempDir(), t.TempDir()
 	created := time.Date(2026, 12, 5, 17, 12, 0, 0, time.UTC)
-	for _, arch := range []string{"universal", "arm64", "amd64"} {
+	for _, arch := range []string{"arm64", "amd64"} {
 		plan, err := planRelease("darwin", arch)
 		if err != nil {
 			t.Fatal(err)

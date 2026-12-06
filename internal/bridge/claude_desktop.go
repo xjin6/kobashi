@@ -1,11 +1,13 @@
 package bridge
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +17,7 @@ import (
 	"sync"
 )
 
+const claudeModelCache = "claude-desktop-models.json"
 const claudeProfileID = "8f96d38e-d52e-4dd8-b154-a063b0d18923"
 
 var claudeProfileKeys = []string{"inferenceGatewayBaseUrl", "inferenceGatewayAuthScheme", "inferenceGatewayApiKey", "inferenceProvider", "modelDiscoveryEnabled", "inferenceModels"}
@@ -317,11 +320,37 @@ func (a *App) restoreClaudeDesktopLocked() error {
 	}
 	return removeOptional(journal)
 }
-func (a *App) injectClaudeDesktop() error {
-	a.mu.RLock()
-	raw := append([]object{}, a.rawModels...)
-	a.mu.RUnlock()
-	return a.applyClaudeDesktop(buildClaudeRoutes(raw), false)
+func (a *App) prepareClaudeDesktop(ctx context.Context, refresh bool) error {
+	// The selected profile is snapshotted at Desktop startup. Discover before
+	// selecting it: the HTTP discovery list alone cannot set behavesAs/prefer1m.
+	raw, err := a.discover(ctx, false)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		log.Printf("Claude Desktop model discovery unavailable: %v", err)
+		if refresh {
+			return nil
+		}
+		return a.applyClaudeDesktop(nil, false)
+	}
+	return a.applyClaudeDesktop(buildClaudeRoutes(raw), refresh)
+}
+
+// The launcher owns the action lock. Only prepare the Kobashi picker if the
+// user is still using it. A prior CLI-only install may have no journal yet.
+func (a *App) refreshClaudeBeforeOpen(ctx context.Context) error {
+	state := a.snapshot()
+	if !state.Claude || state.Token == "" {
+		return nil
+	}
+	_, err := os.Stat(a.path("claude-desktop-state.json"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ctx, cancel, _ := a.bindSession(ctx, "claude")
+	defer cancel()
+	return a.prepareClaudeDesktop(ctx, err == nil)
 }
 
 // Configuration changes share the application's action lock with disable,
@@ -418,6 +447,11 @@ func (a *App) applyClaudeDesktopLocked(routes []claudeRoute, refresh bool) error
 		return err
 	}
 	nextProfile := copyObject(profile)
+	if refresh && profile != nil && (profile["inferenceProvider"] != "gateway" || profile["inferenceGatewayBaseUrl"] != fmt.Sprintf("http://127.0.0.1:%d/claude-desktop", a.options.Ports.Claude)) {
+		// Changing the selected profile's destination is also a manual switch.
+		// Never write Copilot rows over the new gateway's model list.
+		return nil
+	}
 	if !refresh || profile == nil {
 		key, e := a.claudeGatewayKey()
 		if e != nil {
@@ -429,10 +463,50 @@ func (a *App) applyClaudeDesktopLocked(routes []claudeRoute, refresh bool) error
 		nextProfile["inferenceGatewayApiKey"] = key
 		nextProfile["modelDiscoveryEnabled"] = true
 	}
-	if list := claudeDesktopModels(routes); len(list) > 0 {
-		nextProfile["inferenceModels"] = list
+	// Keep only the last picker projection (never credentials or routing
+	// records) for an offline restart. A successful empty catalog supersedes
+	// it. A cached row can render a picker but cannot authorize inference.
+	var snapshot, cached object
+	account := a.snapshot().Token
+	cacheFile := a.path(claudeModelCache)
+	if account != "" {
+		cached, _ = readDesktopObject(cacheFile)
+	}
+	if routes != nil {
+		list := claudeDesktopModels(routes)
+		if len(list) > 0 {
+			nextProfile["inferenceModels"] = list
+		} else {
+			delete(nextProfile, "inferenceModels")
+		}
+		if account != "" {
+			snapshot = object{"account": digest(account), "models": list}
+		}
+	} else if account != "" && cached["account"] == digest(account) {
+		delete(nextProfile, "inferenceModels")
+		// Copy only Kobashi's stable presentation fields while offline.
+		// The live gateway still resolves all inference against its raw catalog.
+		var rows []any
+		for _, item := range arr(cached["models"]) {
+			row := obj(item)
+			if !claudeRoleID.MatchString(str(row["name"])) {
+				continue
+			}
+			rows = append(rows, picked(row, []string{"name", "labelOverride", "supports1m", "prefer1m", "behavesAs", "maxEffort"}))
+			if len(rows) == 200 {
+				break
+			}
+		}
+		if len(rows) > 0 {
+			nextProfile["inferenceModels"] = rows
+		}
 	} else {
 		delete(nextProfile, "inferenceModels")
+	}
+	if snapshot != nil {
+		if e := writeDesktopChange(cacheFile, cached, snapshot, false); e != nil {
+			log.Printf("Claude Desktop picker cache unavailable: %v", e)
+		}
 	}
 	if refresh {
 		return writeDesktopChange(target.Profile, profile, nextProfile, false)

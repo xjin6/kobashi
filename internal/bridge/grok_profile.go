@@ -22,6 +22,8 @@ type grokProvider struct {
 var grokProfileMu sync.Mutex
 var grokParentID = regexp.MustCompile(`^kobashi-(?:responses|chat)(?:-fixed)?$`)
 
+const nodeDashboardGrokBase = "http://127.0.0.1:18922/grok/v1"
+
 func grokDesktopProviders(catalog object) ([]grokProvider, error) {
 	if arr(catalog["data"]) == nil {
 		return nil, errors.New("Invalid model list from the Grok gateway")
@@ -298,7 +300,9 @@ func refreshGrokConfig(source string, settings object, providers []grokProvider,
 	owned := map[string]bool{}
 	children := map[string]string{}
 	ownedBase := func(s *grokSection) bool {
-		return s != nil && (s.text("base_url") == "http://127.0.0.1:18924/v1" || s.text("base_url") == base)
+		return s != nil && (s.text("base_url") == nodeDashboardGrokBase ||
+			s.text("base_url") == "http://127.0.0.1:18924/v1" ||
+			s.text("base_url") == base)
 	}
 	for id, row := range existing {
 		backend := "chat_completions"

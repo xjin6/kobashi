@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -342,17 +343,28 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 			fail(gatewayFailure(401, "Claude bridge session changed"))
 			return
 		}
+		if route.Format == "messages" {
+			// Already in Anthropic's wire format. Decoding arbitrary tool input
+			// through float64 here would round large integer identifiers.
+			raw := bytes.TrimSpace(data)
+			if len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
+				fail(errors.New("Invalid Copilot JSON response"))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+			return
+		}
 		var upstream object
 		if json.Unmarshal(data, &upstream) != nil {
 			fail(errors.New("Invalid Copilot JSON response"))
 			return
 		}
-		if route.Format != "messages" {
-			upstream, e = translateClaudeResponse(route.Format, upstream, str(body["model"]), str(route.Model["id"]))
-			if e != nil {
-				fail(e)
-				return
-			}
+		upstream, e = translateClaudeResponse(route.Format, upstream, str(body["model"]), str(route.Model["id"]))
+		if e != nil {
+			fail(e)
+			return
 		}
 		respond(w, 200, upstream)
 		return

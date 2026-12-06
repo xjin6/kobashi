@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -69,10 +70,27 @@ func claudePickerID(model object) string {
 	return fmt.Sprintf("%s%06d-%06d", claudeAliasPrefix, binary.BigEndian.Uint32(h[:4])%1000000, binary.BigEndian.Uint32(h[4:8])%1000000)
 }
 func advertisedEfforts(model object) any {
-	if v, ok := obj(nested(model, "capabilities", "supports"))["reasoning_effort"]; ok {
+	if v := nested(model, "capabilities", "supports", "reasoning_effort"); v != nil {
 		return v
 	}
 	return nested(model, "capabilities", "reasoning_effort")
+}
+
+// Copilot can advertise the total context window and the maximum prompt
+// separately. Callers choose which limit they need; missing, fractional or
+// malformed values don't mask a valid fallback.
+func copilotTokenLimit(model object, allowNumericString bool, fields ...string) int {
+	limits := obj(nested(model, "capabilities", "limits"))
+	for _, field := range fields {
+		if _, quoted := limits[field].(string); quoted && !allowNumericString {
+			continue
+		}
+		n := number(limits[field])
+		if n > 0 && n <= (1<<53)-1 && n == math.Trunc(n) {
+			return int(n)
+		}
+	}
+	return 0
 }
 func canonicalClaudeEffort(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
@@ -127,6 +145,12 @@ func desktopEffortProfile(model object) (string, string) {
 			}
 		}
 	}
+	// This template matches a 200k window exactly. Its CLI clamps xhigh to
+	// high, so it is only suitable when the model doesn't offer xhigh.
+	if copilotTokenLimit(model, true, "max_context_window_tokens") == 200000 &&
+		v["xhigh"] == "" && !strings.HasSuffix(strings.ToLower(str(model["id"])), "-1m") {
+		return "claude-sonnet-4-6", desktopEffortLevels[n-1]
+	}
 	return "claude-sonnet-5", desktopEffortLevels[n-1]
 }
 func chooseClaudeEffort(req, model object) string {
@@ -145,12 +169,13 @@ func chooseClaudeEffort(req, model object) string {
 	} else if wanted == "" && thinking["type"] == "adaptive" {
 		wanted = "xhigh"
 	} else if wanted == "" && thinking["type"] == "enabled" {
-		budget := number(thinking["budget_tokens"])
 		wanted = "high"
-		if budget < 4000 {
-			wanted = "low"
-		} else if budget < 16000 {
-			wanted = "medium"
+		if value, provided := thinking["budget_tokens"]; provided {
+			if budget := number(value); budget < 4000 {
+				wanted = "low"
+			} else if budget < 16000 {
+				wanted = "medium"
+			}
 		}
 	}
 	wanted = canonicalClaudeEffort(wanted)
@@ -209,11 +234,8 @@ func buildClaudeRoutes(raw []object) []claudeRoute {
 			name = id
 		}
 		behaves, maxEffort := desktopEffortProfile(model)
-		limit := nested(model, "capabilities", "limits", "max_context_window_tokens")
-		if limit == nil {
-			limit = nested(model, "capabilities", "limits", "max_prompt_tokens")
-		}
-		routes = append(routes, claudeRoute{ID: claudePickerID(model), Name: name, Format: format, Path: path, Model: model, BehavesAs: behaves, MaxEffort: maxEffort, Supports1M: number(limit) >= 1000000 || strings.HasSuffix(strings.ToLower(id), "-1m")})
+		limit := copilotTokenLimit(model, true, "max_context_window_tokens", "max_prompt_tokens")
+		routes = append(routes, claudeRoute{ID: claudePickerID(model), Name: name, Format: format, Path: path, Model: model, BehavesAs: behaves, MaxEffort: maxEffort, Supports1M: limit >= 1000000 || strings.HasSuffix(strings.ToLower(id), "-1m")})
 	}
 	rank := func(r claudeRoute) int {
 		if r.Model["is_chat_default"] == true {
@@ -328,6 +350,12 @@ func listClaudeRouteModels(routes []claudeRoute, desktop bool) object {
 		m := object{"type": "model", "id": id, "display_name": r.Name, "description": "GitHub Copilot · " + str(r.Model["id"]), "created_at": "2024-01-01T00:00:00Z"}
 		if r.Supports1M {
 			m["supports1m"] = true
+		}
+		if desktop {
+			m["supports_1m"] = r.Supports1M
+			if limit := copilotTokenLimit(r.Model, true, "max_prompt_tokens"); limit > 0 {
+				m["max_input_tokens"] = limit
+			}
 		}
 		if first == nil {
 			first = id

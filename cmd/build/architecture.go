@@ -15,6 +15,25 @@ type releasePlan struct {
 	Architectures                  []string
 }
 
+const (
+	macArmZIP          = "Kobashi-macOS-arm64.zip"
+	macIntelZIP        = "Kobashi-macOS-x64.zip"
+	legacyUniversalZIP = "Kobashi.zip"
+)
+
+func releasePlans(target, architecture string) ([]releasePlan, error) {
+	if target == "darwin" && architecture == "" {
+		arm, _ := planRelease(target, "arm64")
+		intel, _ := planRelease(target, "amd64")
+		return []releasePlan{arm, intel}, nil
+	}
+	p, err := planRelease(target, architecture)
+	if err != nil {
+		return nil, err
+	}
+	return []releasePlan{p}, nil
+}
+
 func planRelease(target, architecture string) (releasePlan, error) {
 	p := releasePlan{Target: target}
 	switch target {
@@ -24,19 +43,14 @@ func planRelease(target, architecture string) (releasePlan, error) {
 		}
 		p.Architecture, p.Architectures, p.Filename = "amd64", []string{"amd64"}, "Kobashi.exe"
 	case "darwin":
-		if architecture == "" {
-			architecture = "universal"
-		}
 		p.Architecture = architecture
 		switch architecture {
-		case "universal":
-			p.Architectures, p.Filename = []string{"arm64", "amd64"}, "Kobashi.zip"
 		case "arm64":
-			p.Architectures, p.Filename = []string{"arm64"}, "Kobashi-macOS-arm64.zip"
+			p.Architectures, p.Filename = []string{"arm64"}, macArmZIP
 		case "amd64":
-			p.Architectures, p.Filename = []string{"amd64"}, "Kobashi-macOS-x64.zip"
+			p.Architectures, p.Filename = []string{"amd64"}, macIntelZIP
 		default:
-			return p, errors.New("macOS architecture must be universal, arm64 or amd64")
+			return p, errors.New("macOS -arch must be arm64 or amd64; omit it to build both ZIPs")
 		}
 	default:
 		return p, errors.New("target must be windows or darwin")
@@ -46,7 +60,7 @@ func planRelease(target, architecture string) (releasePlan, error) {
 
 func (p releasePlan) provenanceName() string {
 	suffix := p.Target
-	if p.Target == "darwin" && p.Architecture != "universal" {
+	if p.Target == "darwin" {
 		suffix += "-" + p.Architecture
 	}
 	return "last-native-" + suffix + "-build.json"
@@ -59,16 +73,11 @@ func (p releasePlan) canSelfTest(hostOS, hostArch string) bool {
 type macArchitecture struct{ goArch, swiftArch, binary string }
 
 func macArchitectures(architectures []string) ([]macArchitecture, error) {
-	if len(architectures) == 0 || len(architectures) > 2 {
-		return nil, errors.New("one or both macOS architectures must be selected")
+	if len(architectures) != 1 {
+		return nil, errors.New("a macOS package must contain exactly one architecture")
 	}
 	result := []macArchitecture{}
-	seen := map[string]bool{}
 	for _, architecture := range architectures {
-		if seen[architecture] {
-			return nil, fmt.Errorf("duplicate macOS architecture: %s", architecture)
-		}
-		seen[architecture] = true
 		switch architecture {
 		case "arm64":
 			result = append(result, macArchitecture{"arm64", "arm64", "kobashi-arm64"})
@@ -81,7 +90,7 @@ func macArchitectures(architectures []string) ([]macArchitecture, error) {
 	return result, nil
 }
 
-var releaseFiles = []string{"Kobashi.exe", "Kobashi.zip", "Kobashi-macOS-arm64.zip", "Kobashi-macOS-x64.zip"}
+var releaseFiles = []string{"Kobashi.exe", macArmZIP, macIntelZIP}
 
 func buildDateStamp(created time.Time) string {
 	return created.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02")

@@ -217,13 +217,15 @@ func (a *App) initialize() {
 		return
 	}
 	a.models.setAccount(saved.Token)
-	if saved.Codex {
-		if err = a.injectCodex(); err != nil {
+	// Desktop snapshots its model capabilities on launch. Publish them before
+	// any potentially long-running Codex capability checks.
+	if saved.Claude {
+		if err = a.injectClaude(); err != nil {
 			a.report(err)
 		}
 	}
-	if saved.Claude {
-		if err = a.injectClaude(); err != nil {
+	if saved.Codex {
+		if err = a.injectCodex(); err != nil {
 			a.report(err)
 		}
 	}
@@ -535,13 +537,9 @@ func (a *App) validateToken(ctx context.Context, token, method string) (object, 
 	if err = a.saveSession(); err != nil {
 		return nil, err
 	}
-	if err = a.injectCodex(); err != nil {
-		return nil, err
-	}
-	if err = a.injectClaude(); err != nil {
-		return nil, err
-	}
-	if err = a.prepareGrok(); err != nil {
+	// Each enabled bridge owns separate files. An invalid configuration for
+	// one client must not leave another client's newly enabled profile missing.
+	if err = errors.Join(a.injectClaude(), a.injectCodex(), a.prepareGrok()); err != nil {
 		return nil, err
 	}
 	return object{"ok": true, "username": who["login"]}, nil

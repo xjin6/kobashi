@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 )
@@ -20,7 +19,7 @@ import (
 func main() {
 	target := flag.String("target", runtime.GOOS, "windows or darwin")
 	destination := flag.String("output", "", "Directory for finished artifacts; default: dist")
-	architecture := flag.String("arch", "", "macOS: universal (default), arm64 or amd64; Windows: amd64")
+	architecture := flag.String("arch", "", "macOS: arm64 or amd64 (default: both as separate ZIPs); Windows: amd64")
 	testMac := flag.Bool("test-mac", false, "Run isolated Cocoa lifecycle checks on macOS")
 	smoke := flag.Bool("smoke", false, "Run the interactive isolated Cocoa smoke check")
 	flag.Parse()
@@ -155,7 +154,7 @@ func run(workspace string, env []string, name string, args ...string) error {
 	return nil
 }
 func build(target, destination, architecture string) error {
-	plan, err := planRelease(target, architecture)
+	plans, err := releasePlans(target, architecture)
 	if err != nil {
 		return err
 	}
@@ -242,56 +241,6 @@ func build(target, destination, architecture string) error {
 	env = envWith(env, "TMP", scratch)
 	env = envWith(env, "TEMP", scratch)
 	env = envWith(env, "CLANG_MODULE_CACHE_PATH", filepath.Join(workspace, "clang-module-cache"))
-	output := filepath.Join(workspace, "output")
-	if err = os.MkdirAll(output, 0700); err != nil {
-		return err
-	}
-	name := plan.Filename
-	var installedBytes int64
-	if target == "windows" {
-		icon, readErr := os.ReadFile(filepath.Join(workspace, "assets", "kobashi-icon.ico"))
-		if readErr != nil {
-			return readErr
-		}
-		if err = writeWindowsResources(filepath.Join(workspace, "cmd", "kobashi", "resources_windows_amd64.syso"), icon, pkg.Version); err != nil {
-			return err
-		}
-		winEnv := envWith(env, "GOOS", "windows")
-		winEnv = envWith(winEnv, "GOARCH", "amd64")
-		if err = run(workspace, winEnv, "go", "build", "-trimpath", "-ldflags", nativeLinkerFlags(pkg.Version, buildDate, true), "-o", filepath.Join(output, name), "./cmd/kobashi"); err != nil {
-			return err
-		}
-		if err = verifyWindows(filepath.Join(output, name), pkg.Version); err != nil {
-			return err
-		}
-		if runtime.GOOS == "windows" {
-			if err = verifyRuntime(workspace, env, filepath.Join(output, name), pkg.Version); err != nil {
-				return err
-			}
-		}
-	} else {
-		if err = buildMac(workspace, output, env, pkg.Version, buildDate, plan.Architectures); err != nil {
-			return err
-		}
-		app := filepath.Join(output, "Kobashi.app")
-		installedBytes, err = unpackedSize(app)
-		if err != nil {
-			return err
-		}
-		if err = run(workspace, env, "/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, filepath.Join(output, name)); err != nil {
-			return err
-		}
-		verification := filepath.Join(workspace, "verify-extracted")
-		if err = run(workspace, env, "/usr/bin/ditto", "-x", "-k", filepath.Join(output, name), verification); err != nil {
-			return err
-		}
-		if err = verifyMac(workspace, env, filepath.Join(verification, "Kobashi.app"), pkg.Version, plan.Architectures, true); err != nil {
-			return err
-		}
-	}
-	if err = unchangedSources(sources, source); err != nil {
-		return err
-	}
 	if destination == "" {
 		destination = filepath.Join(source, "dist")
 	}
@@ -299,17 +248,89 @@ func build(target, destination, architecture string) error {
 	if err != nil {
 		return err
 	}
-	if err = publish(destination, filepath.Join(output, name), name); err != nil {
+	packages := make(map[string]string, len(plans))
+	sizes := make(map[string]int64, len(plans))
+	for _, plan := range plans {
+		output := filepath.Join(workspace, "output", plan.Architecture)
+		if err := os.MkdirAll(output, 0700); err != nil {
+			return err
+		}
+		size, err := buildPackage(workspace, output, env, pkg.Version, buildDate, plan)
+		if err != nil {
+			return err
+		}
+		packages[plan.Filename] = filepath.Join(output, plan.Filename)
+		sizes[plan.Filename] = size
+		// Prepare each verified package's provenance before publishing either ZIP.
+		if err := recordBuild(workspace, output, plan, pkg.Version, size, sources, created); err != nil {
+			return err
+		}
+	}
+	if err = unchangedSources(sources, source); err != nil {
 		return err
 	}
-	if err = recordBuild(source, destination, plan, pkg.Version, installedBytes, sources, created); err != nil {
+	records := make(map[string]string, len(plans))
+	for _, plan := range plans {
+		records[plan.provenanceName()] = filepath.Join(workspace, "output", plan.provenanceName())
+	}
+	if err := publishReleases(destination, packages, filepath.Join(source, "output"), records); err != nil {
 		return err
 	}
-	fmt.Println("Built:", filepath.Join(destination, name))
-	if installedBytes > 0 {
-		fmt.Printf("Unpacked Kobashi.app: %d bytes (%s)\n", installedBytes, plan.Architecture)
+	for _, plan := range plans {
+		fmt.Println("Built:", filepath.Join(destination, plan.Filename))
+		if size := sizes[plan.Filename]; size > 0 {
+			fmt.Printf("Unpacked Kobashi.app: %d bytes (%s)\n", size, plan.Architecture)
+		}
 	}
 	return nil
+}
+
+func buildPackage(workspace, output string, env []string, version, buildDate string, plan releasePlan) (int64, error) {
+	name := plan.Filename
+	var installedBytes int64
+	var err error
+	if plan.Target == "windows" {
+		icon, readErr := os.ReadFile(filepath.Join(workspace, "assets", "kobashi-icon.ico"))
+		if readErr != nil {
+			return 0, readErr
+		}
+		if err = writeWindowsResources(filepath.Join(workspace, "cmd", "kobashi", "resources_windows_amd64.syso"), icon, version); err != nil {
+			return 0, err
+		}
+		winEnv := envWith(env, "GOOS", "windows")
+		winEnv = envWith(winEnv, "GOARCH", "amd64")
+		if err = run(workspace, winEnv, "go", "build", "-trimpath", "-ldflags", nativeLinkerFlags(version, buildDate, true), "-o", filepath.Join(output, name), "./cmd/kobashi"); err != nil {
+			return 0, err
+		}
+		if err = verifyWindows(filepath.Join(output, name), version); err != nil {
+			return 0, err
+		}
+		if runtime.GOOS == "windows" {
+			if err = verifyRuntime(workspace, env, filepath.Join(output, name), version); err != nil {
+				return 0, err
+			}
+		}
+	} else {
+		if err = buildMac(workspace, output, env, version, buildDate, plan.Architectures); err != nil {
+			return 0, err
+		}
+		app := filepath.Join(output, "Kobashi.app")
+		installedBytes, err = unpackedSize(app)
+		if err != nil {
+			return 0, err
+		}
+		if err = run(workspace, env, "/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, filepath.Join(output, name)); err != nil {
+			return 0, err
+		}
+		verification := filepath.Join(output, "verify-extracted")
+		if err = run(workspace, env, "/usr/bin/ditto", "-x", "-k", filepath.Join(output, name), verification); err != nil {
+			return 0, err
+		}
+		if err = verifyMac(workspace, env, filepath.Join(verification, "Kobashi.app"), version, plan.Architectures, true); err != nil {
+			return 0, err
+		}
+	}
+	return installedBytes, nil
 }
 func buildMac(workspace, output string, env []string, version, buildDate string, architectures []string) error {
 	specs, err := macArchitectures(architectures)
@@ -329,30 +350,15 @@ func buildMac(workspace, output string, env []string, version, buildDate string,
 			return err
 		}
 	}
-	swiftBinaries := []string{}
-	for _, architecture := range specs {
-		childEnv := envWith(env, "GOOS", "darwin")
-		childEnv = envWith(childEnv, "GOARCH", architecture.goArch)
-		if err := run(workspace, childEnv, "go", "build", "-trimpath", "-ldflags", nativeLinkerFlags(version, buildDate, false), "-o", filepath.Join(binaries, architecture.binary), "./cmd/kobashi"); err != nil {
-			return err
-		}
-		swift := filepath.Join(output, "cocoa-"+architecture.goArch)
-		if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-O", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "-framework", "Cocoa", "-target", architecture.swiftArch+"-apple-macos12", "macos/main.swift", "-o", swift); err != nil {
-			return err
-		}
-		swiftBinaries = append(swiftBinaries, swift)
+	architecture := specs[0]
+	childEnv := envWith(env, "GOOS", "darwin")
+	childEnv = envWith(childEnv, "GOARCH", architecture.goArch)
+	if err := run(workspace, childEnv, "go", "build", "-trimpath", "-ldflags", nativeLinkerFlags(version, buildDate, false), "-o", filepath.Join(binaries, architecture.binary), "./cmd/kobashi"); err != nil {
+		return err
 	}
 	launcher := filepath.Join(app, "MacOS", "kobashi")
-	if len(swiftBinaries) == 1 {
-		if err := copyFile(swiftBinaries[0], launcher); err != nil {
-			return err
-		}
-	} else {
-		args := append([]string{"-create"}, swiftBinaries...)
-		args = append(args, "-output", launcher)
-		if err := run(workspace, env, "lipo", args...); err != nil {
-			return err
-		}
+	if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-O", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "-framework", "Cocoa", "-target", architecture.swiftArch+"-apple-macos12", "macos/main.swift", "-o", launcher); err != nil {
+		return err
 	}
 	if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swift", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "macos/icon.swift", filepath.Join(workspace, "assets", "kobashi-icon.png"), filepath.Join(output, "AppIcon.iconset")); err != nil {
 		return err
@@ -410,129 +416,4 @@ func checksum(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-func releaseChecksums(path, name string) ([]string, error) {
-	lines := []string{}
-	err := filepath.WalkDir(path, func(file string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("release contains a non-regular file: %s", file)
-		}
-		rel, err := filepath.Rel(path, file)
-		if err != nil {
-			return err
-		}
-		release := name
-		if rel != "." {
-			release = filepath.ToSlash(filepath.Join(name, rel))
-		}
-		sum, err := checksum(file)
-		if err != nil {
-			return err
-		}
-		lines = append(lines, sum+"  "+release)
-		return nil
-	})
-	return lines, err
-}
-func replaceApp(source, target string) error {
-	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
-		return replaceRelease(source, target)
-	} else if err != nil {
-		return err
-	}
-	backup, err := os.MkdirTemp(filepath.Dir(target), "."+filepath.Base(target)+"-*.old")
-	if err != nil {
-		return err
-	}
-	previous := filepath.Join(backup, filepath.Base(target))
-	if err = replaceRelease(target, previous); err != nil {
-		return errors.Join(err, os.Remove(backup))
-	}
-	if err = replaceRelease(source, target); err != nil {
-		if rollbackErr := replaceRelease(previous, target); rollbackErr != nil {
-			return fmt.Errorf("replace app: %w; restore failed: %w; previous app kept at %s", err, rollbackErr, previous)
-		}
-		return errors.Join(err, os.Remove(backup))
-	}
-	return os.RemoveAll(backup)
-}
-func publish(dir, built, name string) error {
-	if !slices.Contains(releaseFiles, name) {
-		return errors.New("only a finished Kobashi release archive or executable may be published")
-	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	info, err := os.Stat(built)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return errors.New("release must be a nonempty regular file")
-	}
-	temp, err := os.MkdirTemp(dir, "."+name+"-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(temp)
-	staged := filepath.Join(temp, name)
-	if info.IsDir() {
-		err = copyTree(built, staged)
-	} else {
-		err = copyFile(built, staged)
-	}
-	if err != nil {
-		return err
-	}
-	expected, err := releaseChecksums(built, name)
-	if err != nil {
-		return err
-	}
-	copied, err := releaseChecksums(staged, name)
-	if err != nil {
-		return err
-	}
-	if !slices.Equal(copied, expected) {
-		return errors.New("release copy checksum mismatch")
-	}
-	lines := []string{}
-	for _, release := range releaseFiles {
-		if release == name {
-			lines = append(lines, expected...)
-			continue
-		}
-		existing, err := releaseChecksums(filepath.Join(dir, release), release)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		lines = append(lines, existing...)
-	}
-	sums, err := os.CreateTemp(dir, ".SHA256SUMS-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(sums.Name())
-	_, err = sums.WriteString(strings.Join(lines, "\n") + "\n")
-	closeErr := sums.Close()
-	if err = errors.Join(err, closeErr); err != nil {
-		return err
-	}
-	if info.IsDir() {
-		err = replaceApp(staged, filepath.Join(dir, name))
-	} else {
-		err = replaceRelease(staged, filepath.Join(dir, name))
-	}
-	if err != nil {
-		return fmt.Errorf("publish %s: %w; use -output to save elsewhere without stopping a running app", filepath.Join(dir, name), err)
-	}
-	return replaceRelease(sums.Name(), filepath.Join(dir, "SHA256SUMS.txt"))
 }

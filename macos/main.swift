@@ -119,23 +119,48 @@ func statusBarKobashiImage() -> NSImage {
     return image
 }
 
-func bundledMenuArtwork(_ name: String, tint: NSColor? = nil, template: Bool = false) -> NSImage? {
-    guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
-          let source = NSImage(contentsOf: url), source.size.width > 0, source.size.height > 0 else { return nil }
+func visibleArtworkBounds(_ source: NSImage) -> NSRect? {
+    guard let data = source.tiffRepresentation,
+          let bitmap = NSBitmapImageRep(data: data),
+          bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 else { return nil }
+    var minX = bitmap.pixelsWide, minY = bitmap.pixelsHigh, maxX = -1, maxY = -1
+    for y in 0..<bitmap.pixelsHigh {
+        for x in 0..<bitmap.pixelsWide {
+            if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) < 0.05 { continue }
+            minX = min(minX, x); minY = min(minY, y)
+            maxX = max(maxX, x); maxY = max(maxY, y)
+        }
+    }
+    guard maxX >= minX, maxY >= minY else { return nil }
+    let sx = source.size.width / CGFloat(bitmap.pixelsWide)
+    let sy = source.size.height / CGFloat(bitmap.pixelsHigh)
+    return NSRect(x: CGFloat(minX) * sx, y: CGFloat(minY) * sy,
+                  width: CGFloat(maxX - minX + 1) * sx,
+                  height: CGFloat(maxY - minY + 1) * sy)
+}
+
+var bundledMenuArtworkSources: [String: (source: NSImage, crop: NSRect)] = [:]
+func bundledMenuArtwork(_ name: String, opacity: CGFloat = 1) -> NSImage? {
+    let artwork: (source: NSImage, crop: NSRect)
+    if let cached = bundledMenuArtworkSources[name] {
+        artwork = cached
+    } else {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
+              let source = NSImage(contentsOf: url), source.size.width > 0, source.size.height > 0 else { return nil }
+        artwork = (source, visibleArtworkBounds(source) ?? NSRect(origin: .zero, size: source.size))
+        bundledMenuArtworkSources[name] = artwork
+    }
+    let source = artwork.source, crop = artwork.crop
     let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { box in
-        let scale = min(box.width / source.size.width, box.height / source.size.height)
-        let size = NSSize(width: source.size.width * scale, height: source.size.height * scale)
+        let scale = min(box.width / crop.width, box.height / crop.height)
+        let size = NSSize(width: crop.width * scale, height: crop.height * scale)
         let target = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
                             width: size.width, height: size.height)
-        source.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1,
+        source.draw(in: target, from: crop, operation: .sourceOver, fraction: opacity,
                     respectFlipped: false, hints: [.interpolation: NSImageInterpolation.high])
-        if let tint {
-            tint.setFill()
-            target.fill(using: .sourceIn)
-        }
         return true
     }
-    image.isTemplate = template
+    image.isTemplate = true
     return image
 }
 
@@ -554,6 +579,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     var serverInput: Pipe?
     var statusItem: NSStatusItem?
     var statusBridgeItems: [String: NSMenuItem] = [:]
+    var statusBridgeArtwork: [String: (active: NSImage, inactive: NSImage)] = [:]
     var statusPlaceholder: NSMenuItem?
     var closeToTray = true
     var desktopTimer: Timer?
@@ -653,12 +679,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         render()
     }
 
+    func aboutPanelOptions(bundleInfo: [String: Any]) -> [NSApplication.AboutPanelOptionKey: Any] {
+        let core = status["version"] as? String
+        guard let version = bundleInfo["KobashiVersion"] as? String
+                ?? bundleInfo["CFBundleShortVersionString"] as? String ?? core else { return [:] }
+        // AppKit otherwise appends CFBundleVersion in parentheses. Both
+        // numeric bundle keys describe the same release; KobashiVersion also
+        // identifies prereleases such as 3.0.0-beta.3.
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [.applicationVersion: version, .version: ""]
+        if let core = core, !core.isEmpty, core != version {
+            options[.credits] = NSAttributedString(string: "Core " + core)
+        }
+        return options
+    }
+
+    @objc func showAbout() {
+        NSApp.orderFrontStandardAboutPanel(options: aboutPanelOptions(bundleInfo: Bundle.main.infoDictionary ?? [:]))
+    }
+
     func setUpMainMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Kobashi", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Kobashi", action: #selector(showAbout), keyEquivalent: "").target = self
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "Hide Kobashi", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
@@ -690,16 +734,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
-        for (field, title, image) in [
-            ("claudeEnabled", "Claude Bridge", bundledMenuArtwork("claude", tint: NativeColors.rgb(0xd97757))),
-            ("codexEnabled", "Codex Bridge", bundledMenuArtwork("codex")),
-            ("grokEnabled", "Grok Bridge", bundledMenuArtwork("grok", template: true))
+        for (field, title, artwork, action) in [
+            ("claudeEnabled", "Claude", "claude", #selector(toggleClaude)),
+            ("codexEnabled", "Codex", "codex", #selector(toggleCodex)),
+            ("grokEnabled", "Grok", "grok", #selector(toggleGrok))
         ] {
-            let item = NSMenuItem(title: title, action: #selector(showWindow), keyEquivalent: "")
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
-            item.image = image
-            item.toolTip = "Active"
-            item.isHidden = true
+            if let active = bundledMenuArtwork(artwork),
+               let inactive = bundledMenuArtwork(artwork, opacity: 0.52) {
+                statusBridgeArtwork[field] = (active, inactive)
+                item.image = inactive
+            }
             statusBridgeItems[field] = item
             menu.addItem(item)
         }
@@ -719,17 +765,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     func updateStatusMenu() {
         let connected = startupState == .ready && !backendExited && !terminating &&
             status["connected"] as? Bool == true
-        var active = false
+        let actionable = connected && !busy
         for (field, item) in statusBridgeItems {
             let enabled = connected && status[field] as? Bool == true
-            item.isHidden = !enabled
-            active = active || enabled
+            item.isHidden = false
+            item.isEnabled = actionable
+            item.toolTip = !connected ? "Connect with GitHub first" : enabled ? "Active — click to pause" : "Paused — click to activate"
+            item.attributedTitle = NSAttributedString(string: item.title,
+                attributes: [.foregroundColor: enabled ? NSColor.labelColor : NSColor.secondaryLabelColor])
+            if let images = statusBridgeArtwork[field] {
+                item.image = enabled ? images.active : images.inactive
+            }
         }
         statusPlaceholder?.title = terminating ? "Stopping Kobashi…" :
             startupState == .waiting ? "Checking bridges…" :
             backendExited || startupState == .failed ? "Bridge unavailable" :
             connected ? "No active bridges" : "Not connected"
-        statusPlaceholder?.isHidden = active
+        statusPlaceholder?.isHidden = connected
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

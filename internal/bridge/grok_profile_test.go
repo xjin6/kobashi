@@ -112,6 +112,66 @@ func TestGrokProfileRefreshPreservesCurrentChatsNotesAndStableModelIDs(t *testin
 		t.Fatal("repeat refresh not idempotent")
 	}
 }
+func TestGrokProfileMigratesNodeDashboardBaseWithoutChangingUserState(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "grok-desktop")
+	nativeURL := "http://127.0.0.1:18924/v1"
+	catalog := profileTestCatalog("grok-4.6", "grok-4.7")
+	if _, _, e := ensureGrokProfile(root, catalog, nodeDashboardGrokBase, "old-key"); e != nil {
+		t.Fatal(e)
+	}
+	configFile := filepath.Join(root, "agent-home", "config.toml")
+	settingsFile := filepath.Join(root, "settings.json")
+	settings, _ := readDesktopObject(settingsFile)
+	settings["modelId"] = "grok-4.7"
+	settings["userOptions"] = object{"zoom": 1.25}
+	if e := writeJSON(settingsFile, settings); e != nil {
+		t.Fatal(e)
+	}
+	settingsBefore, _ := os.ReadFile(settingsFile)
+	journal := filepath.Join(root, "journal.txt")
+	if e := os.WriteFile(journal, []byte("private notes"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	source := readProfileConfig(t, root) + "\n[plugins.personal]\nenabled = true\n"
+	if e := writeAtomic(configFile, []byte(source)); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e := ensureGrokProfile(root, catalog, nativeURL, "new-key"); e != nil {
+		t.Fatal(e)
+	}
+	after := readProfileConfig(t, root)
+	if strings.Contains(after, nodeDashboardGrokBase) || strings.Contains(after, "old-key") ||
+		!strings.Contains(after, "[plugins.personal]\nenabled = true") {
+		t.Fatal("legacy route or key remained, or unrelated table was lost", after)
+	}
+	tables, e := grokProfileTables(after)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for id, model := range map[string]string{
+		"kobashi-responses":    "grok-4.6",
+		"kobashi-responses__1": "grok-4.6",
+		"kobashi-responses__2": "grok-4.7",
+	} {
+		if tables[id].text("model") != model || tables[id].text("base_url") != nativeURL ||
+			tables[id].text("api_key") != "new-key" {
+			t.Fatal("managed section was not migrated", id, tables[id])
+		}
+	}
+	settingsAfter, _ := os.ReadFile(settingsFile)
+	notes, _ := os.ReadFile(journal)
+	if string(settingsAfter) != string(settingsBefore) || string(notes) != "private notes" {
+		t.Fatal("migration changed settings or journal")
+	}
+	info, _ := os.Stat(configFile)
+	if _, _, e = ensureGrokProfile(root, catalog, nativeURL, "new-key"); e != nil {
+		t.Fatal(e)
+	}
+	again, _ := os.Stat(configFile)
+	if readProfileConfig(t, root) != after || !os.SameFile(info, again) {
+		t.Fatal("repeat migration is not idempotent")
+	}
+}
 func TestGrokProfileRetirementAndEffortRegroupingPreserveChildIdentity(t *testing.T) {
 	for _, mode := range []string{"retire", "regroup"} {
 		t.Run(mode, func(t *testing.T) {
@@ -202,6 +262,29 @@ func TestGrokProfileConflictsNeverOverwriteUserFiles(t *testing.T) {
 		if string(b) != original {
 			t.Fatal("outside target changed")
 		}
+	}
+}
+func TestGrokProfileRejectsLookalikeHistoricalDashboardBases(t *testing.T) {
+	catalog := profileTestCatalog("grok-4.6")
+	for _, lookalike := range []string{
+		"http://localhost:18922/grok/v1",
+		"http://127.0.0.1:18922/other/v1",
+		"http://127.0.0.1:18925/grok/v1",
+		"https://127.0.0.1:18922/grok/v1",
+	} {
+		t.Run(strings.ReplaceAll(lookalike, "/", "_"), func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "grok-desktop")
+			if _, _, e := ensureGrokProfile(root, catalog, lookalike, "old-key"); e != nil {
+				t.Fatal(e)
+			}
+			before := readProfileConfig(t, root)
+			if _, _, e := ensureGrokProfile(root, catalog, "http://127.0.0.1:18924/v1", "new-key"); e == nil {
+				t.Fatal("lookalike historical route was accepted")
+			}
+			if readProfileConfig(t, root) != before {
+				t.Fatal("conflicting profile was modified")
+			}
+		})
 	}
 }
 func TestGrokConcurrentFirstProfileAndProviderCatalog(t *testing.T) {

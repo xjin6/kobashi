@@ -611,8 +611,17 @@ func (r *claudeResponsesReader) item(s *claudeResponsesState, item object, done 
 }
 func (r *claudeResponsesReader) receive(e object) error {
 	typ := str(e["type"])
-	supported := typ == "response.output_item.added" || typ == "response.output_item.done" || strings.HasPrefix(typ, "response.function_call_arguments.") || strings.HasPrefix(typ, "response.output_text.") || strings.HasPrefix(typ, "response.refusal.") || strings.HasPrefix(typ, "response.content_part.") || strings.HasPrefix(typ, "response.reasoning_summary_text.") || strings.HasPrefix(typ, "response.reasoning_text.") || strings.HasPrefix(typ, "response.reasoning.") || typ == "response.reasoning_summary_part.done"
-	if !supported {
+	// Annotation, progress and other metadata must not open a Messages block
+	// or require the output index that only content events need.
+	switch typ {
+	case "response.output_item.added", "response.output_item.done",
+		"response.function_call_arguments.delta", "response.function_call_arguments.done",
+		"response.output_text.delta", "response.output_text.done", "response.refusal.delta", "response.refusal.done",
+		"response.content_part.added", "response.content_part.done",
+		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done",
+		"response.reasoning_text.delta", "response.reasoning_text.done", "response.reasoning.delta", "response.reasoning.done",
+		"response.reasoning_summary_part.done":
+	default:
 		return nil
 	}
 	s, err := r.state(e)

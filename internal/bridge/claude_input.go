@@ -386,11 +386,13 @@ func translateClaudeRequest(format string, request, model object) (object, error
 	}
 	texts := []string{}
 	for _, b := range blocks {
-		if obj(b)["type"] == "text" {
-			texts = append(texts, str(obj(b)["text"]))
+		block := obj(b)
+		if block["type"] != "text" {
+			return nil, fmt.Errorf("Unsupported system block '%s'", str(block["type"]))
 		}
+		texts = append(texts, str(block["text"]))
 	}
-	system := strings.Join(texts, "\n")
+	system := strings.Join(texts, "\n\n")
 	out := object{"model": model["id"], "stream": request["stream"] == true}
 	supports := obj(nested(model, "capabilities", "supports"))
 	effort := chooseClaudeEffort(request, model)

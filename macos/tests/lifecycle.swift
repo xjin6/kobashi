@@ -20,6 +20,24 @@ final class IsolatedDelegate: AppDelegate {
     override func refresh() {}
 }
 let subject = IsolatedDelegate()
+subject.setUpMainMenu()
+let aboutItem = NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "About Kobashi")
+check(aboutItem?.target === subject && aboutItem?.action == #selector(AppDelegate.showAbout),
+      "The About menu opens the version-aware standard panel")
+let sampleBundle = ["KobashiVersion": "3.0.0-beta.3", "CFBundleShortVersionString": "3.0.0", "CFBundleVersion": "3.0.0"]
+let startingAbout = subject.aboutPanelOptions(bundleInfo: sampleBundle)
+check(startingAbout[.applicationVersion] as? String == "3.0.0-beta.3" &&
+      startingAbout[.version] as? String == "" && startingAbout[.credits] == nil,
+      "About shows the full release version once before the core connects")
+subject.status["version"] = "3.0.0-beta.3"
+check(subject.aboutPanelOptions(bundleInfo: sampleBundle)[.credits] == nil,
+      "About omits a duplicate matching core version")
+subject.status["version"] = "2.4.3"
+let mismatchAbout = subject.aboutPanelOptions(bundleInfo: sampleBundle)
+check(mismatchAbout[.applicationVersion] as? String == "3.0.0-beta.3" &&
+      (mismatchAbout[.credits] as? NSAttributedString)?.string == "Core 2.4.3",
+      "About identifies a different running core separately")
+subject.status.removeValue(forKey: "version")
 let service = Process()
 service.executableURL = URL(fileURLWithPath: "/bin/cat")
 let serviceInput = Pipe()
@@ -49,30 +67,63 @@ check(subject.statusItem?.button?.accessibilityLabel() == "Kobashi",
       "The Kobashi status item keeps its accessible name")
 subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":false,"grokEnabled":true]
 subject.render()
-check(subject.statusBridgeItems["claudeEnabled"]?.isHidden == false &&
-      subject.statusBridgeItems["codexEnabled"]?.isHidden == true &&
-      subject.statusBridgeItems["grokEnabled"]?.isHidden == false,
-      "The status menu lists only active bridges")
+check(subject.statusBridgeItems.values.allSatisfy {!$0.isHidden && $0.isEnabled} &&
+      subject.statusBridgeItems["claudeEnabled"]?.title == "Claude" &&
+      subject.statusBridgeItems["codexEnabled"]?.title == "Codex" &&
+      subject.statusBridgeItems["grokEnabled"]?.title == "Grok",
+      "The status menu always lists the three actionable providers without a Bridge suffix")
 check(subject.statusBridgeItems["claudeEnabled"]?.image != nil &&
       subject.statusBridgeItems["codexEnabled"]?.image != nil &&
       subject.statusBridgeItems["grokEnabled"]?.image != nil,
       "Every bridge status row includes its logo")
+check(subject.statusBridgeArtwork.values.allSatisfy {$0.active.isTemplate && $0.inactive.isTemplate},
+      "Active and paused bridge logos remain adaptive templates in either menu appearance")
+func alphaMass(_ image: NSImage) -> CGFloat {
+    guard let data=image.tiffRepresentation,let bitmap=NSBitmapImageRep(data:data) else{return 0}
+    var sum:CGFloat=0
+    for y in 0..<bitmap.pixelsHigh {for x in 0..<bitmap.pixelsWide {
+        sum += bitmap.colorAt(x:x,y:y)?.alphaComponent ?? 0
+    }}
+    return sum
+}
+check(subject.statusBridgeArtwork.values.allSatisfy {
+          let ratio=alphaMass($0.inactive)/max(alphaMass($0.active),0.001)
+          return ratio > 0.45 && ratio < 0.6
+      }, "Paused bridge icons use a reduced template mask instead of a fixed dark tint")
+let activeBounds = subject.statusBridgeArtwork.values.compactMap { visibleArtworkBounds($0.active) }
+let longestSides = activeBounds.map { max($0.width, $0.height) }
+check(activeBounds.count == 3 && (longestSides.max() ?? 0) - (longestSides.min() ?? 0) <= 1 &&
+      activeBounds.allSatisfy { abs($0.midX - 8) <= 1 && abs($0.midY - 8) <= 1 },
+      "Transparent asset padding is cropped before every menu logo is fit to the same visual box")
+check(subject.statusBridgeItems["claudeEnabled"]?.image?.isTemplate == true &&
+      subject.statusBridgeItems["codexEnabled"]?.image?.isTemplate == true &&
+      (subject.statusBridgeItems["claudeEnabled"]?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.isEqual(NSColor.labelColor) == true &&
+      (subject.statusBridgeItems["codexEnabled"]?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.isEqual(NSColor.secondaryLabelColor) == true,
+      "Active providers use normal menu color while paused providers stay clickable and gray")
+let menuRequestCount = subject.requests.count
+if let codex = subject.statusBridgeItems["codexEnabled"], let action = codex.action {
+    _ = NSApp.sendAction(action, to: codex.target, from: codex)
+}
+check(subject.requests.count == menuRequestCount + 1 &&
+      subject.requests.last == "/api/toggle-codex" &&
+      subject.status["codexEnabled"] as? Bool == true,
+      "Clicking a paused provider in the menu activates its existing bridge toggle")
 check(subject.statusPlaceholder?.isHidden == true &&
       subject.statusItem?.menu?.items.contains(where: {$0.title=="Show Kobashi"}) == true &&
       subject.statusItem?.menu?.items.contains(where: {$0.title=="Quit Kobashi"}) == true,
       "Active rows keep the Show and Quit actions")
 subject.status = ["connected":true,"claudeEnabled":false,"codexEnabled":false,"grokEnabled":false]
 subject.render()
-check(subject.statusPlaceholder?.isHidden == false &&
-      subject.statusPlaceholder?.title == "No active bridges",
-      "The status menu explains when all bridges are paused")
+check(subject.statusBridgeItems.values.allSatisfy {!$0.isHidden && $0.isEnabled && $0.image?.isTemplate == true} &&
+      subject.statusPlaceholder?.isHidden == true,
+      "An all-paused account remains a gray, clickable provider list without a redundant row")
 subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":true,"grokEnabled":true]
 subject.startupState = .failed
 subject.backendExited = true
 subject.render()
-check(subject.statusBridgeItems.values.allSatisfy {$0.isHidden} &&
+check(subject.statusBridgeItems.values.allSatisfy {!$0.isHidden && !$0.isEnabled} &&
       subject.statusPlaceholder?.title == "Bridge unavailable",
-      "A stopped bridge never leaves stale active menu rows")
+      "An unavailable bridge keeps provider rows visible but disables their actions")
 subject.startupState = .ready
 subject.backendExited = false
 subject.window.performClose(nil)

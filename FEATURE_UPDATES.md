@@ -4,9 +4,8 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-07**。本分支版本字段为 **3.0.0-beta.3**，原生源码以
-已发布 **v2.4.3** 的行为为迁移基准。最近的正式公开版本仍为 v2.4.3；本分支原生
-候选不是已发布更新，构建与验证状态见最新记录。这里的
+基线核对日期：**2026-12-07**。版本字段为正式版 **3.0.0**，原生源码以
+已发布 **v2.4.3** 的行为为迁移基准。v3.0.0 构建与发布状态见最新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
 本文没有检查 TokenX 当前源码，因此不预设它缺少哪些能力。
@@ -110,6 +109,13 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   无效 JSON，保留原始字节并记录诊断，Desktop 仍能登记本地网关并跳过登录页；关闭
   Bridge 时也可恢复 Desktop profile，而不把无效 CLI 文件覆盖或截断。
 - 配置恢复保留原有网关、用户选用的其他 profile 和无关字段。
+- **原生分支的首次加载：** 启用、恢复会话和通过图标打开已启用的 CCD 时，先准备模型目录，再交给
+  客户端。已选的 Kobashi profile 同时提供各模型的 `behavesAs/maxEffort` 和
+  `supports1m/prefer1m`。暂时离线可复用同一账号上次取得的菜单；切换账号或上游返回空目录
+  时，不继承之前的目录。缓存仅用于菜单，推理仍需经过网关的模型及账号校验。
+- Desktop 发现接口同时返回 `supports_1m` 及已知的真实 `max_input_tokens`。输入预算与
+  总上下文分别处理。对恰好 200K 且最高为 Low/Medium/High 的合适模型使用匹配的 200K 模板。
+  CCD 的网关 profile 无法表达任意精确总窗口，部分模型的界面数字与实际 Copilot 限额可能不同。
 - **实现：** [lib/claude-gateway.js](lib/claude-gateway.js)、
   [lib/claude-routes.js](lib/claude-routes.js)、[lib/claude-input.js](lib/claude-input.js)、
   [lib/claude-output.js](lib/claude-output.js)、[lib/claude-effort.js](lib/claude-effort.js)、
@@ -142,12 +148,19 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   profile；旧 Node 开发脚本留作参考，旧 `grok:desktop` npm 入口被原生准备命令和
   UI 启动动作替代。独立网关只读取桌面持有的 session/revision，不取得 Codex/Claude
   配置所有权；账号或持久 revision 变化会取消旧请求。
-- **实现：** [lib/grok-gateway.js](lib/grok-gateway.js)、
-  [lib/grok-launch-profile.js](lib/grok-launch-profile.js)、
-  [lib/grok-desktop-launcher.js](lib/grok-desktop-launcher.js)、
-  [lib/grok-local.js](lib/grok-local.js)、[scripts/grok-desktop.js](scripts/grok-desktop.js)。
-- **验证入口：** `test/grok-*.test.js`。TokenX 需同时对齐开关持久化、网关鉴权、
-  原生 composer 选项、profile 隔离及窗口复用。
+- 原生升级会识别正式 v2.4.3 创建的精确 dashboard 地址
+  http://127.0.0.1:18922/grok/v1，并只在完整受管 section 身份同时匹配时迁移到
+  原生 18924 网关；模型选择、聊天、settings 和无关 TOML 保持不变。相似的
+  localhost 地址不取得配置所有权。
+- 网关目录、Grok 选择器中的模型及其 TOML 配置均使用该模型最新公布的有效数值窗口和力度。
+  点击已确认归属的 Grok 窗口时也刷新受管模型配置。准备失败会显示目录、配置或身份冲突的
+  对应错误；用户在发现期间关闭网关或切换账号，旧目录不能写入。上游流开始时立即发送响应头。
+- **原生实现：** internal/bridge/grok_gateway.go、grok_profile.go、
+  grok_standalone.go、desktop_launch.go 和 session_context.go；旧 JavaScript
+  实现保留为 v2.4.3 迁移对照。
+- **验证入口：** internal/bridge/grok_profile_test.go、grok_gateway_test.go、
+  desktop_launch_test.go 与 session_context_test.go。TokenX 需同时对齐开关持久化、
+  网关鉴权、原生 composer 选项、profile 隔离及窗口复用。
 
 ### KB-008 · 三个桌面启动图标
 
@@ -171,6 +184,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   控件可访问。两边分别实现相同设计，并在同次 UI 变更中同步维护。
 - 登录、已连接视图共享布局；三条 Bridge 卡片、账户额度、主题切换和底部动画共同
   适配该尺寸。支持系统明暗主题跟随及手动切换。
+- macOS 使用系统 About panel，但传入完整 Kobashi 语义版本并清空重复的 build 版本行；
+  只有运行 core 与 bundle 版本确实不同时，才单列 `Core <version>`。
 - **beta.2 校准：** 以原 HTML 的 WebKit DOM/截图为基准，恢复背景合成、93/88
   账户卡、68 点桥接卡、原 SVG 图标、独立控件颜色、额度字重和日期 footer；
   恢复脉冲、hover、开关/页面/按压反馈、错误面板、Copy 两秒反馈及切回系统色后
@@ -198,9 +213,9 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   已从 Node/pkg 改为 `cmd/build`，仅携带 Go/Swift 和资源；不包含 Node/V8、HTML UI。
   Windows 本机构建会执行 `--self-test`，跨平台构建只验证 x64 GUI PE、Go 程序身份
   及资源；两者均保存源码快照，源码途中变化则拒绝发布该构建。
-- **beta.2 打包选项：** 默认 `Kobashi.zip` 保持 Universal（两个 Go core、universal
-  launcher），另有 `-arch arm64` / `-arch amd64` 单架构 ZIP（一个 core、thin
-  launcher）。仅去掉另一 CPU 的机器码，不裁剪功能。每个产物独立记录 architecture、
+- **当前打包选项：** 默认 macOS 构建分别生成 `Kobashi-macOS-arm64.zip` 与
+  `Kobashi-macOS-x64.zip`（一个 core、thin launcher），不再生成 Universal 包。
+  仅去掉另一 CPU 的机器码，不裁剪功能。每个产物独立记录 architecture、
   下载 bytes、unpackedBytes、buildDate 和逐架构 archSelfTest；非本机架构不冒充已
   执行验证。Dock 图标恢复原纵横比和光学偏移，并显式使用 sRGB。
 - **兼容变化：** Go 1.26 工具链的最低 macOS 为 **12.0**，替代旧 Swift wrapper
@@ -302,10 +317,12 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-013 · macOS 状态栏品牌与 Bridge 状态菜单
 
-- **状态：原生候选源码已具备并完成 beta.3 同运行时源码候选构建，尚未发布。** macOS
+- **状态：原生 3.0.0 源码已具备。** macOS
   状态栏使用可随菜单栏明暗和选中状态自适应的 Kobashi `<` 品牌标记，不再使用字母 `K`。
-- 下拉菜单只列当前连接账号下已启用的 Claude、Codex、Grok Bridge，并为每项显示
-  对应 logo；状态来自既有本地状态刷新与开关响应，不新增轮询或远端请求。全部暂停、
+- 下拉菜单固定显示 Claude、Codex、Grok 三项，去掉 `Bridge` 后缀。启用项使用正常菜单色，
+  暂停项保持可点击并以灰色显示；点击复用现有 toggle API，状态来自既有刷新与开关响应。
+  三枚图标先按 alpha 轮廓裁掉素材内边距，再统一缩放到同一视觉边界；启用时使用纯色
+  template logo 随浅/深菜单显示黑/白，暂停时使用语义灰色。全部暂停、
   未连接和启动检查分别显示明确占位，同时保留 Show Kobashi 与 Quit Kobashi。
 - **实现与验证入口：** `macos/main.swift`、`macos/tests/lifecycle.swift`。本能力按
   用户提供的 macOS 菜单栏界面实现；Windows 托盘原本已使用 Kobashi 图标，本条未改
@@ -314,6 +331,106 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   状态行、Bridge logo、无活动项占位和 Show/Quit 生命周期，不能只替换静态字母。
 
 ## 更新记录
+
+### 2026-12-07 · v3.0.0 原生正式版
+
+- **涉及 KB-001～KB-013。** 3.0.0 将运行核心迁移到 Go，macOS 使用 Cocoa，Windows
+  使用 Win32；保留 v2.4.3 的 GitHub/Copilot、Codex、Claude、Grok、配置恢复、搜索、
+  图片、Fast 和窗口生命周期能力，并纳入本轮模型目录、上下文、effort、菜单与打包修复。
+- 正式发布只提供 Apple Silicon、Intel 和 Windows x64 三个安装文件。源码验证包括
+  完整 Go race、Go vet、Windows 目标 vet、旧版行为对照与隔离 Cocoa 生命周期测试。
+- **构建/发布状态：** 正式提交、三架构构建、标签和 GitHub Release 正在执行；完成后
+  在本条补记提交、文件大小、SHA-256、逐平台验证边界和 Release 资产复核。
+- **TokenX 对齐：** 以 3.0.0 正式提交为同步点，按 KB 编号核对，不把 beta 构建或历史
+  Universal 包当作当前发布接口。
+
+### 2026-12-07 · macOS 发布拆分为 Apple Silicon 与 Intel
+
+- **涉及 KB-010。** 用户要求后续只提供 Apple Silicon、Intel 和 Windows 三个安装文件。
+  默认 Darwin 构建现在从同一源码快照分别生成 `Kobashi-macOS-arm64.zip` 和
+  `Kobashi-macOS-x64.zip`；显式 `-arch` 仍只构建对应架构，Universal 目标被拒绝。
+- 发布白名单和 `SHA256SUMS.txt` 只包含两个 Mac ZIP 与 `Kobashi.exe`。两个 Mac
+  产物全部验证后才批量替换旧文件；中途失败保留已有包，成功后安全移除旧的常规文件
+  `Kobashi.zip`。CI 上传使用三个精确文件名，不使用 `dist/*`。
+- **实现与验证入口。** `cmd/build/{main,architecture,publish}.go`、对应 Go 测试、
+  `.github/workflows/native.yml`、README/CLAUDE/迁移文档。构建器竞态测试、Go vet、
+  双 Mac 包批量发布/回滚和三项校验和断言均通过。三包曾按同一源码快照完成重建，
+  详细大小、SHA-256、逐架构 self-test 与来源摘要记录在 `dist/SHA256SUMS.txt` 和
+  `output/last-native-*-build.json`。菜单最终交互已纳入本轮三架构重建，产物来源摘要
+  与当前工作树一致。未公开发布。本条不改历史发布记录。
+- **TokenX 对齐。** 下载页和自动发布清单按 CPU 架构给出明确文件，避免 Universal 与
+  thin 包并存造成选错；保留跨架构“静态验证”和“本机执行”的区别。
+
+### 2026-12-07 · 原生 macOS 菜单图标与 About 版本整理
+
+- **涉及 KB-009、KB-013。** 状态栏菜单的 Claude、Codex、Grok 图标此前混用了品牌原色和
+  template 图，深浅菜单不一致。三个 row 现在统一使用资源原有 alpha 蒙版，由 AppKit
+  自动渲染为浅色菜单纯黑、深色菜单纯白，主窗口、Dock 和状态栏 Kobashi 标记不受影响。
+- AppKit 默认把 `CFBundleShortVersionString` 与 `CFBundleVersion` 拼为
+  `Version 3.0.0 (3.0.0)`；About 现在显示完整 `KobashiVersion` 一次。若 core 版本真正
+  不同，独立显示 `Core <version>` 以保留诊断信息。
+- **实现与验证。** `macos/main.swift`、`macos/tests/lifecycle.swift`。隔离 AppKit
+  About fixture 验证重复版本消失；Aqua/Dark Aqua 对三个 template glyph 的像素检查分别
+  只有中性黑/白并保留透明区域。后续菜单交互修复还验证三个图标的可见 alpha 边界同尺寸、
+  三项固定显示、暂停项语义灰色且保持 enabled，并会触发对应一次 toggle。生命周期断言
+  覆盖菜单 target/action、重复与不匹配版本。
+  Windows 托盘菜单只有 Show/Quit 文字项，没有对应 Bridge row 图标。About 和第一版纯色
+  template 图及最终的尺寸统一、固定三项和可点击灰色状态均已纳入本轮三架构候选。
+  未公开发布、替换或重启应用。
+- **TokenX 对齐。** 若其 macOS 菜单包含 Bridge 图标，统一 template 语义；About 应区分
+  marketing/build/core 的含义，避免相同版本重复展示。
+
+### 2026-12-07 · 原生 Claude、Grok 模型能力与启动流程排查
+
+- **涉及 KB-005、KB-006、KB-007、KB-008。** Claude 启动日志在不同次启动中分别记录了
+  `discovery` 和 `inferenceModels`。旧 Go 启用流程直接读取进程内目录，冷启动可能先发布一个
+  没有模型条目的 profile，直到 CCD 发起第一个请求才补写。Node v2.4.3 在启用时等待目录。
+  同一批 16 个模型在安装版 CCD 选择器中分别得到 0 个力度菜单和 16 个力度菜单，复现了间歇性差异。
+- **修复。** 原生启动、启用和打开 CCD 的流程现在先准备完整 profile；保留同账号上次成功的
+  菜单用于暂时离线，成功的空目录覆盖旧快照。每个模型沿用原 ID，力度读取兼容两处目录字段，
+  启动与登录时各 Bridge 能独立准备。Claude 的 Chat/Responses 恢复系统段落和事件识别语义，
+  原生 Messages JSON 回包保留工具参数中的长整数。Grok 刷新父/子模型的窗口及力度并核验
+  会话有效性，既有窗口需先确认归属，修复流式响应头被首个输出延迟的问题。
+- **源码和回归入口。** `internal/bridge/{claude_routes,claude_desktop,claude_gateway,claude_input,claude_output}.go`、
+  `grok_gateway.go`、`desktop_launch.go` 和 `app.go`；对应 `claude_catalog_test.go`、
+  `claude_wire_test.go`、`grok_gateway_test.go`、`desktop_launch_test.go`。
+- **实际验证。** 全量 `go test -race ./... -count=1`、Go vet 和 Windows amd64 目标 vet 通过。
+  保留的 99 项 Claude/Grok JS 测试及 88 项跨实现样例通过；Desktop HTTP 新增字段有独立断言。
+  在 CCD 18.35363.2 上运行其原生选择器逻辑，16 个真实菜单条目共 1 个三档、4 个四档、
+  11 个五档，12 个默认 1M。内置 CLI 2.1.335 在隔离网关上发送 high、xhigh、max 以及
+  原生长上下文标头。Grok 的隔离测试覆盖不同父/子模型窗口、缺失预算、旧 profile 迁移、
+  取消、复用和 SSE 首包；Grok 0.2.51 的界面热加载未做实机操作。
+- **限制与交付。** CCD 仍在进程启动时读取 profile；已启动的窗口可能需要完全退出并重开。
+  例如 400K 且支持 xhigh 的模型，原生 CLI 使用可保留 xhigh 的模板时会显示 1M，实际由 Copilot
+  执行其较小的输入限制。独立 Grok App 可读取每模型的整数窗口，既有 profile 可能保存历史值，
+  应以刷新后当前账号目录为依据。没有进行超长推理、Windows 图形界面验收或应用重启。
+  本条已纳入当前三架构候选，未公开发布。
+- **TokenX 对齐。** 比较真实启动顺序、账号隔离、profile 与在线发现的各自字段、Grok 稳定
+  子模型及刷新所有权；分别验证菜单显示、客户端实际发出的请求及上游限制。
+
+### 2026-12-07 · beta.3：修复 v2.4.3 Grok profile 升级冲突
+
+- **涉及：** KB-007。用户从 v2.4.3 升级到 3.0.0-beta.3 原生候选后，点击 Grok
+  图标收到 profile_conflict，原生 profile 未能启动。
+- **根因与更新后：** v2.4.3 正式版把受管 Grok profile 指向 dashboard 内嵌地址
+  http://127.0.0.1:18922/grok/v1，原生刷新器只识别 18924 和当前调用地址，
+  因而没有把旧 parent section 判为 Kobashi 所有。现在只新增该精确历史地址；
+  parent/child ID、generic mode、backend、Grok model 与 app_models 的既有所有权
+  校验仍必须全部通过，迁移后统一写入原生 18924。任意其他 localhost、端口、
+  路径或 HTTPS 变体继续返回冲突且不改文件。
+- **实现与实际验证：** internal/bridge/grok_profile.go 与
+  internal/bridge/grok_profile_test.go。回归覆盖旧 dashboard 地址迁移、保留
+  grok-4.7 选择、settings、私有 journal、child ID 和无关 TOML、重复运行幂等，
+  以及四类相似地址拒绝。定向 bridge 测试、go test -race ./... -count=1、
+  go vet ./... 和完整隔离 Cocoa checks 均通过。
+- **构建/发布状态：** 已从同一源码快照生成 Apple Silicon 候选
+  dist/Kobashi-macOS-arm64.zip，3,537,493 bytes，SHA-256
+  47059fe721d0e24272f7d9dc6ae907aaa03fbd8e32dcff7608a9e4fefe1a3e31。
+  解压后的 wrapper/runtime 均为 arm64 与 755，完整 bundle 严格签名通过，runtime
+  self-test 返回 3.0.0-beta.3/native/Go。未构建本次 Windows 或 Universal 包，
+  未公开发布，也未替换、重启运行中的 Kobashi 或改写用户实际 Grok profile。
+- **TokenX 对齐：** 如果 TokenX 接受 Kobashi 旧 profile，必须按受管身份和精确历史
+  地址迁移；不能把任意 loopback relay 当作自身配置覆盖。
 
 ### 2026-12-07 · beta.3 补充：状态栏展示 Kobashi 品牌与 Active Bridges
 

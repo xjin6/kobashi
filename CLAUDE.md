@@ -33,7 +33,10 @@ The same applies to Claude Desktop (`/Applications/Claude.app`) when it is the s
 
 Do the part that doesn't, then stop and hand off:
 
-> The new build is at `dist/Kobashi.zip`. To install it: quit Kobashi from its menu, extract the ZIP with macOS Archive Utility outside the synced checkout, replace `/Applications/Kobashi.app`, and relaunch.
+> The new Mac builds are `dist/Kobashi-macOS-arm64.zip` for Apple Silicon and
+> `dist/Kobashi-macOS-x64.zip` for Intel. Quit Kobashi from its menu, extract the
+> matching ZIP outside the synced checkout, replace `/Applications/Kobashi.app`,
+> and relaunch.
 
 Editing files, building, and verifying logic against a copy are all fine — none of that needs the process down.
 
@@ -74,7 +77,7 @@ and gateway key paths across the Node-to-native upgrade.
 ```bash
 go test -race ./...
 go run ./cmd/build -test-mac       # isolated Cocoa tests
-go run ./cmd/build -target darwin  # Go + swiftc + codesign + ditto → dist/Kobashi.zip
+go run ./cmd/build -target darwin  # builds Apple Silicon and Intel ZIPs
 go run ./cmd/build -target windows # Go + native PE resources → dist/Kobashi.exe
 go run ./cmd/build -target darwin -arch arm64 # Apple Silicon-only ZIP
 go run ./cmd/build -target darwin -arch amd64 # Intel-only ZIP
@@ -87,8 +90,8 @@ caches in a unique local temporary directory outside OneDrive, injects version
 through linker flags, and removes the workspace on success or failure. It compares
 source hashes before publication and rejects a build if source changed meanwhile.
 
-Only finished `Kobashi.zip`, `Kobashi-macOS-arm64.zip`, `Kobashi-macOS-x64.zip`,
-`Kobashi.exe` and `SHA256SUMS.txt` go in `dist`;
+Only finished `Kobashi-macOS-arm64.zip`, `Kobashi-macOS-x64.zip`, `Kobashi.exe`
+and `SHA256SUMS.txt` go in `dist`;
 provenance goes in ignored `output`. Keep compiler output, `.app` bundles and
 intermediate binaries outside the synced checkout. `KOBASHI_BUILD_TMPDIR` may select
 another local scratch directory outside OneDrive and the checkout. Do not bypass
@@ -96,9 +99,8 @@ staging. macOS uses `ditto`, followed by extraction, every executable's mode (75
 and selected architecture checks, full signature verification, and a no-side-effect runtime
 `--self-test`. Windows cross-builds validate x64 GUI PE and resources; Windows-host
 builds also execute `--self-test`. Only host-matching architectures are executed;
-Intel cross-builds on Apple Silicon are recorded as statically verified. The
-Universal default continues to include both CPU cores. Cross-compilation is not
-visual Windows testing.
+Intel cross-builds on Apple Silicon are recorded as statically verified. macOS
+packages stay architecture-specific. Cross-compilation is not visual Windows testing.
 
 For visual work, compare against `assets/ui.html` using the isolated renderers in
 `macos/tests/visual-check.cjs`, not just an approximate recollection. Keep synthetic

@@ -102,7 +102,16 @@ func TestServiceBehaviorMatchesV243JavaScript(t *testing.T) {
 					got = serviceRouteObject(*route)
 				}
 			case "list":
-				got = listClaudeRouteModels(buildClaudeRoutes(serviceRawModels(input)), input["desktop"] == true)
+				listing := listClaudeRouteModels(buildClaudeRoutes(serviceRawModels(input)), input["desktop"] == true)
+				// The retained v2.4.3 oracle predates CCD's HTTP discovery fields.
+				// Compare its fields verbatim. The current schema has a separate test.
+				if input["desktop"] == true {
+					for _, row := range arr(listing["data"]) {
+						delete(obj(row), "supports_1m")
+						delete(obj(row), "max_input_tokens")
+					}
+				}
+				got = listing
 			case "request":
 				got, err = translateClaudeRequest(str(input["format"]), obj(input["body"]), obj(input["model"]))
 			case "response":

@@ -93,6 +93,12 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 		}
 		return result, err
 	}
+	if name == "claude" {
+		if err := a.refreshClaudeBeforeOpen(ctx); err != nil {
+			a.report(err)
+			return nil, errors.New("launch_failed")
+		}
+	}
 	return launcher.open(ctx, name)
 }
 func (l *desktopLauncher) open(ctx context.Context, name string) (object, error) {
@@ -588,6 +594,11 @@ func (l *desktopLauncher) openGrok(ctx context.Context) (object, error) {
 	if before != nil {
 		if l.confirmed == nil || *l.confirmed != *before || !l.grokOwnsLog(ctx, before, root) {
 			return nil, errors.New("grok_other_profile_running")
+		}
+		// An open window can outlive a catalog change. Refresh only after
+		// confirming that this instance owns the managed profile.
+		if _, _, err := l.Prepare(ctx); err != nil {
+			return nil, err
 		}
 		return focus(before, "already_running")
 	}

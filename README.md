@@ -5,13 +5,10 @@ subscription.
 
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
-the local configuration needed to use them. The current release is **2.4.3**.
+the local configuration needed to use them. The current release is **3.0.0**.
 
-This branch develops **3.0.0-beta.3**, a native Go core with Cocoa on macOS and
-Win32 on Windows. Its packages do not contain Node.js, a browser engine, or a Web
-UI. The download links below still point to the released Node-based 2.4.3; the
-native candidate has not been published as a release. Existing screenshots also
-show that released version.
+Kobashi 3.0 uses a native Go core with Cocoa on macOS and Win32 on Windows.
+Its packages contain no Node.js runtime, browser engine, or Web UI.
 
 <p align="center">
   <img src="assets/light.png?v=2.4.0" width="380" alt="Kobashi — light mode">
@@ -23,14 +20,15 @@ show that released version.
 
 | Platform | Download |
 | --- | --- |
-| **macOS** — Apple Silicon and Intel | **[Kobashi.zip (v2.4.3)](https://github.com/xjin6/kobashi/releases/download/v2.4.3/Kobashi.zip)** |
-| **Windows x64** | **[Kobashi.exe (v2.4.3)](https://github.com/xjin6/kobashi/releases/download/v2.4.3/Kobashi.exe)** |
+| **macOS — Apple Silicon** | **[Kobashi-macOS-arm64.zip (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi-macOS-arm64.zip)** |
+| **macOS — Intel** | **[Kobashi-macOS-x64.zip (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi-macOS-x64.zip)** |
+| **Windows x64** | **[Kobashi.exe (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi.exe)** |
 
 Kobashi is self-contained and needs no additional runtime.
 
 ### macOS
 
-1. Extract `Kobashi.zip` with macOS Archive Utility.
+1. Download the ZIP matching your Mac, then extract it with macOS Archive Utility.
 2. Move `Kobashi.app` to `/Applications`.
 3. For a download you trust from this repository, remove its quarantine flag once:
 
@@ -44,9 +42,8 @@ The command affects only this app. It does not disable Gatekeeper globally.
 
 ### Windows
 
-Download `Kobashi.exe` and run it directly. The dashboard opens in an Edge,
-Chrome, or Brave app window in released 2.4.3. The native candidate instead opens
-its own Win32 window and needs no installed browser for its interface.
+Download `Kobashi.exe` and run it directly. The native Win32 dashboard needs no
+installed browser for its interface.
 
 ## Quick start
 
@@ -110,7 +107,7 @@ client and the signed-in ChatGPT account.
 
 ## Requirements
 
-- Native candidate: macOS 12+ on Apple Silicon or Intel, or Windows 10/11 x64
+- macOS 12+ on Apple Silicon or Intel, or Windows 10/11 x64
 - A GitHub Copilot plan that includes the models or tools you want to use
 - Claude Code, OpenAI Codex, or Grok Build for the corresponding bridge
 
@@ -122,22 +119,21 @@ Image generation is billed separately against GitHub AI credits.
 ```bash
 go test -race ./...
 go run ./cmd/build -test-mac       # isolated native window and lifecycle checks
-go run ./cmd/build -target darwin  # dist/Kobashi.zip
+go run ./cmd/build -target darwin  # both architecture-specific Mac ZIPs
 go run ./cmd/build -target windows # dist/Kobashi.exe
 ```
 
-The default macOS ZIP is Universal (Apple Silicon and Intel). To package only the
-architecture a machine needs, use:
+The default macOS build creates both architecture-specific packages. To package
+only one architecture, use:
 
 ```bash
 go run ./cmd/build -target darwin -arch arm64 # dist/Kobashi-macOS-arm64.zip
 go run ./cmd/build -target darwin -arch amd64 # dist/Kobashi-macOS-x64.zip
 ```
 
-Each single-architecture app has the same features and includes one Go core and
-one Cocoa launcher. A Universal app contains both CPU builds and is therefore
-larger after extraction. ZIP download size and extracted `.app` size are separate
-measurements; build provenance records both.
+Each app has the same features and includes one Go core and one Cocoa launcher.
+ZIP download size and extracted `.app` size are separate measurements; build
+provenance records both.
 
 Go 1.26+ is required; Cocoa builds also require macOS and Xcode Command Line Tools.
 Builds run from a disposable local copy outside the checkout and OneDrive. Only
