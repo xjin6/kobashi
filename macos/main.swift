@@ -101,6 +101,44 @@ func nextThemeMode(currentDark:Bool,systemDark:Bool)->String {
     return nextDark==systemDark ? "system":nextDark ? "dark":"light"
 }
 
+func statusBarKobashiImage() -> NSImage {
+    let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+        let mark = NSBezierPath()
+        mark.move(to: NSPoint(x: 13.5, y: 2.5))
+        mark.line(to: NSPoint(x: 4.5, y: 9))
+        mark.line(to: NSPoint(x: 13.5, y: 15.5))
+        mark.lineWidth = 2.4
+        mark.lineCapStyle = .round
+        mark.lineJoinStyle = .round
+        NSColor.black.setStroke()
+        mark.stroke()
+        return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = "Kobashi"
+    return image
+}
+
+func bundledMenuArtwork(_ name: String, tint: NSColor? = nil, template: Bool = false) -> NSImage? {
+    guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
+          let source = NSImage(contentsOf: url), source.size.width > 0, source.size.height > 0 else { return nil }
+    let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { box in
+        let scale = min(box.width / source.size.width, box.height / source.size.height)
+        let size = NSSize(width: source.size.width * scale, height: source.size.height * scale)
+        let target = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
+                            width: size.width, height: size.height)
+        source.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1,
+                    respectFlipped: false, hints: [.interpolation: NSImageInterpolation.high])
+        if let tint {
+            tint.setFill()
+            target.fill(using: .sourceIn)
+        }
+        return true
+    }
+    image.isTemplate = template
+    return image
+}
+
 func rounded(_ rect: NSRect, radius: CGFloat, fill: NSColor, border: NSColor) {
     let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
     fill.setFill()
@@ -143,17 +181,33 @@ func gradientText(_ text: String, in rect: NSRect, font: NSFont, centered: Bool 
     image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
 }
 
-class NativeLabel: NSTextField {
-    var richText: NSAttributedString?
-    var fixedLineHeight: CGFloat?
+// Static labels own exactly one drawing path. A selectable NSTextField would
+// install AppKit's field editor on top of this custom text, drawing it twice.
+class NativeLabel: NSView {
+    var stringValue: String {didSet {needsDisplay=true;setAccessibilityValue(stringValue)}}
+    var font: NSFont? = .systemFont(ofSize:14) {didSet {needsDisplay=true}}
+    var textColor: NSColor? {didSet {needsDisplay=true}}
+    var alignment: NSTextAlignment = .left {didSet {needsDisplay=true}}
+    var richText: NSAttributedString? {didSet {needsDisplay=true}}
+    var fixedLineHeight: CGFloat? {didSet {needsDisplay=true}}
+    init(wrappingLabelWithString text:String) {
+        stringValue=text
+        super.init(frame:.zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityValue(text)
+    }
+    convenience init(labelWithString text:String) {self.init(wrappingLabelWithString:text)}
+    required init?(coder:NSCoder) {fatalError("Native labels are created programmatically")}
     override var isFlipped: Bool {true}
+    override var acceptsFirstResponder: Bool {false}
     override func draw(_ dirtyRect:NSRect) {
         if let richText {richText.draw(in:bounds);return}
         nativeText(stringValue,in:bounds,font:font ?? .systemFont(ofSize:14),color:textColor ?? NativeColors.current.muted,alignment:alignment,wrap:true,lineHeight:fixedLineHeight)
     }
 }
 
-final class GradientField: NSTextField {
+final class GradientField: NativeLabel {
     override var isFlipped: Bool { true }
     var centered = false
     override func draw(_ dirtyRect: NSRect) {
@@ -492,17 +546,28 @@ final class NativeButton: NSButton {
     deinit {transitionTimer?.invalidate()}
 }
 
-class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate {
+enum BridgeStartupState: Equatable {case waiting, ready, failed}
+
+class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, NSMenuDelegate {
     var window: NSWindow!
     var serverProcess: Process?
     var serverInput: Pipe?
     var statusItem: NSStatusItem?
+    var statusBridgeItems: [String: NSMenuItem] = [:]
+    var statusPlaceholder: NSMenuItem?
     var closeToTray = true
     var desktopTimer: Timer?
     var dither = DitherView(frame:NSRect(x:32,y:448,width:336,height:82))
     var controls: [String: NSView] = [:]
     var groups: [String: [NSView]] = [:]
-    var currentView = "idle"
+    var currentView = "starting"
+    var startupState: BridgeStartupState = .waiting
+    var startupTimer: Timer?
+    var startupDeadlineTimer: Timer?
+    var startupTimeout: TimeInterval = 20
+    var lastStartupFailure: String?
+    var lastRefreshFailure: String?
+    var backendExited = false
     var status: [String: Any] = [:]
     var settings: [String: Any] = ["startAtLogin": false, "closeToTray": true]
     var controlToken = UUID().uuidString + UUID().uuidString
@@ -545,12 +610,47 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         setUpMainMenu()
         setUpStatusItem()
         guard createWindow() else { NSApp.terminate(nil); return }
+        beginStartup()
         startServer()
         desktopTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             self?.refresh()
             self?.pollDevice()
         }
         refresh()
+    }
+
+    func beginStartup() {
+        stopStartupTimers()
+        startupState = .waiting
+        backendExited = false
+        currentView = "starting"
+        notice = ""
+        lastStartupFailure = nil
+        render()
+        startupTimer = Timer.scheduledTimer(withTimeInterval:0.2,repeats:true) { [weak self] _ in
+            guard let self,self.startupState == .waiting,!self.terminating else{return}
+            self.refresh()
+        }
+        startupDeadlineTimer = Timer.scheduledTimer(withTimeInterval:startupTimeout,repeats:false) { [weak self] _ in
+            guard let self,self.startupState == .waiting,!self.terminating else{return}
+            if let failure=self.lastStartupFailure {NSLog("Kobashi startup timed out: %@",failure)}
+            self.failStartup("Kobashi could not finish starting in time. Quit and reopen Kobashi.")
+        }
+    }
+
+    func stopStartupTimers() {
+        startupTimer?.invalidate();startupTimer=nil
+        startupDeadlineTimer?.invalidate();startupDeadlineTimer=nil
+    }
+
+    func failStartup(_ message:String) {
+        guard !terminating else{return}
+        stopStartupTimers()
+        startupState = .failed
+        currentView = "bridge-error"
+        notice=message
+        busy=false;activePath=nil
+        render()
     }
 
     func setUpMainMenu() {
@@ -581,16 +681,56 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
 
     func setUpStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem?.button?.title = "K"
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem?.button?.title = ""
+        statusItem?.button?.image = statusBarKobashiImage()
+        statusItem?.button?.imagePosition = .imageOnly
         statusItem?.button?.toolTip = "Kobashi"
         statusItem?.button?.setAccessibilityLabel("Kobashi")
         let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self
+        for (field, title, image) in [
+            ("claudeEnabled", "Claude Bridge", bundledMenuArtwork("claude", tint: NativeColors.rgb(0xd97757))),
+            ("codexEnabled", "Codex Bridge", bundledMenuArtwork("codex")),
+            ("grokEnabled", "Grok Bridge", bundledMenuArtwork("grok", template: true))
+        ] {
+            let item = NSMenuItem(title: title, action: #selector(showWindow), keyEquivalent: "")
+            item.target = self
+            item.image = image
+            item.toolTip = "Active"
+            item.isHidden = true
+            statusBridgeItems[field] = item
+            menu.addItem(item)
+        }
+        let placeholder = NSMenuItem(title: "Checking bridges…", action: nil, keyEquivalent: "")
+        placeholder.isEnabled = false
+        statusPlaceholder = placeholder
+        menu.addItem(placeholder)
+        menu.addItem(NSMenuItem.separator())
         let show = menu.addItem(withTitle: "Show Kobashi", action: #selector(showWindow), keyEquivalent: "")
         show.target = self
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Quit Kobashi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         statusItem?.menu = menu
+        updateStatusMenu()
+    }
+
+    func updateStatusMenu() {
+        let connected = status["connected"] as? Bool == true
+        var active = false
+        for (field, item) in statusBridgeItems {
+            let enabled = connected && status[field] as? Bool == true
+            item.isHidden = !enabled
+            active = active || enabled
+        }
+        statusPlaceholder?.title = startupState == .waiting ? "Checking bridges…" :
+            connected ? "No active bridges" : "Not connected"
+        statusPlaceholder?.isHidden = active
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === statusItem?.menu { updateStatusMenu() }
     }
 
     func add(_ view: NSView, key: String, group: String, y: CGFloat, height: CGFloat = 34,
@@ -605,7 +745,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                x: CGFloat = 32, width: CGFloat = 336, size: CGFloat = 14) {
         let field = NativeLabel(wrappingLabelWithString: text)
         field.font = .systemFont(ofSize: size)
-        field.isSelectable = true
         add(field, key: key, group: group, y: y, height: height, x: x, width: width)
     }
 
@@ -687,6 +826,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         add(title,key:"title",group:"all",y:22.5,height:23,x:62,width:75.546875)
         button("Toggle light/dark mode",key:"theme",group:"all",y:19,action:#selector(toggleTheme),x:336,width:32,height:32)
         label("Route Claude Code, Codex and Grok Build\nthrough your GitHub Copilot subscription",key:"subtitle",group:"all",y:60,height:34,size:14)
+        label("Starting Kobashi…",key:"startingTitle",group:"starting",y:267,height:20,size:14)
+        (controls["startingTitle"] as? NativeLabel)?.alignment = .center
+        label("Restoring your saved connection.",key:"startingDetail",group:"starting",y:295,height:18,size:12)
+        (controls["startingDetail"] as? NativeLabel)?.alignment = .center
         button("Connect with GitHub",key:"connect",group:"sign-in",y:250.5,action:#selector(connect),x:93.828125,width:212.34375,height:42)
         let hint = "Have an access token?"
         let link = "Paste it instead"
@@ -708,7 +851,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         add(token,key:"token",group:"token",y:281,height:19,x:72,width:256)
         button("Connect",key:"login",group:"token",y:320,action:#selector(login),x:60,width:280,height:41)
         label("Enter this code at GitHub",key:"deviceLabel",group:"device",y:211,height:15,x:53,width:294,size:12)
-        (controls["deviceLabel"] as? NSTextField)?.alignment = .center
+        (controls["deviceLabel"] as? NativeLabel)?.alignment = .center
         button("https://github.com/login/device",key:"browser",group:"device",y:237,action:#selector(openGitHub),x:53,width:294,height:16)
         let code = GradientField(labelWithString: "")
         code.font = NSFont(name:"Menlo-Bold",size:32) ?? .monospacedSystemFont(ofSize:32,weight:.heavy)
@@ -719,7 +862,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         button("Disconnect",key:"disconnect",group:"connected",y:128,action:#selector(disconnect),x:252.375,width:96.625,height:29)
         label("AI credits this cycle",key:"usageLabel",group:"connected",y:170,height:14,x:51,width:170,size:11)
         label("",key:"usageValue",group:"connected",y:170,height:14,x:220,width:129,size:11)
-        (controls["usageValue"] as? NSTextField)?.alignment = .right
+        (controls["usageValue"] as? NativeLabel)?.alignment = .right
         checkbox("Claude Bridge",key:"claude",group:"connected",y:213,height:68,action:#selector(toggleClaude))
         checkbox("Codex Bridge",key:"codex",group:"connected",y:293,height:68,action:#selector(toggleCodex))
         checkbox("Grok Bridge",key:"grok",group:"connected",y:373,height:68,action:#selector(toggleGrok))
@@ -727,7 +870,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             button("Open \(name.capitalized)",key:name+"Launch",group:"connected",y:y,action:action,x:51,width:32,height:32)
         }
         label("Settings", key: "settingsTitle", group: "settings", y: 70, height: 32, width: 260, size: 18)
-        (controls["settingsTitle"] as? NSTextField)?.font = .systemFont(ofSize: 18, weight: .bold)
+        (controls["settingsTitle"] as? NativeLabel)?.font = .systemFont(ofSize: 18, weight: .bold)
         checkbox("Start at login", key: "startup", group: "settings", y: 118, height: 88, action: #selector(saveStartup))
         label("Start Kobashi when you sign in to your computer.", key: "startupHelp", group: "settings", y: 156, height: 34, x: 48, width: 268, size: 12)
         checkbox("Close to system tray", key: "tray", group: "settings", y: 218, height: 88, action: #selector(saveTray))
@@ -770,26 +913,37 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         serverInput = input
         process.terminationHandler = { [weak self] process in
             DispatchQueue.main.async {
-                guard let self else { return }
-                if self.terminating {
-                    if process.terminationStatus != 0 { self.showError("The native bridge exited with status \(process.terminationStatus).") }
-                    NSApp.reply(toApplicationShouldTerminate: true)
-                } else {
-                    self.notice = "The native bridge stopped (status \(process.terminationStatus)). See ~/.kobashi/kobashi.log."
-                    self.render()
-                    self.showWindow()
-                }
+                self?.serverDidTerminate(process)
             }
         }
         do { try process.run(); serverProcess = process }
-        catch { notice = "Failed to start native bridge: \(error.localizedDescription)"; render(); showError(notice) }
+        catch {failStartup("Kobashi could not start its local bridge: \(error.localizedDescription)")}
     }
+
+    func serverDidTerminate(_ process:Process) {
+        let reason=process.terminationReason == .uncaughtSignal ? "signal":"exit status"
+        // NSLog persists the launcher-side outcome in the macOS log, including
+        // signals that may not have reached the child's own cleanup logger.
+        NSLog("Kobashi bridge ended: %@ %d; requestedQuit=%@",reason,process.terminationStatus,terminating ? "true":"false")
+        if terminating {
+            completeRequestedTermination()
+            return
+        }
+        backendExited=true
+        stateRevision &+= 1
+        refreshing=false
+        failStartup("The native bridge stopped unexpectedly (\(reason) \(process.terminationStatus)). Quit and reopen Kobashi.")
+        showWindow()
+    }
+
+    func completeRequestedTermination() {NSApp.reply(toApplicationShouldTerminate:true)}
 
     func request(_ path: String, body: [String: Any]? = nil,
                  completion: @escaping ([String: Any]?, String?) -> Void) {
         guard serverProcess?.isRunning == true else { completion(nil, "The native bridge is not running."); return }
         guard let url = URL(string: "http://127.0.0.1:\(UI_PORT)\(path)") else { completion(nil, "Invalid local URL."); return }
         var request = URLRequest(url: url)
+        if body == nil {request.timeoutInterval = startupState == .waiting ? 1:10}
         request.setValue("Bearer \(controlToken)", forHTTPHeaderField: "Authorization")
         if let body {
             request.httpMethod = "POST"
@@ -822,22 +976,42 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
 
     func refresh() {
-        guard !refreshing, !terminating, !busy else { return }
+        guard !refreshing, !terminating, !busy, !backendExited else { return }
         refreshing = true
         let revision = stateRevision
         request("/api/status") { [weak self] value, error in
             guard let self else { return }
-            guard revision == self.stateRevision else { self.refreshing = false; return }
+            guard revision == self.stateRevision,!self.terminating,!self.backendExited else { self.refreshing = false; return }
             if let value {
+                if value["ready"] as? Bool == false {
+                    self.refreshing=false
+                    self.render()
+                    return
+                }
+                guard let connected=value["connected"] as? Bool else {
+                    self.refreshing=false
+                    self.handleRefreshFailure("The native bridge returned an incomplete startup status.")
+                    return
+                }
+                let firstReady=self.startupState != .ready
+                self.startupState = .ready
+                self.stopStartupTimers()
                 self.status = value
-                if !self.startupHandled, !self.busy { self.notice = "" }
-                if self.currentView != "settings", value["connected"] as? Bool == true { self.currentView = "connected" }
-                if self.currentView == "connected", value["connected"] as? Bool != true { self.currentView = "idle" }
-            } else if let error { self.notice = error }
+                if firstReady || self.notice == self.lastRefreshFailure {self.notice=""}
+                self.lastStartupFailure=nil;self.lastRefreshFailure=nil
+                if firstReady {self.currentView=connected ? "connected":"idle"}
+                else if self.currentView != "settings",connected {self.currentView="connected"}
+                else if self.currentView == "connected",!connected {self.currentView="idle"}
+                self.render()
+            } else {
+                self.refreshing=false
+                self.handleRefreshFailure(error ?? "The native bridge did not return a status.")
+                return
+            }
             self.request("/api/settings") { [weak self] value, error in
                 guard let self else { return }
                 self.refreshing = false
-                guard revision == self.stateRevision else { return }
+                guard revision == self.stateRevision,!self.terminating,!self.backendExited else { return }
                 if let value {
                     self.settings = value
                     self.closeToTray = value["closeToTray"] as? Bool ?? true
@@ -848,14 +1022,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                             self.dither.sync()
                         }
                     }
-                } else if let error { self.notice = error }
+                }
                 self.render()
             }
         }
     }
 
+    func handleRefreshFailure(_ message:String) {
+        guard !terminating,!backendExited else{return}
+        if startupState == .waiting {
+            lastStartupFailure=message
+            // A spawned child has not necessarily bound its local HTTP port yet.
+            // Keep the neutral first frame until a ready status or the deadline.
+            render()
+            return
+        }
+        if startupState == .ready {lastRefreshFailure=message;notice=message;render()}
+    }
+
     func action(_ path: String, _ body: [String: Any] = [:]) {
-        guard !busy, !terminating else { return }
+        guard !busy, !terminating,startupState == .ready else { return }
         busy = true
         activePath=path
         if path == "/api/token-login" {tokenInvalid=false}
@@ -873,6 +1059,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         render()
         request(path, body: body) { [weak self] value, error in
             guard let self else { return }
+            guard !self.terminating,!self.backendExited,self.startupState == .ready else{return}
             self.busy = false
             self.activePath=nil
             self.notice = error ?? ""
@@ -948,7 +1135,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
 
     func setLabel(_ key: String, _ value: String) {
-        guard let label = controls[key] as? NSTextField else { return }
+        guard let label = controls[key] as? NativeLabel else { return }
         if label.stringValue != value {
             label.stringValue = value
             label.toolTip = value
@@ -1024,6 +1211,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         }
         let noticeFrame: NSRect
         switch currentView {
+        case "starting": noticeFrame=NSRect(x:32,y:335,width:336,height:60)
+        case "bridge-error": noticeFrame=NSRect(x:32,y:252,width:336,height:90)
         case "connected":
             let text=notice.isEmpty ? status["error"] as? String ?? "":notice
             let height=min(34,textHeight(text,width:336,line:16))
@@ -1040,8 +1229,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                 (group == "sign-in" && ["idle", "token"].contains(currentView))
             for view in views {
                 view.isHidden = !visible
-                if let button = view as? NSButton, view !== controls["quit"], view !== controls["done"] { button.isEnabled = !busy }
-                if let field = view as? NSTextField { field.textColor = colors.muted }
+                if let button=view as? NSButton,view !== controls["quit"],view !== controls["done"] {button.isEnabled = !busy && startupState == .ready && !terminating}
+                if let field = view as? NativeLabel {field.textColor=colors.muted}
                 view.needsDisplay = true
             }
         }
@@ -1066,8 +1255,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             (controls[key] as? NSButton)?.state = settings[field] as? Bool == true ? .on : .off
         }
         setLabel("account", "@\(status["username"] as? String ?? "")")
-        (controls["account"] as? NSTextField)?.textColor = colors.badgeText
-        (controls["settingsTitle"] as? NSTextField)?.textColor = colors.text
+        (controls["account"] as? NativeLabel)?.textColor = colors.badgeText
+        (controls["settingsTitle"] as? NativeLabel)?.textColor = colors.text
         for key in ["usageLabel", "usageValue"] { controls[key]?.isHidden = currentView != "connected" || usageValues == nil }
         if let (used, total) = usageValues {
             let formatter = NumberFormatter()
@@ -1083,7 +1272,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             (controls["usageValue"] as? NativeLabel)?.richText=value
         }
         var message = notice
-        if message.isEmpty { message = status["error"] as? String ?? "" }
+        if message.isEmpty,startupState == .ready {message=status["error"] as? String ?? ""}
         if message.isEmpty, currentView == "settings" { message = settings["error"] as? String ?? "" }
         if message.isEmpty, currentView == "settings" { message = "Changes are saved automatically." }
         if message.isEmpty, currentView == "device" { message = "Waiting for authorization..." }
@@ -1091,16 +1280,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         controls["subtitle"]?.isHidden = currentView == "settings" || (currentView == "connected" && !message.isEmpty)
         if !message.isEmpty, !["Working...", "Settings saved.", "Code copied."].contains(message),
            !message.hasPrefix("Opening "), !message.hasSuffix(" opened."), !message.hasSuffix(" is already running."),
-           currentView != "device", !terminating, message != "Changes are saved automatically." {
-            (controls["notice"] as? NSTextField)?.textColor = colors.danger
+           currentView != "device", currentView != "starting", !terminating, message != "Changes are saved automatically." {
+            (controls["notice"] as? NativeLabel)?.textColor = colors.danger
         }
         let version = status["version"] as? String ?? Bundle.main.infoDictionary?["KobashiVersion"] as? String ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         let releaseDate=status["releaseDate"] as? String ?? Bundle.main.infoDictionary?["KobashiBuildDate"] as? String ?? ""
         (controls["project"] as? NSButton)?.title = "xjin6 · v\(version)" + (releaseDate.isEmpty ? "":" · \(releaseDate)")
+        updateStatusMenu()
         window.defaultButtonCell = (controls[currentView == "token" ? "login" : "connect"] as? NSButton)?.cell as? NSButtonCell
         if !["idle", "token"].contains(currentView) { window.defaultButtonCell = nil }
         window.contentView?.needsDisplay = true
-        dither.active = ["codexEnabled", "claudeEnabled", "grokEnabled"].contains { status[$0] as? Bool == true }
+        dither.active = startupState == .ready && !terminating && ["codexEnabled", "claudeEnabled", "grokEnabled"].contains { status[$0] as? Bool == true }
         dither.spinner=currentView == "device"
         dither.isHidden = currentView == "settings"
         dither.sync()
@@ -1141,7 +1331,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     @objc func done() { deviceCode = ""; currentView = status["connected"] as? Bool == true ? "connected" : "idle"; notice = ""; render(); window.makeFirstResponder(controls["settings"]) }
     @objc func copyCode() {
         NSPasteboard.general.clearContents()
-        if !NSPasteboard.general.setString((controls["code"] as? NSTextField)?.stringValue ?? "", forType: .string) { notice = "Could not write clipboard." }
+        if !NSPasteboard.general.setString((controls["code"] as? NativeLabel)?.stringValue ?? "", forType: .string) { notice = "Could not write clipboard." }
         else {showCopiedState()}
         render()
     }
@@ -1200,11 +1390,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showWindow(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !closeToTray }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard serverProcess?.isRunning == true else { return .terminateNow }
         if terminating { return .terminateLater }
         terminating = true
+        stopStartupTimers()
         desktopTimer?.invalidate()
         dither.timer?.invalidate(); dither.timer = nil
+        guard serverProcess?.isRunning == true else {return .terminateNow}
         notice = "Restoring client configurations..."
         render()
         // EOF requests graceful cleanup from our own native child; never force-kill it.
@@ -1212,6 +1403,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) {
+        terminating=true
+        stopStartupTimers()
         desktopTimer?.invalidate()
         copiedReset?.invalidate();copiedReset=nil
         dither.timer?.invalidate(); dither.timer = nil

@@ -7,7 +7,7 @@ Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The current release is **2.4.3**.
 
-This branch develops **3.0.0-beta.2**, a native Go core with Cocoa on macOS and
+This branch develops **3.0.0-beta.3**, a native Go core with Cocoa on macOS and
 Win32 on Windows. Its packages do not contain Node.js, a browser engine, or a Web
 UI. The download links below still point to the released Node-based 2.4.3; the
 native candidate has not been published as a release. Existing screenshots also

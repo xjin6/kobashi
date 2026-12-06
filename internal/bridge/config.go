@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 func managedAuth(source []byte) bool {
@@ -262,24 +263,72 @@ func (a *App) restoreCodex() error {
 }
 
 var claudeOverrides = []string{"ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"}
+var errInvalidJSONConfiguration = errors.New("invalid JSON configuration")
 
 func readSettingsObject(path string) (object, []byte, error) {
-	b, err := readOptional(path)
-	if err != nil {
-		return nil, b, err
-	}
-	v := object{}
-	if b != nil {
-		if err = json.Unmarshal(b, &v); err != nil || v == nil {
-			return nil, b, fmt.Errorf("invalid JSON configuration: %s", path)
+	return readSettingsObjectWithRetry(path, readOptional, time.Sleep)
+}
+
+// Claude and other configuration tools can truncate and rewrite settings.json
+// in place. A read between those writes is not evidence of a broken config.
+// Retry only JSON syntax failures, always reopening the file; permission/I/O
+// errors, absent files and valid JSON with the wrong shape keep their existing
+// semantics. Extra waiting is bounded to 370 ms. Persistent invalid input is
+// returned unchanged with the original diagnostic, never repaired or replaced.
+func readSettingsObjectWithRetry(path string, read func(string) ([]byte, error), wait func(time.Duration)) (object, []byte, error) {
+	delays := [...]time.Duration{20 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond}
+	for attempt := 0; ; attempt++ {
+		b, err := read(path)
+		if err != nil {
+			return nil, b, err
 		}
+		v := object{}
+		if b != nil {
+			err = json.Unmarshal(b, &v)
+			if err != nil || v == nil {
+				var syntax *json.SyntaxError
+				if errors.As(err, &syntax) && attempt < len(delays) {
+					wait(delays[attempt])
+					continue
+				}
+				return nil, b, fmt.Errorf("%w: %s", errInvalidJSONConfiguration, path)
+			}
+		}
+		if env, ok := v["env"]; ok && obj(env) == nil {
+			return nil, b, fmt.Errorf("configuration env must be an object: %s", path)
+		}
+		return v, b, nil
 	}
-	if env, ok := v["env"]; ok && obj(env) == nil {
-		return nil, b, fmt.Errorf("configuration env must be an object: %s", path)
-	}
-	return v, b, nil
 }
 func (a *App) injectClaude() error {
+	settingsError := a.injectClaudeSettings()
+	if settingsError != nil && !errors.Is(settingsError, errInvalidJSONConfiguration) {
+		return settingsError
+	}
+	desktopError := a.injectClaudeDesktop()
+	if desktopError != nil {
+		// A failed Desktop transaction rolls itself back. If the CLI write had
+		// succeeded, restore it too so a failed toggle never leaves half-owned
+		// configuration behind.
+		if settingsError == nil {
+			return errors.Join(desktopError, a.restoreClaudeSettings())
+		}
+		return errors.Join(settingsError, desktopError)
+	}
+	if settingsError == nil {
+		return nil
+	}
+	if errors.Is(settingsError, errInvalidJSONConfiguration) {
+		// Desktop and CLI configuration are independent entry points. A broken
+		// user CLI file must remain byte-for-byte untouched, but must not prevent
+		// the valid Desktop profile from bypassing the first-party sign-in page.
+		log.Printf("Kobashi: Claude CLI configuration unavailable; Desktop profile remains active: %v", settingsError)
+		return nil
+	}
+	return settingsError
+}
+
+func (a *App) injectClaudeSettings() error {
 	path := filepath.Join(a.options.Home, ".claude", "settings.json")
 	live, source, err := readSettingsObject(path)
 	if err != nil {
@@ -305,10 +354,23 @@ func (a *App) injectClaude() error {
 	if err = writeJSON(path, live); err != nil {
 		return err
 	}
-	return a.injectClaudeDesktop()
+	return nil
 }
 func (a *App) restoreClaude() error {
+	_, journalError := os.Stat(a.path("claude-desktop-state.json"))
+	hadDesktopState := journalError == nil
 	desktopError := a.restoreClaudeDesktop()
+	settingsError := a.restoreClaudeSettings()
+	if settingsError != nil && errors.Is(settingsError, errInvalidJSONConfiguration) && hadDesktopState && desktopError == nil {
+		// The invalid file could not have been written by this enable operation;
+		// preserve it exactly while allowing the owned Desktop profile to restore.
+		log.Printf("Kobashi: Claude CLI configuration remains invalid and unchanged while Desktop profile is restored: %v", settingsError)
+		return nil
+	}
+	return errors.Join(desktopError, settingsError)
+}
+
+func (a *App) restoreClaudeSettings() error {
 	path := filepath.Join(a.options.Home, ".claude", "settings.json")
 	live, source, err := readSettingsObject(path)
 	if err != nil {
@@ -324,7 +386,7 @@ func (a *App) restoreClaude() error {
 				return err
 			}
 		}
-		return errors.Join(desktopError, removeOptional(path+".bak"))
+		return removeOptional(path + ".bak")
 	}
 	env := obj(live["env"])
 	previous := obj(saved["env"])
@@ -355,7 +417,7 @@ func (a *App) restoreClaude() error {
 	if err = writeJSON(path, live); err != nil {
 		return err
 	}
-	return errors.Join(desktopError, removeOptional(path+".bak"))
+	return removeOptional(path + ".bak")
 }
 
 type environmentRecord struct {

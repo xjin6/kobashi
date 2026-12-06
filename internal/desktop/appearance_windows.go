@@ -186,6 +186,8 @@ func (w *Window) layout() {
 				c.x, c.y, c.w, c.h = 54, 384, 314, 16
 			case "quitting":
 				c.y = 200
+			case "starting":
+				c.y, c.h = 270, 36
 			}
 		}
 		if c.view == "connected" || c.view == "device" || (c.id == 12 && w.view == "device") {
@@ -502,6 +504,9 @@ func (w *Window) paintControl(c control, dc uintptr) {
 			}
 			if c.id == 3 {
 				flags = 0x824
+			}
+			if c.id == 12 && w.view == "starting" {
+				font, flags = w.badgeFont, 0x825
 			}
 			if c.id == 13 {
 				font = w.font

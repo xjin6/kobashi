@@ -77,6 +77,12 @@ func TestNativeWindowControlsSizeSettingsAndTrayLifecycle(t *testing.T) {
 	waitFor(t, func() bool { return ownWindow() != 0 })
 	h := ownWindow()
 	waitFor(t, func() bool { return proc("GetDlgItem", h, idTray) != 0 })
+	// The first visible state is neutral until the local saved-session read.
+	// Wait for the resolved signed-out screen instead of racing that read.
+	waitFor(t, func() bool {
+		button := proc("GetDlgItem", h, idTokenView)
+		return proc("IsWindowEnabled", button) != 0 && proc("GetWindowLongW", button, ^uintptr(15))&0x10000000 != 0
+	})
 	var r rect
 	proc("GetClientRect", h, uintptr(unsafe.Pointer(&r)))
 	dpi := proc("GetDpiForWindow", h)

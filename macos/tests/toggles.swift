@@ -24,6 +24,7 @@ class ToggleCheckDelegate: AppDelegate {
 
     override func applicationDidFinishLaunching(_ notification: Notification) {
         check(createWindow(), "The isolated toggle window loads")
+        startupState = .ready
         currentView = "connected"
         status = ["connected": true, "codexEnabled": true, "claudeEnabled": true, "grokEnabled": true]
         render()

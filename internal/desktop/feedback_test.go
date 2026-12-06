@@ -33,3 +33,27 @@ func TestReturningToSystemThemeRestoresAutomaticAppearance(t *testing.T) {
 		}
 	}
 }
+
+func TestStartupStatusNeverTreatsUnknownAsSignedOut(t *testing.T) {
+	for _, tc := range []struct {
+		current string
+		status  map[string]any
+		want    string
+	}{
+		{"starting", map[string]any{"ready": false, "initializing": true}, "starting"},
+		{"starting", map[string]any{"ready": false, "connected": false}, "starting"},
+		{"starting", map[string]any{"ready": true, "connected": true}, "connected"},
+		{"starting", map[string]any{"ready": true, "connected": false}, "idle"},
+		{"starting", map[string]any{"ready": true, "connected": false, "error": "Invalid saved session"}, "idle"},
+		{"starting", map[string]any{"connected": true}, "connected"},
+		{"starting", map[string]any{"connected": false}, "idle"},
+		{"device", map[string]any{"ready": true, "connected": false}, "device"},
+		{"token", map[string]any{"ready": true, "connected": false}, "token"},
+		{"settings", map[string]any{"ready": true, "connected": true}, "settings"},
+		{"quitting", map[string]any{"ready": false}, "quitting"},
+	} {
+		if got := dashboardViewForStatus(tc.current, tc.status); got != tc.want {
+			t.Fatalf("%+v produced %q", tc, got)
+		}
+	}
+}

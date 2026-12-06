@@ -16,6 +16,9 @@ func checkMac(smoke bool) error {
 		if err := checkMacHarness("state.swift"); err != nil {
 			return err
 		}
+		if err := checkMacHarness("startup.swift"); err != nil {
+			return err
+		}
 	}
 	test := "lifecycle.swift"
 	if smoke {

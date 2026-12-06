@@ -19,6 +19,6 @@ try{
     const source=fs.readFileSync(path.join(root,'macos','main.swift'),'utf8').split('\nlet app = NSApplication.shared\n')[0]+'\n'+fs.readFileSync(path.join(__dirname,'visual-native.swift'),'utf8');
     const main=path.join(scratch,'main.swift');fs.writeFileSync(main,source);
     run('xcrun',['swiftc','-O','-framework','Cocoa',main,'-o',path.join(bundle,'MacOS','visual')]);
-    run(path.join(bundle,'MacOS','visual'),[output,phase,...(process.argv.includes('--fonts')?['--fonts']:[])]);
+    run(path.join(bundle,'MacOS','visual'),[output,phase,...(process.argv.includes('--fonts')?['--fonts']:[]),...(process.argv.includes('--label-editor')?['--label-editor']:[])]);
   }
 }finally{fs.rmSync(scratch,{recursive:true,force:true});}

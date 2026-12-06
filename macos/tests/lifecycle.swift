@@ -34,11 +34,38 @@ defer {
 }
 subject.setUpStatusItem()
 check(subject.createWindow(), "The native window loads its existing brand artwork")
+check(subject.currentView=="starting" && subject.controls["connect"]?.isHidden==true && subject.notice.isEmpty,
+      "The first frame is neutral loading, never a guessed signed-out screen")
+subject.startupState = .ready
+subject.currentView="idle"
+subject.render()
 check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 576),
       "The compact window has a fixed 400 by 576 content area")
 check(!subject.window.styleMask.contains(.resizable), "The window cannot be resized")
-check(subject.statusItem?.menu?.items.first?.title == "Show Kobashi",
-      "The menu bar provides a way to restore the window")
+check(subject.statusItem?.button?.title.isEmpty == true &&
+      subject.statusItem?.button?.image?.isTemplate == true,
+      "The menu bar uses the adaptive Kobashi mark instead of a letter")
+check(subject.statusItem?.button?.accessibilityLabel() == "Kobashi",
+      "The Kobashi status item keeps its accessible name")
+subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":false,"grokEnabled":true]
+subject.render()
+check(subject.statusBridgeItems["claudeEnabled"]?.isHidden == false &&
+      subject.statusBridgeItems["codexEnabled"]?.isHidden == true &&
+      subject.statusBridgeItems["grokEnabled"]?.isHidden == false,
+      "The status menu lists only active bridges")
+check(subject.statusBridgeItems["claudeEnabled"]?.image != nil &&
+      subject.statusBridgeItems["codexEnabled"]?.image != nil &&
+      subject.statusBridgeItems["grokEnabled"]?.image != nil,
+      "Every bridge status row includes its logo")
+check(subject.statusPlaceholder?.isHidden == true &&
+      subject.statusItem?.menu?.items.contains(where: {$0.title=="Show Kobashi"}) == true &&
+      subject.statusItem?.menu?.items.contains(where: {$0.title=="Quit Kobashi"}) == true,
+      "Active rows keep the Show and Quit actions")
+subject.status = ["connected":true,"claudeEnabled":false,"codexEnabled":false,"grokEnabled":false]
+subject.render()
+check(subject.statusPlaceholder?.isHidden == false &&
+      subject.statusPlaceholder?.title == "No active bridges",
+      "The status menu explains when all bridges are paused")
 subject.window.performClose(nil)
 check(!subject.window.isVisible, "The red close action hides the window")
 check(application.activationPolicy() == .regular, "Closing preserves the Dock entry")
@@ -79,10 +106,6 @@ check(subject.windowShouldClose(subject.window),
       "Disabling close to tray allows the native close action")
 check(subject.applicationShouldTerminateAfterLastWindowClosed(application),
       "Disabling close to tray terminates after the last window closes")
-subject.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
-service.waitUntilExit()
-check(!service.isRunning && service.terminationStatus == 0,
-      "Explicit application termination closes its own child input gracefully")
 check(subject.controls["token"] is NSSecureTextField,
       "Token entry uses a native protected text field")
 check(subject.controls["startup"] is NSButton &&
@@ -91,7 +114,10 @@ check(subject.controls["startup"] is NSButton &&
 check((subject.controls["startup"] as? NSButton)?.accessibilityRole() == .checkBox,
       "Custom styling preserves native checkbox accessibility")
 check(subject.controls["settings"] == nil, "Migration does not silently expose additional startup settings")
-check(subject.controls["subtitle"] is NSTextField, "The current routing description is preserved")
+check(subject.controls["subtitle"] is NativeLabel, "The current routing description is preserved")
+check(subject.controls["subtitle"]?.acceptsFirstResponder == false &&
+      subject.controls["subtitle"]?.accessibilityRole() == .staticText,
+      "Static labels cannot install a second AppKit field-editor drawing path")
 check(NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil) != nil,
       "The standard Settings gear is available")
 for (key, title, action) in [
@@ -125,7 +151,7 @@ for connected in [false, true] {
     check(subject.currentView == (connected ? "connected" : "idle"),
           "Done returns to the appropriate main screen")
 }
-if let hint = subject.controls["tokenTeaser"] as? NSTextField,
+if let hint = subject.controls["tokenTeaser"] as? NativeLabel,
    let link = subject.controls["tokenView"] as? NSButton {
     let font = NSFont.systemFont(ofSize: 12)
     check(hint.frame.width >= (hint.stringValue as NSString).size(withAttributes: [.font: font]).width &&
@@ -158,7 +184,7 @@ subject.render()
 check((subject.controls["project"] as? NSButton)?.title == "xjin6 · v2.1.6" &&
       (subject.controls["project"] as? NSButton)?.accessibilityRole() == .button,
       "The footer preserves project attribution and version")
-check((subject.controls["account"] as? NSTextField)?.stringValue == "@xjin6",
+check((subject.controls["account"] as? NativeLabel)?.stringValue == "@xjin6",
       "Removing author attribution preserves the signed-in username")
 
 subject.status = ["connected": true, "username": "example", "version": "3.0.0-beta.1", "claudeEnabled": true,
@@ -218,3 +244,7 @@ if let directory = ProcessInfo.processInfo.environment["KOBASHI_UI_SNAPSHOT_DIR"
     }
 }
 subject.dither.timer?.invalidate()
+subject.applicationWillTerminate(Notification(name:NSApplication.willTerminateNotification))
+service.waitUntilExit()
+check(!service.isRunning && service.terminationStatus==0,
+      "Explicit application termination closes its own child input gracefully")

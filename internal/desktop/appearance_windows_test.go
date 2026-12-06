@@ -168,10 +168,22 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	}
 	for _, theme := range []string{"dark", "light"} {
 		w.status["appearance"] = theme
-		for _, view := range []string{"idle", "token", "device", "connected", "settings"} {
+		for _, view := range []string{"starting", "idle", "token", "device", "connected", "settings"} {
 			w.view = view
 			w.notice = ""
 			w.render()
+			if view == "starting" {
+				for _, id := range []int{idConnect, idTokenView, idToken, idLogin, idDisconnect, idClaude, idCodex, idGrok} {
+					if proc("GetWindowLongW", w.control(id), ^uintptr(15))&0x10000000 != 0 {
+						t.Fatal("startup exposed an unresolved login/bridge control", id)
+					}
+				}
+				value := make([]uint16, 64)
+				proc("GetWindowTextW", w.control(12), uintptr(unsafe.Pointer(&value[0])), uintptr(len(value)))
+				if syscall.UTF16ToString(value) != "Starting Kobashi…" {
+					t.Fatal("startup lacks its neutral status", syscall.UTF16ToString(value))
+				}
+			}
 			if view == "idle" || view == "token" {
 				assertStatus(idConnect, "Connect with GitHub", w.palette.text)
 			}

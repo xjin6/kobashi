@@ -46,6 +46,9 @@ type session struct {
 	Method       string `json:"authMethod"`
 }
 type App struct {
+	stateReady                    bool
+	usageRefreshing               bool
+	usageRefreshGeneration        uint64
 	options                       Options
 	mu                            sync.RWMutex
 	actions, tokenMu, discoveryMu sync.Mutex
@@ -102,7 +105,7 @@ func New(options Options) (*App, error) {
 		options.Client = newHTTPClient()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &App{options: options, ctx: ctx, cancel: cancel, client: options.Client, settings: Settings{false, true}, appearance: "system", closed: make(chan struct{})}
+	a := &App{options: options, ctx: ctx, cancel: cancel, client: options.Client, settings: Settings{false, true}, appearance: "system", closed: make(chan struct{}), stateReady: true}
 	a.imageCtx, a.imageCancel = context.WithCancel(ctx)
 	a.claudeCtx, a.claudeCancel = context.WithCancel(ctx)
 	a.grokCtx, a.grokCancel = context.WithCancel(ctx)
@@ -157,6 +160,11 @@ func (a *App) Start() error {
 		}
 		listeners = append(listeners, listener)
 	}
+	// Listening is not evidence of a signed-out session. Publish an explicit
+	// unknown state until the local account snapshot has been read.
+	a.mu.Lock()
+	a.stateReady = false
+	a.mu.Unlock()
 	for i, handler := range handlers {
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
 			BaseContext: func(net.Listener) context.Context { return a.ctx }}
@@ -179,6 +187,19 @@ func (a *App) initialize() {
 	if a.ctx.Err() != nil {
 		return
 	}
+	saved, sessionError := a.readStartupSession()
+	if sessionError != nil {
+		log.Printf("Kobashi: %v", sessionError)
+	}
+	a.mu.Lock()
+	a.state = saved
+	if sessionError != nil {
+		a.lastError = sessionError.Error()
+	}
+	a.stateReady = true
+	a.mu.Unlock()
+	// The native window can now choose connected versus signed out. Slow OS
+	// registration, model validation and configuration work happen afterwards.
 	var err error
 	if a.options.Desktop && a.settingsError == "" && a.Settings().StartAtLogin {
 		settings := a.Settings()
@@ -192,49 +213,9 @@ func (a *App) initialize() {
 			a.mu.Unlock()
 		}
 	}
-	legacy := filepath.Join(a.options.Home, ".codex", "ccb-session.json")
-	data, err := readOptional(a.path("session.json"))
-	if err == nil && data == nil {
-		data, err = readOptional(legacy)
-		if err == nil && data != nil {
-			err = writeAtomic(a.path("session.json"), data)
-			if err == nil {
-				err = removeOptional(legacy)
-			}
-		}
-	}
-	if err != nil {
-		a.report(err)
+	if sessionError != nil || saved.Token == "" {
 		return
 	}
-	if data == nil {
-		return
-	}
-	var saved session
-	if err = json.Unmarshal(data, &saved); err != nil {
-		a.report(err)
-		return
-	}
-	if saved.Token == "" {
-		return
-	}
-	var fields object
-	_ = json.Unmarshal(data, &fields)
-	if _, ok := fields["codexEnabled"]; !ok {
-		saved.Codex = fields["bridgeEnabled"] != false
-	}
-	if _, ok := fields["grokEnabled"]; !ok {
-		saved.Grok = true
-	}
-	if saved.GrokRevision == "" {
-		saved.GrokRevision = rand.Text()
-	}
-	if saved.Method != "token" {
-		saved.Method = "device"
-	}
-	a.mu.Lock()
-	a.state = saved
-	a.mu.Unlock()
 	a.models.setAccount(saved.Token)
 	if saved.Codex {
 		if err = a.injectCodex(); err != nil {
@@ -252,6 +233,50 @@ func (a *App) initialize() {
 		}
 	}
 	a.startWatcher()
+}
+
+// Only local reads/migration determine first-screen readiness. Missing or
+// malformed session data is a known signed-out state, never endless loading.
+func (a *App) readStartupSession() (session, error) {
+	legacy := filepath.Join(a.options.Home, ".codex", "ccb-session.json")
+	data, err := readOptional(a.path("session.json"))
+	if err == nil && data == nil {
+		data, err = readOptional(legacy)
+		if err == nil && data != nil {
+			err = writeAtomic(a.path("session.json"), data)
+			if err == nil {
+				err = removeOptional(legacy)
+			}
+		}
+	}
+	if err != nil {
+		return session{}, err
+	}
+	if data == nil {
+		return session{}, nil
+	}
+	var saved session
+	if err = json.Unmarshal(data, &saved); err != nil {
+		return session{}, err
+	}
+	if saved.Token == "" {
+		return session{}, nil
+	}
+	var fields object
+	_ = json.Unmarshal(data, &fields)
+	if _, ok := fields["codexEnabled"]; !ok {
+		saved.Codex = fields["bridgeEnabled"] != false
+	}
+	if _, ok := fields["grokEnabled"]; !ok {
+		saved.Grok = true
+	}
+	if saved.GrokRevision == "" {
+		saved.GrokRevision = rand.Text()
+	}
+	if saved.Method != "token" {
+		saved.Method = "device"
+	}
+	return saved, nil
 }
 func (a *App) configureStartup(enabled bool) error {
 	if a.options.Startup != nil {
@@ -311,7 +336,9 @@ func (a *App) Settings() Settings { a.mu.RLock(); defer a.mu.RUnlock(); return a
 func (a *App) Stop() error {
 	var result error
 	a.stopOnce.Do(func() {
+		a.mu.Lock()
 		a.cancel()
+		a.mu.Unlock()
 		a.models.pause()
 		a.actions.Lock()
 		a.actions.Unlock()
@@ -526,6 +553,34 @@ func respond(w http.ResponseWriter, status int, v any) {
 		log.Printf("Response write: %v", err)
 	}
 }
+
+// Status is a local snapshot. The first frame must not wait on GitHub usage;
+// refresh it in the background with at most one request per account/cache age.
+func (a *App) scheduleUsageRefresh() {
+	a.mu.Lock()
+	gen := a.accountGeneration
+	if !a.stateReady || a.state.Token == "" || a.ctx.Err() != nil || time.Since(a.usageAt) < time.Minute || (a.usageRefreshing && a.usageRefreshGeneration == gen) {
+		a.mu.Unlock()
+		return
+	}
+	a.usageRefreshing = true
+	a.usageRefreshGeneration = gen
+	// Stop cancels under this same lock, before Wait, so no new worker can be
+	// added after shutdown starts waiting for its existing workers.
+	a.wg.Add(1)
+	a.mu.Unlock()
+	go func() {
+		defer a.wg.Done()
+		defer func() {
+			a.mu.Lock()
+			if a.usageRefreshGeneration == gen {
+				a.usageRefreshing = false
+			}
+			a.mu.Unlock()
+		}()
+		a.refreshUsage()
+	}()
+}
 func (a *App) control(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Kobashi-Native", "1")
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -547,10 +602,17 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 		case "/api/status":
 			a.mu.RLock()
 			s := a.state
-			status := object{"connected": s.Token != "", "username": s.Username, "authMethod": s.Method, "codexEnabled": s.Codex, "claudeEnabled": s.Claude, "grokEnabled": s.Grok,
-				"version": a.options.Version, "releaseDate": a.options.ReleaseDate, "error": a.lastError, "lastEffort": a.lastEffort, "usage": a.usage, "appearance": a.appearance}
+			status := object{"ready": a.stateReady, "initializing": !a.stateReady, "version": a.options.Version, "releaseDate": a.options.ReleaseDate, "error": a.lastError, "lastEffort": a.lastEffort, "usage": a.usage, "appearance": a.appearance}
+			if a.stateReady {
+				status["connected"] = s.Token != ""
+				status["username"] = s.Username
+				status["authMethod"] = s.Method
+				status["codexEnabled"] = s.Codex
+				status["claudeEnabled"] = s.Claude
+				status["grokEnabled"] = s.Grok
+			}
 			a.mu.RUnlock()
-			status["usage"] = a.getUsage(r.Context())
+			a.scheduleUsageRefresh()
 			status["desktopLaunchSupported"] = true
 			status["claudeDesktopLaunchSupported"] = true
 			status["grokDesktopLaunchSupported"] = grokDesktopSupported()

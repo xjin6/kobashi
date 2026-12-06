@@ -4,7 +4,7 @@ The native implementation targets the behavior of **Kobashi v2.4.3**, source
 baseline `52b60cc`. The existing JavaScript implementation remains a development
 reference during migration; it is not part of the native application's runtime.
 
-The current native candidate version is **3.0.0-beta.2** and is not a released update.
+The current native candidate version is **3.0.0-beta.3** and is not a released update.
 Go 1.26 requires macOS 12 or newer; both ARM64 and Intel native targets use this
 minimum. This replaces the old Swift wrapper's macOS 11/10.15 deployment targets.
 Windows remains Windows 10/11 x64. Older macOS systems can continue using the
@@ -34,6 +34,14 @@ reference for native dimensions, compositing and effects. The native application
 does not use that renderer. `scripts/compare-native-ui.py` normalizes image ICC
 profiles to sRGB before generating pixel differences and side-by-side previews;
 numeric image similarity alone is not an interaction or platform correctness test.
+
+Beta.3 separates process-listening readiness from saved-session readiness. Native
+windows stay on a neutral starting screen while `ready=false`, then choose the
+connected or signed-out screen from the first known local state. Status reads never
+wait for remote quota refresh. Cocoa static labels use a single `NSView` drawing
+path so AppKit cannot overlay a selectable field editor on custom text. Requested
+Quit completes without modal child-exit alerts; unexpected exits remain visible
+inside the window and detailed cleanup failures remain in the native log.
 
 Mac packaging now supports `-arch arm64`, `-arch amd64`, and the default Universal
 build. This changes which CPU machine code is included, not the shared features.

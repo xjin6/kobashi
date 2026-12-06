@@ -29,3 +29,25 @@ func nextAppearance(saved string, systemDark bool) string {
 	}
 	return "light"
 }
+
+// The listener may be up before the saved account is read. Unknown is a
+// neutral startup screen; a missing ready field keeps older fixture/API shapes
+// compatible. A ready signed-out poll must not erase an in-progress login.
+func dashboardViewForStatus(current string, status map[string]any) string {
+	if current == "quitting" {
+		return current
+	}
+	if status["ready"] == false {
+		return "starting"
+	}
+	if current == "settings" {
+		return current
+	}
+	if status["connected"] == true {
+		return "connected"
+	}
+	if current == "starting" || current == "connected" {
+		return "idle"
+	}
+	return current
+}

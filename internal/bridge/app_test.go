@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -67,6 +68,240 @@ func controlCall(a *App, path string, body object) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	a.control(w, r)
 	return w
+}
+
+func startupStatus(t *testing.T, a *App) object {
+	t.Helper()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- controlCall(a, "/api/status", nil) }()
+	select {
+	case result := <-done:
+		if result.Code != 200 {
+			t.Fatalf("status HTTP %d: %s", result.Code, result.Body.String())
+		}
+		var value object
+		if err := json.Unmarshal(result.Body.Bytes(), &value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	case <-time.After(time.Second):
+		t.Fatal("local status blocked on remote initialization or quota")
+		return nil
+	}
+}
+
+func TestStartupReadyPublishesLocalSessionBeforeSlowConfiguration(t *testing.T) {
+	enteredStartup, releaseStartup := make(chan struct{}), make(chan struct{})
+	enteredUsage, releaseUsage := make(chan struct{}), make(chan struct{})
+	var startupRelease, usageRelease sync.Once
+	defer startupRelease.Do(func() { close(releaseStartup) })
+	defer usageRelease.Do(func() { close(releaseUsage) })
+	var calls atomic.Int32
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/copilot_internal/user" {
+			return nil, errors.New("unexpected startup network request")
+		}
+		if calls.Add(1) == 1 {
+			close(enteredUsage)
+		}
+		select {
+		case <-releaseUsage:
+			return response(200, object{"quota_snapshots": object{"premium_interactions": object{"credits_used": 42, "entitlement": 1000}}}), nil
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	})
+	a.options.Ports = Ports{} // Bind four unused ephemeral listeners, never live bridge ports.
+	a.options.Desktop = true
+	a.settings.StartAtLogin = true
+	a.options.Startup = func(bool) error {
+		close(enteredStartup)
+		select {
+		case <-releaseStartup:
+			return nil
+		case <-a.ctx.Done():
+			return a.ctx.Err()
+		}
+	}
+	if err := writeJSON(a.path("session.json"), session{Token: "synthetic-saved", Username: "saved-user", Method: "token"}); err != nil {
+		t.Fatal(err)
+	}
+	a.actions.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			a.actions.Unlock()
+		}
+	}()
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	unknown := startupStatus(t, a)
+	if unknown["ready"] != false || unknown["initializing"] != true {
+		t.Fatal("listening was mistaken for restored state", unknown)
+	}
+	if _, present := unknown["connected"]; present {
+		t.Fatal("unknown session was advertised as signed out", unknown)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("unknown account triggered usage fetch")
+	}
+	a.actions.Unlock()
+	locked = false
+	select {
+	case <-enteredStartup:
+	case <-time.After(time.Second):
+		t.Fatal("startup registration did not begin")
+	}
+	known := startupStatus(t, a)
+	if known["ready"] != true || known["initializing"] != false || known["connected"] != true || known["username"] != "saved-user" || known["authMethod"] != "token" {
+		t.Fatal("local saved session waited for configuration", known)
+	}
+	if known["usage"] != nil {
+		t.Fatal("an unresolved quota was fabricated")
+	}
+	select {
+	case <-enteredUsage:
+	case <-time.After(time.Second):
+		t.Fatal("usage was not scheduled in background")
+	}
+	var readers sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		readers.Add(1)
+		go func() { defer readers.Done(); _ = controlCall(a, "/api/status", nil) }()
+	}
+	readers.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("concurrent status polls caused %d usage requests", calls.Load())
+	}
+	usageRelease.Do(func() { close(releaseUsage) })
+	deadline := time.Now().Add(time.Second)
+	for {
+		status := startupStatus(t, a)
+		if number(nested(status, "usage", "creditsUsed")) == 42 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("completed quota never appeared in cached status")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	startupRelease.Do(func() { close(releaseStartup) })
+}
+
+func TestMissingOrInvalidSessionEndsStartupReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		name, contents string
+		wantError      bool
+	}{{"missing", "", false}, {"signed-out", `{"username":"previous"}`, false}, {"invalid", "{invalid", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := testApp(t, func(*http.Request) (*http.Response, error) {
+				t.Error("signed-out readiness must not use network")
+				return nil, errors.New("unexpected network")
+			})
+			if tc.contents != "" {
+				if err := writeAtomic(a.path("session.json"), []byte(tc.contents)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.stateReady = false
+			a.initialize()
+			status := startupStatus(t, a)
+			if status["ready"] != true || status["initializing"] != false || status["connected"] != false {
+				t.Fatal("local empty/error session remained unknown", status)
+			}
+			if (str(status["error"]) != "") != tc.wantError {
+				t.Fatal("session read error was hidden or invented", status)
+			}
+		})
+	}
+}
+
+func TestReadyDoesNotWaitForModelValidation(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/copilot_internal/v2/token":
+			return response(200, object{"token": "synthetic-bearer", "expires_at": time.Now().Add(time.Hour).Unix()}), nil
+		case "/models":
+			return response(200, object{"data": []any{}}), nil
+		case "/copilot_internal/user":
+			return response(200, object{"quota_snapshots": object{}}), nil
+		}
+		return nil, errors.New("unexpected request")
+	})
+	a.options.NativeCatalog = func(ctx context.Context, _ string) ([]object, error) {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+		}
+		select {
+		case <-release:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if err := writeJSON(a.path("session.json"), session{Token: "synthetic-account", Username: "restored", Codex: true, Grok: false, Method: "device"}); err != nil {
+		t.Fatal(err)
+	}
+	a.stateReady = false
+	done := make(chan struct{})
+	go func() { a.initialize(); close(done) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("model preparation was not reached")
+	}
+	status := startupStatus(t, a)
+	if status["ready"] != true || status["connected"] != true || status["codexEnabled"] != true {
+		t.Fatal("model validation delayed the known account", status)
+	}
+	select {
+	case <-done:
+		t.Fatal("fixture failed to hold model preparation")
+	default:
+	}
+	once.Do(func() { close(release) })
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("initializer did not finish")
+	}
+}
+
+func TestStatusBackgroundUsageStopsCleanlyUnderConcurrentPolls(t *testing.T) {
+	entered := make(chan struct{})
+	var calls atomic.Int32
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	a.state.Token = "synthetic-account"
+	_ = startupStatus(t, a)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("background usage did not start")
+	}
+	var readers sync.WaitGroup
+	for i := 0; i < 30; i++ {
+		readers.Add(1)
+		go func() { defer readers.Done(); _ = controlCall(a, "/api/status", nil) }()
+	}
+	if err := a.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	readers.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("status refresh was not singleflight: %d", calls.Load())
+	}
 }
 func TestNativeSettingsDefaultsPersistenceAndRollback(t *testing.T) {
 	a := testApp(t, func(*http.Request) (*http.Response, error) { return nil, errors.New("network must not be used") })

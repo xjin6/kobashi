@@ -17,6 +17,7 @@ let application=NSApplication.shared
 application.setActivationPolicy(.regular)
 let subject=DeferredStatusDelegate()
 check(subject.createWindow(),"Isolated state-race UI loads")
+subject.startupState = .ready
 subject.currentView="connected"
 subject.status=["connected":true,"codexEnabled":false,"claudeEnabled":true,"grokEnabled":true]
 subject.render()

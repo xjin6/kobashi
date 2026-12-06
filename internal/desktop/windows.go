@@ -467,6 +467,9 @@ func (w *Window) render() {
 		if c.id == 4 {
 			show = false
 		}
+		if c.id == idProject && text(w.status["version"]) == "" {
+			show = false
+		}
 		if c.id == 13 {
 			show = w.view != "settings" && (w.view != "connected" || (w.notice == "" && text(w.status["error"]) == ""))
 		}
@@ -478,6 +481,9 @@ func (w *Window) render() {
 		if c.id >= idConnect && c.id != idQuit && c.id != idDone {
 			enabled := uintptr(1)
 			if w.busy {
+				enabled = 0
+			}
+			if w.view == "starting" {
 				enabled = 0
 			}
 			if c.id == idLogin && w.tokenValue() == "" {
@@ -523,6 +529,9 @@ func (w *Window) render() {
 		w.setText(idBrowser, w.verification)
 	}
 	notice := w.notice
+	if notice == "" && w.view == "starting" {
+		notice = "Starting Kobashi…"
+	}
 	if notice == "" {
 		notice = text(w.status["error"])
 	}
@@ -553,12 +562,7 @@ func (w *Window) accept(e event) {
 		}
 		if e.value != nil {
 			w.status = e.value
-			if w.view != "settings" && w.status["connected"] == true {
-				w.view = "connected"
-			}
-			if w.view == "connected" && w.status["connected"] != true {
-				w.view = "idle"
-			}
+			w.view = dashboardViewForStatus(w.view, w.status)
 		}
 		if e.settings != nil {
 			w.settings = e.settings
@@ -1104,7 +1108,7 @@ func Run(app *bridge.App, hidden bool) error {
 	} else {
 		proc("SetProcessDPIAware")
 	}
-	w := &Window{app: app, view: "idle", dpi: 96, events: make(chan event, 32), status: map[string]any{}, settings: map[string]any{"startAtLogin": false, "closeToTray": true}, client: &http.Client{Transport: &http.Transport{Proxy: nil}}}
+	w := &Window{app: app, view: "starting", dpi: 96, events: make(chan event, 32), status: map[string]any{}, settings: map[string]any{"startAtLogin": false, "closeToTray": true}, client: &http.Client{Transport: &http.Transport{Proxy: nil}}}
 	if err := w.loadArtwork(); err != nil {
 		return err
 	}

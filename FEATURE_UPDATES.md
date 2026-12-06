@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-06**。本分支版本字段为 **3.0.0-beta.2**，原生源码以
+基线核对日期：**2026-12-07**。本分支版本字段为 **3.0.0-beta.3**，原生源码以
 已发布 **v2.4.3** 的行为为迁移基准。最近的正式公开版本仍为 v2.4.3；本分支原生
 候选不是已发布更新，构建与验证状态见最新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
@@ -106,6 +106,9 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - Claude Desktop 通过独立受管理配置展示动态模型目录；非 Claude 模型使用稳定的
   桥接别名回到准确的 Copilot 模型 ID。推理力度来自上游枚举，并映射到 Desktop
   原生控件，避免旧版本形状的别名把 `xhigh` 静默降成 `high`。
+- Claude CLI 设置与 Desktop profile 独立取得所有权。CLI `settings.json` 若持续为
+  无效 JSON，保留原始字节并记录诊断，Desktop 仍能登记本地网关并跳过登录页；关闭
+  Bridge 时也可恢复 Desktop profile，而不把无效 CLI 文件覆盖或截断。
 - 配置恢复保留原有网关、用户选用的其他 profile 和无关字段。
 - **实现：** [lib/claude-gateway.js](lib/claude-gateway.js)、
   [lib/claude-routes.js](lib/claude-routes.js)、[lib/claude-input.js](lib/claude-input.js)、
@@ -297,7 +300,74 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   订阅隐藏工具，还要自动管理本地 MCP 与模型提示，不能要求 API key/第三方插件。
   不要把图片型号伪装成 `/responses` 聊天模型。
 
+### KB-013 · macOS 状态栏品牌与 Bridge 状态菜单
+
+- **状态：原生候选源码已具备，尚未构建或发布。** macOS 状态栏使用可随菜单栏明暗
+  和选中状态自适应的 Kobashi `<` 品牌标记，不再使用字母 `K`。
+- 下拉菜单只列当前连接账号下已启用的 Claude、Codex、Grok Bridge，并为每项显示
+  对应 logo；状态来自既有本地状态刷新与开关响应，不新增轮询或远端请求。全部暂停、
+  未连接和启动检查分别显示明确占位，同时保留 Show Kobashi 与 Quit Kobashi。
+- **实现与验证入口：** `macos/main.swift`、`macos/tests/lifecycle.swift`。本能力按
+  用户提供的 macOS 菜单栏界面实现；Windows 托盘原本已使用 Kobashi 图标，本条未改
+  其右键菜单。
+- **TokenX 对齐：** 若 TokenX 提供状态栏入口，核对品牌 template image、active-only
+  状态行、Bridge logo、无活动项占位和 Show/Quit 生命周期，不能只替换静态字母。
+
 ## 更新记录
+
+### 2026-12-07 · beta.3 补充：状态栏展示 Kobashi 品牌与 Active Bridges
+
+- **涉及：** KB-009、KB-010、KB-013。用户在 macOS 原生候选中看到状态栏仍显示
+  字母 `K`，且菜单只有 Show/Quit，无法直接确认哪些 Bridge 正在运行。
+- **更新后：** 状态栏改为代码绘制的 Kobashi template mark；下拉菜单根据
+  `connected` 与三个 `*Enabled` 字段显示 active Bridge 名称和 logo。状态更新和
+  开关确认均通过现有 `render()` 同步菜单，打开菜单时再以当前内存状态校准一次。
+- **实现：** `macos/main.swift` 及隔离 Cocoa lifecycle 断言。未新增后台请求或
+  打包资源，未修改、停止或重启用户正在运行的 Kobashi。
+- **验证/构建状态：** 源码已实现；隔离 Cocoa、完整 Go race/vet、候选包与实机菜单栏
+  视觉结果待本轮完成后补记。尚未构建或发布新版本。
+- **TokenX 对齐：** 本条是用户明确指出的 macOS 状态栏表面；Windows 托盘已有
+  Kobashi 应用图标，其菜单状态行未纳入本次范围。
+
+### 2026-12-07 · beta.3：修复文字重影、正常退出弹框与启动状态闪烁
+
+- **涉及：** KB-001、KB-009、KB-010。用户在 Apple Silicon 候选包实测发现：
+  路由说明可能出现叠字；正常 Quit 会因子进程状态 1 弹出模态框；窗口启动时先显示
+  未登录和红色 “Could not connect to the server”，约一秒后才恢复已保存账号。
+- **根因与行为：** Cocoa 静态文本同时使用自绘和可选择 `NSTextField` field editor，
+  形成两个绘制路径；改为单一 `NSView` 静态文本与 `staticText` 可访问语义。正常
+  Quit 期间子进程退出只完成应用终止并记录状态，不再弹框；运行中意外停止仍在窗口
+  内提示。退出状态 1 的本机日志表明 Claude `settings.json` 在外部程序非原子写入时
+  被短暂读成不完整 JSON，因此只对语法不完整做 20/50/100/200 ms 有界重读，持续
+  损坏、I/O 错误和错误结构仍原样报错，且绝不覆盖 live/backup。另一个本机实例的
+  CLI 文件包含两个连续 JSON 对象，持续解析失败使旧启动顺序跳过 Desktop profile，
+  CCD 因而回到 Sign In；现在 CLI 与 Desktop 独立注入，持续无效的 CLI 文件保持原样，
+  但 Desktop profile 仍可提交和恢复。其他 CLI I/O/结构错误仍阻止启用并保持原语义。
+- **启动合同：** Go listener 建立后到本地 session 读取完成前明确返回 `ready:false` /
+  `initializing:true`，不伪造 `connected:false`；账号状态确定后立即 `ready:true`，不等
+  远端额度、模型探测或配置注入。状态接口只返回缓存额度并以后台 singleflight 更新，
+  不再让首屏等待远端请求。Cocoa/Win32 初始均使用中性 Starting 状态，瞬时本地连接
+  失败只重试；就绪后直接进入已连接或登录页。
+- **实现：** `macos/main.swift`、`internal/bridge/app.go`、`config.go`、
+  `claude_desktop.go`、`config_read_test.go`、
+  `internal/desktop/{windows,appearance_windows,feedback}.go` 及相应隔离测试。
+- **实际验证：** 使用生产 `NativeLabel` 激活真实 AppKit field editor 并连续 render，
+  修复前 subtitle 区域出现与用户截图相同的双层偏移，像素 MAE 为 14.419；改为
+  单一静态视图后 field editor 不再产生，操作前后截图 SHA-256 完全相同。Cocoa
+  startup harness 覆盖首次 connection refused 静默、`ready:false`、保存账号直接
+  进入 connected、settings 独立失败、请求退出时 status 1 无模态框及意外退出内嵌
+  错误；完整 toggles/state/startup/lifecycle harness exit 0。
+- `go test -race ./... -count=1`、`go vet ./...`、Windows 全项目交叉编译和 Windows
+  desktop vet 通过。启动并发测试覆盖慢 OS 注册、慢模型准备、缺失/损坏 session、
+  20 个并发 status 的额度 singleflight，以及 30 个 status 与 Stop 并发取消。配置
+  读取测试覆盖部分写入恢复、370 ms 上限、I/O/shape 原语义与持续损坏不改 live/backup。
+  重新生成的 18 组视觉对照保持 beta.2 指标，说明静态文本修复没有改变既有布局。
+- **构建状态：** beta.3 同快照候选包尚待构建；没有停止、替换或重启用户正在运行的
+  Kobashi，也未公开发布新版本。Windows 仍只有交叉编译验证，没有目标机运行验收。
+- **TokenX 对齐：** 检查自绘文本是否仍可进入系统 field editor、listener-ready 与
+  session-ready 是否混淆、状态接口是否被远端额度阻塞，以及正常退出错误是否产生
+  模态 UI；同时确认 CLI 配置损坏不会阻断独立 Desktop profile，且不自动修复或丢弃
+  用户文件的尾部内容。这里只记录 Kobashi 已确认问题，不假定 TokenX 当前实现。
 
 ### 2026-12-06 · beta.2：逐项校准原生视觉与 Dock 图标，增加 Mac 单架构包
 
