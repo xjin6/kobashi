@@ -302,7 +302,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-013 · macOS 状态栏品牌与 Bridge 状态菜单
 
-- **状态：原生候选源码已具备，beta.3 最终同快照包正在重建，尚未发布。** macOS
+- **状态：原生候选源码已具备并完成 beta.3 同运行时源码候选构建，尚未发布。** macOS
   状态栏使用可随菜单栏明暗和选中状态自适应的 Kobashi `<` 品牌标记，不再使用字母 `K`。
 - 下拉菜单只列当前连接账号下已启用的 Claude、Codex、Grok Bridge，并为每项显示
   对应 logo；状态来自既有本地状态刷新与开关响应，不新增轮询或远端请求。全部暂停、
@@ -326,9 +326,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   打包资源，未修改、停止或重启用户正在运行的 Kobashi。
 - **验证/构建状态：** `go test -race ./...`、`go vet ./...` 和全部隔离 Cocoa
   checks 通过；lifecycle 实测断言覆盖 template 品牌标记、active-only 行、三项 logo、
-  paused/启动/停止占位和 Show/Quit，意外停止不会保留旧 active 行。一次较早快照的
-  Apple Silicon 调试包已通过 runtime/架构/签名检查，但随后状态栏停止态源码更新使
-  构建保护拒绝其余包；它不作为最终 beta.3 交付。最终同快照结果在重建后补记。
+  paused/启动/停止占位和 Show/Quit，意外停止不会保留旧 active 行。最终同运行时源码已
+  生成 Universal、Apple Silicon 与 Intel 候选包，构建数据合并记录在下方 beta.3 主条目。
   未替换或重启当前应用，尚未在真实菜单栏人工查看，也未发布新版本。
 - **TokenX 对齐：** 本条是用户明确指出的 macOS 状态栏表面；Windows 托盘已有
   Kobashi 应用图标，其菜单状态行未纳入本次范围。
@@ -366,8 +365,22 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   20 个并发 status 的额度 singleflight，以及 30 个 status 与 Stop 并发取消。配置
   读取测试覆盖部分写入恢复、370 ms 上限、I/O/shape 原语义与持续损坏不改 live/backup。
   重新生成的 18 组视觉对照保持 beta.2 指标，说明静态文本修复没有改变既有布局。
-- **构建状态：** beta.3 同快照候选包尚待构建；没有停止、替换或重启用户正在运行的
-  Kobashi，也未公开发布新版本。Windows 仍只有交叉编译验证，没有目标机运行验收。
+- **构建状态：** 已从提交 `3b6065b` 的运行时源码生成 beta.3 验证候选包；四份
+  provenance 的 117 项运行时 source map 完全一致并逐项匹配当前源码。
+  `dist/Kobashi.zip` 为 Universal macOS 包，7,255,237 bytes，SHA-256
+  `0d40eeeabcd82e53caa88b2f611f7461fd10179019e99dc635ba8c8ec3e5bc94`；解压后
+  wrapper 与 arm64/x86_64 core 均为 755，完整 bundle 签名及 arm64 runtime
+  self-test 通过。`dist/Kobashi-macOS-arm64.zip` 为 3,537,379 bytes，SHA-256
+  `a6a1d2a54f9c24ed7964711432819e32f90541bbd2ec6e7d05c6552df10fd298`。
+  `dist/Kobashi-macOS-x64.zip` 为 3,904,238 bytes，SHA-256
+  `dbd727f312ddffd0683a268af84d05d028430560f1b5ca4389418567b267e7da`；Intel 仅做
+  架构、权限与签名静态验证，未在 Intel 目标机执行。
+  `dist/Kobashi.exe` 为 8,819,712 bytes，SHA-256
+  `4bf55466ccf90ff3c0673637c932d478eed918ca92543bdd9462b2c4c3543c75`；本轮在
+  macOS 交叉构建并完成 x64 GUI PE/资源静态检查，未执行 Windows 目标机 self-test。
+  `dist/SHA256SUMS.txt` 四项全部复验通过。运行时代码与 provenance 一致；本条在构建
+  后只修正了 ledger 中的最终校验和，因此文档摘要不同。应用户后续指示已完成候选
+  打包；没有停止、替换或重启正在运行的 Kobashi，也未公开发布新版本。
 - **TokenX 对齐：** 检查自绘文本是否仍可进入系统 field editor、listener-ready 与
   session-ready 是否混淆、状态接口是否被远端额度阻塞，以及正常退出错误是否产生
   模态 UI；同时确认 CLI 配置损坏不会阻断独立 Desktop profile，且不自动修复或丢弃

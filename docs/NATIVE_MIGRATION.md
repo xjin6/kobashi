@@ -104,20 +104,27 @@ compile for amd64; actual Windows UI and launcher execution remains pending.
 
 ## Candidate artifacts
 
-The beta.2 packages share an identical 115-file native source manifest:
+The beta.3 packages share an identical 117-file native source manifest:
 
 | Candidate | Download/file bytes | Extracted application bytes |
 | --- | ---: | ---: |
-| macOS ARM64 | 3,523,390 | 8,394,825 |
-| macOS Intel | 3,890,098 | 9,066,293 |
-| macOS Universal | 7,227,498 | 17,268,923 |
-| Windows x64 EXE | 8,815,104 | Same EXE |
+| macOS ARM64 | 3,537,379 | 8,430,473 |
+| macOS Intel | 3,904,238 | 9,114,357 |
+| macOS Universal | 7,255,237 | 17,357,963 |
+| Windows x64 EXE | 8,819,712 | Same EXE |
 
 Both single-architecture Mac applications are below 10 MB without feature removal.
 Every Mac archive was independently extracted and checked for architecture,
 permissions, resources and full ad-hoc signature. ARM64 self-test and image MCP
 handshake were executed. Intel and Windows were statically verified only. See the
 feature ledger for hashes and the visual-parity document for comparison methods.
+
+### Previous beta.2 measurement
+
+The beta.2 ARM64/Intel/Universal/Windows candidates were 3,523,390 / 3,890,098 /
+7,227,498 / 8,815,104 bytes respectively. Their extracted Mac applications were
+8,394,825 / 9,066,293 / 17,268,923 bytes. They remain historical local candidates,
+not released versions.
 
 ### Previous beta.1 measurement
 
