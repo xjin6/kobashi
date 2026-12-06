@@ -20,6 +20,7 @@ import (
 func main() {
 	target := flag.String("target", runtime.GOOS, "windows or darwin")
 	destination := flag.String("output", "", "Directory for finished artifacts; default: dist")
+	architecture := flag.String("arch", "", "macOS: universal (default), arm64 or amd64; Windows: amd64")
 	testMac := flag.Bool("test-mac", false, "Run isolated Cocoa lifecycle checks on macOS")
 	smoke := flag.Bool("smoke", false, "Run the interactive isolated Cocoa smoke check")
 	flag.Parse()
@@ -27,7 +28,7 @@ func main() {
 	if *testMac {
 		err = checkMac(*smoke)
 	} else {
-		err = build(*target, *destination)
+		err = build(*target, *destination, *architecture)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -153,10 +154,13 @@ func run(workspace string, env []string, name string, args ...string) error {
 	}
 	return nil
 }
-func build(target, destination string) error {
-	if !slices.Contains([]string{"windows", "darwin"}, target) {
-		return errors.New("target must be windows or darwin")
+func build(target, destination, architecture string) error {
+	plan, err := planRelease(target, architecture)
+	if err != nil {
+		return err
 	}
+	created := time.Now().UTC()
+	buildDate := buildDateStamp(created)
 	if target == "darwin" && runtime.GOOS != "darwin" {
 		return errors.New("a macOS host with Xcode Command Line Tools is required to build the Cocoa app")
 	}
@@ -242,7 +246,8 @@ func build(target, destination string) error {
 	if err = os.MkdirAll(output, 0700); err != nil {
 		return err
 	}
-	name := "Kobashi.exe"
+	name := plan.Filename
+	var installedBytes int64
 	if target == "windows" {
 		icon, readErr := os.ReadFile(filepath.Join(workspace, "assets", "kobashi-icon.ico"))
 		if readErr != nil {
@@ -253,7 +258,7 @@ func build(target, destination string) error {
 		}
 		winEnv := envWith(env, "GOOS", "windows")
 		winEnv = envWith(winEnv, "GOARCH", "amd64")
-		if err = run(workspace, winEnv, "go", "build", "-trimpath", "-ldflags", "-s -w -H=windowsgui -X main.Version="+pkg.Version, "-o", filepath.Join(output, name), "./cmd/kobashi"); err != nil {
+		if err = run(workspace, winEnv, "go", "build", "-trimpath", "-ldflags", nativeLinkerFlags(pkg.Version, buildDate, true), "-o", filepath.Join(output, name), "./cmd/kobashi"); err != nil {
 			return err
 		}
 		if err = verifyWindows(filepath.Join(output, name), pkg.Version); err != nil {
@@ -265,11 +270,14 @@ func build(target, destination string) error {
 			}
 		}
 	} else {
-		name = "Kobashi.zip"
-		if err = buildMac(workspace, output, env, pkg.Version); err != nil {
+		if err = buildMac(workspace, output, env, pkg.Version, buildDate, plan.Architectures); err != nil {
 			return err
 		}
 		app := filepath.Join(output, "Kobashi.app")
+		installedBytes, err = unpackedSize(app)
+		if err != nil {
+			return err
+		}
 		if err = run(workspace, env, "/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, filepath.Join(output, name)); err != nil {
 			return err
 		}
@@ -277,7 +285,7 @@ func build(target, destination string) error {
 		if err = run(workspace, env, "/usr/bin/ditto", "-x", "-k", filepath.Join(output, name), verification); err != nil {
 			return err
 		}
-		if err = verifyMac(workspace, env, filepath.Join(verification, "Kobashi.app"), pkg.Version, true); err != nil {
+		if err = verifyMac(workspace, env, filepath.Join(verification, "Kobashi.app"), pkg.Version, plan.Architectures, true); err != nil {
 			return err
 		}
 	}
@@ -294,13 +302,20 @@ func build(target, destination string) error {
 	if err = publish(destination, filepath.Join(output, name), name); err != nil {
 		return err
 	}
-	if err = recordBuild(source, destination, name, target, pkg.Version, sources, time.Now().UTC()); err != nil {
+	if err = recordBuild(source, destination, plan, pkg.Version, installedBytes, sources, created); err != nil {
 		return err
 	}
 	fmt.Println("Built:", filepath.Join(destination, name))
+	if installedBytes > 0 {
+		fmt.Printf("Unpacked Kobashi.app: %d bytes (%s)\n", installedBytes, plan.Architecture)
+	}
 	return nil
 }
-func buildMac(workspace, output string, env []string, version string) error {
+func buildMac(workspace, output string, env []string, version, buildDate string, architectures []string) error {
+	specs, err := macArchitectures(architectures)
+	if err != nil {
+		return err
+	}
 	app := filepath.Join(output, "Kobashi.app", "Contents")
 	binaries := filepath.Join(app, "Resources", "bin")
 	if err := os.MkdirAll(binaries, 0700); err != nil {
@@ -309,34 +324,40 @@ func buildMac(workspace, output string, env []string, version string) error {
 	if err := os.MkdirAll(filepath.Join(app, "MacOS"), 0700); err != nil {
 		return err
 	}
-	for _, name := range []string{"github.png", "claude.png", "codex.png", "grok.png", "native-messages.json"} {
+	for _, name := range []string{"github.png", "claude.png", "codex.png", "grok.png", "theme-sun.png", "theme-moon.png", "native-messages.json"} {
 		if err := copyFile(filepath.Join(workspace, "assets", name), filepath.Join(app, "Resources", name)); err != nil {
 			return err
 		}
 	}
 	swiftBinaries := []string{}
-	for _, architecture := range []string{"arm64", "amd64"} {
+	for _, architecture := range specs {
 		childEnv := envWith(env, "GOOS", "darwin")
-		childEnv = envWith(childEnv, "GOARCH", architecture)
-		binary := "kobashi-arm64"
-		swiftArch := "arm64"
-		if architecture == "amd64" {
-			binary = "kobashi-x64"
-			swiftArch = "x86_64"
-		}
-		if err := run(workspace, childEnv, "go", "build", "-trimpath", "-ldflags", "-s -w -X main.Version="+version, "-o", filepath.Join(binaries, binary), "./cmd/kobashi"); err != nil {
+		childEnv = envWith(childEnv, "GOARCH", architecture.goArch)
+		if err := run(workspace, childEnv, "go", "build", "-trimpath", "-ldflags", nativeLinkerFlags(version, buildDate, false), "-o", filepath.Join(binaries, architecture.binary), "./cmd/kobashi"); err != nil {
 			return err
 		}
-		swift := filepath.Join(output, "cocoa-"+architecture)
-		if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-O", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "-framework", "Cocoa", "-target", swiftArch+"-apple-macos12", "macos/main.swift", "-o", swift); err != nil {
+		swift := filepath.Join(output, "cocoa-"+architecture.goArch)
+		if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-O", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "-framework", "Cocoa", "-target", architecture.swiftArch+"-apple-macos12", "macos/main.swift", "-o", swift); err != nil {
 			return err
 		}
 		swiftBinaries = append(swiftBinaries, swift)
 	}
-	if err := run(workspace, env, "lipo", "-create", swiftBinaries[0], swiftBinaries[1], "-output", filepath.Join(app, "MacOS", "kobashi")); err != nil {
-		return err
+	launcher := filepath.Join(app, "MacOS", "kobashi")
+	if len(swiftBinaries) == 1 {
+		if err := copyFile(swiftBinaries[0], launcher); err != nil {
+			return err
+		}
+	} else {
+		args := append([]string{"-create"}, swiftBinaries...)
+		args = append(args, "-output", launcher)
+		if err := run(workspace, env, "lipo", args...); err != nil {
+			return err
+		}
 	}
 	if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swift", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "macos/icon.swift", filepath.Join(workspace, "assets", "kobashi-icon.png"), filepath.Join(output, "AppIcon.iconset")); err != nil {
+		return err
+	}
+	if err := verifyIconSet(filepath.Join(workspace, "assets", "kobashi-icon.png"), filepath.Join(output, "AppIcon.iconset")); err != nil {
 		return err
 	}
 	if err := run(workspace, env, "iconutil", "-c", "icns", filepath.Join(output, "AppIcon.iconset"), "-o", filepath.Join(app, "Resources", "AppIcon.icns")); err != nil {
@@ -347,7 +368,7 @@ func buildMac(workspace, output string, env []string, version string) error {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleName</key><string>Kobashi</string><key>CFBundleDisplayName</key><string>Kobashi</string>
 <key>CFBundleIdentifier</key><string>com.xjin6.kobashi</string><key>CFBundleVersion</key><string>` + macVersion + `</string>
-<key>CFBundleShortVersionString</key><string>` + macVersion + `</string><key>KobashiVersion</key><string>` + version + `</string><key>CFBundleExecutable</key><string>kobashi</string>
+<key>CFBundleShortVersionString</key><string>` + macVersion + `</string><key>KobashiVersion</key><string>` + version + `</string><key>KobashiBuildDate</key><string>` + buildDate + `</string><key>KobashiArchitectures</key><string>` + strings.Join(architectures, ",") + `</string><key>CFBundleExecutable</key><string>kobashi</string>
 <key>CFBundleIconFile</key><string>AppIcon</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string><key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>`
@@ -366,12 +387,17 @@ func buildMac(workspace, output string, env []string, version string) error {
 	}); err != nil {
 		return err
 	}
-	for _, file := range []string{filepath.Join(binaries, "kobashi-arm64"), filepath.Join(binaries, "kobashi-x64"), filepath.Dir(app)} {
+	sign := []string{}
+	for _, architecture := range specs {
+		sign = append(sign, filepath.Join(binaries, architecture.binary))
+	}
+	sign = append(sign, filepath.Dir(app))
+	for _, file := range sign {
 		if err := run(workspace, env, "codesign", "--force", "--sign", "-", file); err != nil {
 			return err
 		}
 	}
-	return verifyMac(workspace, env, filepath.Dir(app), version, false)
+	return verifyMac(workspace, env, filepath.Dir(app), version, architectures, false)
 }
 func checksum(path string) (string, error) {
 	f, err := os.Open(path)
@@ -437,8 +463,8 @@ func replaceApp(source, target string) error {
 	return os.RemoveAll(backup)
 }
 func publish(dir, built, name string) error {
-	if name != "Kobashi.zip" && name != "Kobashi.exe" {
-		return errors.New("only a finished Kobashi.zip or Kobashi.exe may be published")
+	if !slices.Contains(releaseFiles, name) {
+		return errors.New("only a finished Kobashi release archive or executable may be published")
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -476,7 +502,7 @@ func publish(dir, built, name string) error {
 		return errors.New("release copy checksum mismatch")
 	}
 	lines := []string{}
-	for _, release := range []string{"Kobashi.exe", "Kobashi.zip"} {
+	for _, release := range releaseFiles {
 		if release == name {
 			lines = append(lines, expected...)
 			continue

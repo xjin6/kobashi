@@ -61,7 +61,7 @@ func checkMacHarness(test string) error {
 	if err = os.MkdirAll(filepath.Join(app, "MacOS"), 0700); err != nil {
 		return err
 	}
-	for _, name := range []string{"github.png", "claude.png", "codex.png", "grok.png", "native-messages.json"} {
+	for _, name := range []string{"github.png", "claude.png", "codex.png", "grok.png", "theme-sun.png", "theme-moon.png", "native-messages.json"} {
 		if err = copyFile(filepath.Join(root, "assets", name), filepath.Join(app, "Resources", name)); err != nil {
 			return err
 		}
@@ -71,7 +71,7 @@ func checkMacHarness(test string) error {
 		return err
 	}
 	executable := filepath.Join(app, "MacOS", "lifecycle-check")
-	if err = run(workspace, os.Environ(), "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-framework", "Cocoa", filepath.Join(workspace, "main.swift"), "-o", executable); err != nil {
+	if err = run(workspace, os.Environ(), "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-O", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "-framework", "Cocoa", filepath.Join(workspace, "main.swift"), "-o", executable); err != nil {
 		return err
 	}
 	return run(workspace, os.Environ(), executable)

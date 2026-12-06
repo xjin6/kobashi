@@ -90,26 +90,43 @@ func verifyRuntime(workspace string, env []string, binaryPath, version string) e
 	return nil
 }
 
-func verifyMac(workspace string, env []string, app, version string, selfTest bool) error {
-	executables := []struct {
-		path string
-		cpu  macho.Cpu
-	}{
-		{filepath.Join(app, "Contents", "Resources", "bin", "kobashi-arm64"), macho.CpuArm64},
-		{filepath.Join(app, "Contents", "Resources", "bin", "kobashi-x64"), macho.CpuAmd64},
-	}
-	launcher := filepath.Join(app, "Contents", "MacOS", "kobashi")
-	fat, err := macho.OpenFat(launcher)
+func verifyMac(workspace string, env []string, app, version string, selected []string, selfTest bool) error {
+	specs, err := macArchitectures(selected)
 	if err != nil {
 		return err
 	}
-	architectures := map[macho.Cpu]bool{}
-	for _, arch := range fat.Arches {
-		architectures[arch.Cpu] = true
+	executables := []struct {
+		path   string
+		cpu    macho.Cpu
+		goArch string
+	}{}
+	expected := map[macho.Cpu]bool{}
+	for _, spec := range specs {
+		cpu := macho.CpuArm64
+		if spec.goArch == "amd64" {
+			cpu = macho.CpuAmd64
+		}
+		executables = append(executables, struct {
+			path   string
+			cpu    macho.Cpu
+			goArch string
+		}{filepath.Join(app, "Contents", "Resources", "bin", spec.binary), cpu, spec.goArch})
+		expected[cpu] = true
 	}
-	fat.Close()
-	if len(architectures) != 2 || !architectures[macho.CpuArm64] || !architectures[macho.CpuAmd64] {
-		return errors.New("Cocoa launcher must include arm64 and x86_64")
+	launcher := filepath.Join(app, "Contents", "MacOS", "kobashi")
+	architectures, err := machoArchitectures(launcher)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(architectures, expected) {
+		return fmt.Errorf("Cocoa launcher architectures %v do not match requested %v", architectures, expected)
+	}
+	files, err := os.ReadDir(filepath.Join(app, "Contents", "Resources", "bin"))
+	if err != nil {
+		return err
+	}
+	if len(files) != len(executables) {
+		return errors.New("native core directory contains an unexpected architecture or extra file")
 	}
 	for _, entry := range executables {
 		file, err := macho.Open(entry.path)
@@ -126,7 +143,11 @@ func verifyMac(workspace string, env []string, app, version string, selfTest boo
 			return fmt.Errorf("missing Go native core identity: %s (%v)", entry.path, err)
 		}
 	}
-	for _, path := range []string{launcher, executables[0].path, executables[1].path} {
+	paths := []string{launcher}
+	for _, entry := range executables {
+		paths = append(paths, entry.path)
+	}
+	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
 			return err
@@ -139,15 +160,35 @@ func verifyMac(workspace string, env []string, app, version string, selfTest boo
 		return err
 	}
 	if selfTest {
-		index := 0
-		if runtime.GOARCH == "amd64" {
-			index = 1
+		for _, entry := range executables {
+			if entry.goArch == runtime.GOARCH {
+				return verifyRuntime(workspace, env, entry.path, version)
+			}
 		}
-		if err = verifyRuntime(workspace, env, executables[index].path, version); err != nil {
-			return err
-		}
+		fmt.Printf("Runtime self-test skipped: this %s host cannot natively execute the selected %s core.\n", runtime.GOARCH, strings.Join(selected, ","))
 	}
 	return nil
+}
+
+func machoArchitectures(path string) (map[macho.Cpu]bool, error) {
+	fat, err := macho.OpenFat(path)
+	if err == nil {
+		defer fat.Close()
+		result := map[macho.Cpu]bool{}
+		for _, arch := range fat.Arches {
+			result[arch.Cpu] = true
+		}
+		return result, nil
+	}
+	if !errors.Is(err, macho.ErrNotFat) {
+		return nil, err
+	}
+	thin, err := macho.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer thin.Close()
+	return map[macho.Cpu]bool{thin.Cpu: true}, nil
 }
 
 func verifyWindows(path, version string) error {
@@ -202,8 +243,8 @@ func verifyWindows(path, version string) error {
 	return nil
 }
 
-func recordBuild(source, destination, name, target, version string, sources map[string]string, created time.Time) error {
-	file := filepath.Join(destination, name)
+func recordBuild(source, destination string, plan releasePlan, version string, installedBytes int64, sources map[string]string, created time.Time) error {
+	file := filepath.Join(destination, plan.Filename)
 	sum, err := checksum(file)
 	if err != nil {
 		return err
@@ -212,7 +253,17 @@ func recordBuild(source, destination, name, target, version string, sources map[
 	if err != nil {
 		return err
 	}
-	value := map[string]any{"product": "Kobashi", "version": version, "target": target, "createdUTC": created.Format(time.RFC3339), "file": name, "bytes": info.Size(), "sha256": sum, "sources": sources, "sourceUnchangedDuringBuild": true, "native": true, "runtime": "go", "host": runtime.GOOS + "/" + runtime.GOARCH, "runtimeSelfTest": target == runtime.GOOS, "released": false}
+	value := map[string]any{"product": "Kobashi", "version": version, "target": plan.Target, "architecture": plan.Architecture, "architectures": plan.Architectures, "createdUTC": created.Format(time.RFC3339), "file": plan.Filename, "bytes": info.Size(), "sha256": sum, "sources": sources, "sourceUnchangedDuringBuild": true, "native": true, "runtime": "go", "host": runtime.GOOS + "/" + runtime.GOARCH, "runtimeSelfTest": plan.canSelfTest(runtime.GOOS, runtime.GOARCH), "released": false}
+	value["buildDate"] = buildDateStamp(created)
+	if installedBytes <= 0 {
+		installedBytes = info.Size()
+	}
+	value["unpackedBytes"] = installedBytes
+	coverage := map[string]bool{}
+	for _, architecture := range plan.Architectures {
+		coverage[architecture] = plan.Target == runtime.GOOS && architecture == runtime.GOARCH
+	}
+	value["archSelfTest"] = coverage
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
@@ -231,5 +282,5 @@ func recordBuild(source, destination, name, target, version string, sources map[
 	if err = errors.Join(err, closeErr); err != nil {
 		return err
 	}
-	return replaceRelease(temporary.Name(), filepath.Join(output, "last-native-"+target+"-build.json"))
+	return replaceRelease(temporary.Name(), filepath.Join(output, plan.provenanceName()))
 }

@@ -28,5 +28,41 @@ check(subject.status["codexEnabled"] as? Bool == true,"Toggle confirms new state
 stale?(["connected":true,"codexEnabled":false,"claudeEnabled":false,"grokEnabled":false],nil)
 check(subject.status["codexEnabled"] as? Bool == true && subject.status["claudeEnabled"] as? Bool == true && subject.status["grokEnabled"] as? Bool == true,"Older status response cannot roll back bridge switches")
 check(!subject.refreshing,"Discarded refresh releases the polling guard")
+check(nextThemeMode(currentDark:true,systemDark:false)=="system" && nextThemeMode(currentDark:false,systemDark:true)=="system","Switching back to the system theme restores automatic following")
+check(nextThemeMode(currentDark:true,systemDark:true)=="light" && nextThemeMode(currentDark:false,systemDark:false)=="dark","Switching away from the system theme creates the intended manual choice")
+subject.currentView="device";subject.notice="";subject.render()
+subject.showCopiedState()
+check(subject.copied && (subject.controls["copy"] as? NSButton)?.title=="Copied!" && subject.notice.isEmpty,"Copy success updates only its button and preserves waiting text")
+check(abs((subject.copiedReset?.fireDate.timeIntervalSinceNow ?? 0)-2)<0.25,"Copied feedback expires after the original two seconds")
+subject.copiedReset?.fire()
+check(!subject.copied && (subject.controls["copy"] as? NSButton)?.title=="Copy","Copied feedback resets without clipboard access")
+subject.currentView="connected";subject.render()
+if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    let toggle=subject.controls["codex"] as! NativeButton
+    subject.status=["connected":true,"codexEnabled":false,"claudeEnabled":false,"grokEnabled":false]
+    subject.render()
+    toggle.confirmState(false,animated:false)
+    toggle.confirmState(true,animated:true)
+    toggle.toggleStart=CACurrentMediaTime()-0.15
+    toggle.transitionFrame()
+    check((toggle.toggleAmount ?? 0)>0 && (toggle.toggleAmount ?? 1)<1,"Switch knob and color interpolate during the original 0.3 seconds")
+    check(subject.dither.timer==nil,"A switch transition does not wake the paused ambient field")
+    toggle.toggleStart=CACurrentMediaTime()-0.4
+    toggle.transitionFrame()
+    check(toggle.toggleAmount==1 && toggle.transitionTimer==nil,"Completed switch transition stops its private timer")
+    let icon=subject.controls["claudeLaunch"] as! NativeButton
+    icon.isEnabled=true;icon.setHover(true)
+    check(abs((icon.layer?.animation(forKey:"hover")?.duration ?? 0)-0.2)<0.0001,"Launcher hover uses the original 0.2 seconds")
+    icon.setHover(false);icon.stopTransitions()
+    let connect=subject.controls["connect"] as! NativeButton
+    connect.pressFeedback(true)
+    check(abs((connect.layer?.transform.m11 ?? 0)-0.97)<0.0001,"Primary buttons retain the original 0.97 press scale")
+    connect.pressFeedback(false)
+    subject.currentView="idle";subject.render()
+    subject.currentView="connected";subject.render()
+    check(abs((subject.controls["connectedDecoration"]?.layer?.animation(forKey:"page-fade-in")?.duration ?? 0)-0.4)<0.0001,"Connected page decoration and controls share the 0.4 second fade-in")
+    subject.window.orderOut(nil);subject.syncAnimation()
+    check(toggle.transitionTimer==nil && icon.transitionTimer==nil && subject.dither.timer==nil,"Hiding the window stops all animation timers")
+}
 subject.dither.timer?.invalidate()
 subject.window.orderOut(nil)

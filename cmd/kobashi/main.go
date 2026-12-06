@@ -22,6 +22,7 @@ import (
 )
 
 var Version = "dev"
+var BuildDate = ""
 
 func main() {
 	headless := flag.Bool("no-open", false, "Run the native bridge without a window")
@@ -100,7 +101,7 @@ func main() {
 		desktop.ShowError(err.Error())
 		os.Exit(1)
 	}
-	options := bridge.Options{Home: *home, Executable: executable, AppPath: os.Getenv("KOBASHI_APP_PATH"), Version: Version, ControlToken: os.Getenv("KOBASHI_CONTROL_TOKEN"),
+	options := bridge.Options{Home: *home, Executable: executable, AppPath: os.Getenv("KOBASHI_APP_PATH"), Version: Version, ReleaseDate: BuildDate, ControlToken: os.Getenv("KOBASHI_CONTROL_TOKEN"),
 		Ports: bridge.Ports{Codex: 18921 + *offset, Control: 18922 + *offset, Claude: 18923 + *offset, Grok: 18924 + *offset}, Desktop: !*headless || os.Getenv("KOBASHI_APP_PATH") != ""}
 	if *noStartup {
 		options.Startup = func(bool) error { return nil }

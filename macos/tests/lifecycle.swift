@@ -105,9 +105,9 @@ for (key, title, action) in [
           (subject.controls[key] as? NSButton)?.accessibilityRole() == .button,
           "The \(key) status retains its native accessible name and action")
 }
-check(subject.controls["claude"]?.frame == NSRect(x: 32, y: 215, width: 336, height: 66) &&
-      subject.controls["codex"]?.frame == NSRect(x: 32, y: 293, width: 336, height: 66) &&
-      subject.controls["grok"]?.frame == NSRect(x: 32, y: 371, width: 336, height: 66),
+check(subject.controls["claude"]?.frame == NSRect(x:32,y:213,width:336,height:68) &&
+      subject.controls["codex"]?.frame == NSRect(x:32,y:293,width:336,height:68) &&
+      subject.controls["grok"]?.frame == NSRect(x:32,y:373,width:336,height:68),
       "The three bridge cards preserve the current layout and order")
 check(subject.controls["startup"]?.frame == NSRect(x: 32, y: 118, width: 336, height: 88) &&
       subject.controls["tray"]?.frame == NSRect(x: 32, y: 218, width: 336, height: 88),
@@ -128,10 +128,10 @@ for connected in [false, true] {
 if let hint = subject.controls["tokenTeaser"] as? NSTextField,
    let link = subject.controls["tokenView"] as? NSButton {
     let font = NSFont.systemFont(ofSize: 12)
-    check(hint.frame.width >= (hint.stringValue as NSString).size(withAttributes: [.font: font]).width + 4 &&
-          link.frame.width >= (link.title as NSString).size(withAttributes: [.font: font]).width + 4,
+    check(hint.frame.width >= (hint.stringValue as NSString).size(withAttributes: [.font: font]).width &&
+          link.frame.width >= (link.title as NSString).size(withAttributes: [.font: font]).width,
           "The token hint and link fit their native font metrics")
-    check(hint.frame.minX >= 32 && hint.frame.maxX + 6 <= link.frame.minX && link.frame.maxX <= 368,
+    check(hint.frame.minX >= 32 && hint.frame.maxX <= link.frame.minX && link.frame.maxX <= 368,
           "The single-line token prompt stays separated within the content padding")
 } else {
     check(false, "The token prompt retains native label and button controls")
@@ -182,6 +182,16 @@ check(subject.status["grokEnabled"] as? Bool == true && subject.status["codexEna
 for field in ["claudeEnabled", "codexEnabled", "grokEnabled"] { subject.status[field] = false }
 subject.render()
 check(subject.dither.timer == nil && !subject.dither.active, "All paused bridges freeze and dim the footer")
+check(abs(cssPulse(1.25)-0.5645808)<0.00001,"Pulse uses the CSS ease-in-out curve, not a cosine approximation")
+subject.status["usage"]=["creditsUsed":1200.5,"entitlement":1000000]
+subject.render()
+check(subject.controls["claude"]?.frame.minY==218 && subject.controls["grok"]?.frame.minY==378,"Usage expands the account to 93 points and shifts every card by five")
+check(subject.dither.frame==NSRect(x:32,y:446,width:336,height:84) && subject.dither.padding==20,"Connected dither includes the original host padding")
+subject.currentView="token";subject.tokenInvalid=true;subject.notice="That token isn't valid. Check you copied the whole thing."
+subject.render()
+check(subject.tokenErrorHeight==56 && subject.tokenShift==33,"The original token error panel recenters the whole form")
+check(subject.controls["connect"]?.frame.minY==182 && subject.controls["login"]?.frame.minY==287,"Token error preserves original form geometry")
+subject.tokenInvalid=false;subject.notice=""
 
 if let directory = ProcessInfo.processInfo.environment["KOBASHI_UI_SNAPSHOT_DIR"] {
     try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)

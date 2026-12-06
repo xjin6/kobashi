@@ -4,7 +4,7 @@ The native implementation targets the behavior of **Kobashi v2.4.3**, source
 baseline `52b60cc`. The existing JavaScript implementation remains a development
 reference during migration; it is not part of the native application's runtime.
 
-The native candidate version is **3.0.0-beta.1** and is not a released update.
+The current native candidate version is **3.0.0-beta.2** and is not a released update.
 Go 1.26 requires macOS 12 or newer; both ARM64 and Intel native targets use this
 minimum. This replaces the old Swift wrapper's macOS 11/10.15 deployment targets.
 Windows remains Windows 10/11 x64. Older macOS systems can continue using the
@@ -27,6 +27,18 @@ operating-system support.
 All shared UI changes are implemented for both platforms in the same change.
 The intended appearance, navigation, bridge controls and product semantics come
 from the current UI. Platform controls may draw fonts and focus rings differently.
+
+The beta.1 UI approximated several original CSS values and therefore did not meet
+visual parity. Beta.2 uses an isolated WebKit renderer of the retained HTML as the
+reference for native dimensions, compositing and effects. The native application
+does not use that renderer. `scripts/compare-native-ui.py` normalizes image ICC
+profiles to sRGB before generating pixel differences and side-by-side previews;
+numeric image similarity alone is not an interaction or platform correctness test.
+
+Mac packaging now supports `-arch arm64`, `-arch amd64`, and the default Universal
+build. This changes which CPU machine code is included, not the shared features.
+Dock icon generation preserves the source's 804×1024 proportions, thumbnailing to
+518×660 inside the original 1024 composition instead of stretching it to a square.
 
 ## Baseline and review
 
@@ -83,6 +95,23 @@ the compiled Go image MCP starts and reaches `ready`. Windows platform tests
 compile for amd64; actual Windows UI and launcher execution remains pending.
 
 ## Candidate artifacts
+
+The beta.2 packages share an identical 115-file native source manifest:
+
+| Candidate | Download/file bytes | Extracted application bytes |
+| --- | ---: | ---: |
+| macOS ARM64 | 3,523,390 | 8,394,825 |
+| macOS Intel | 3,890,098 | 9,066,293 |
+| macOS Universal | 7,227,498 | 17,268,923 |
+| Windows x64 EXE | 8,815,104 | Same EXE |
+
+Both single-architecture Mac applications are below 10 MB without feature removal.
+Every Mac archive was independently extracted and checked for architecture,
+permissions, resources and full ad-hoc signature. ARM64 self-test and image MCP
+handshake were executed. Intel and Windows were statically verified only. See the
+feature ledger for hashes and the visual-parity document for comparison methods.
+
+### Previous beta.1 measurement
 
 The 3.0.0-beta.1 local build produced a 7,181,375-byte universal macOS ZIP and an
 8,713,216-byte Windows x64 EXE. Their 96-file source manifests match exactly.

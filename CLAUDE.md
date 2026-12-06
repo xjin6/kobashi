@@ -76,6 +76,8 @@ go test -race ./...
 go run ./cmd/build -test-mac       # isolated Cocoa tests
 go run ./cmd/build -target darwin  # Go + swiftc + codesign + ditto → dist/Kobashi.zip
 go run ./cmd/build -target windows # Go + native PE resources → dist/Kobashi.exe
+go run ./cmd/build -target darwin -arch arm64 # Apple Silicon-only ZIP
+go run ./cmd/build -target darwin -arch amd64 # Intel-only ZIP
 ```
 
 Go 1.26 and macOS 12+ are required for the native app; a macOS host with Xcode
@@ -85,13 +87,25 @@ caches in a unique local temporary directory outside OneDrive, injects version
 through linker flags, and removes the workspace on success or failure. It compares
 source hashes before publication and rejects a build if source changed meanwhile.
 
-Only finished `Kobashi.zip` / `Kobashi.exe` and `SHA256SUMS.txt` go in `dist`;
+Only finished `Kobashi.zip`, `Kobashi-macOS-arm64.zip`, `Kobashi-macOS-x64.zip`,
+`Kobashi.exe` and `SHA256SUMS.txt` go in `dist`;
 provenance goes in ignored `output`. Keep compiler output, `.app` bundles and
 intermediate binaries outside the synced checkout. `KOBASHI_BUILD_TMPDIR` may select
 another local scratch directory outside OneDrive and the checkout. Do not bypass
-staging. macOS uses `ditto`, followed by extraction, three executable mode (755) and
-architecture checks, full signature verification, and a no-side-effect runtime
+staging. macOS uses `ditto`, followed by extraction, every executable's mode (755)
+and selected architecture checks, full signature verification, and a no-side-effect runtime
 `--self-test`. Windows cross-builds validate x64 GUI PE and resources; Windows-host
-builds also execute `--self-test`. Cross-compilation is not visual Windows testing.
+builds also execute `--self-test`. Only host-matching architectures are executed;
+Intel cross-builds on Apple Silicon are recorded as statically verified. The
+Universal default continues to include both CPU cores. Cross-compilation is not
+visual Windows testing.
+
+For visual work, compare against `assets/ui.html` using the isolated renderers in
+`macos/tests/visual-check.cjs`, not just an approximate recollection. Keep synthetic
+state, viewport, theme, animation phase and sRGB color space consistent. This test
+uses WebKit only as the historical reference renderer; the app remains native.
+Dock composition must preserve the source artwork's aspect ratio and established
+padding/optical offset; `scripts/verify-native-icon-parity.sh` compares the old
+Pillow/sips reference with the native build tool.
 
 Extract installation archives outside the repository: `open -a Kobashi` matches by bundle id and can launch an unpacked build copy instead of the installed app.

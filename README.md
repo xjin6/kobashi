@@ -7,7 +7,7 @@ Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The current release is **2.4.3**.
 
-This branch develops **3.0.0-beta.1**, a native Go core with Cocoa on macOS and
+This branch develops **3.0.0-beta.2**, a native Go core with Cocoa on macOS and
 Win32 on Windows. Its packages do not contain Node.js, a browser engine, or a Web
 UI. The download links below still point to the released Node-based 2.4.3; the
 native candidate has not been published as a release. Existing screenshots also
@@ -125,6 +125,19 @@ go run ./cmd/build -test-mac       # isolated native window and lifecycle checks
 go run ./cmd/build -target darwin  # dist/Kobashi.zip
 go run ./cmd/build -target windows # dist/Kobashi.exe
 ```
+
+The default macOS ZIP is Universal (Apple Silicon and Intel). To package only the
+architecture a machine needs, use:
+
+```bash
+go run ./cmd/build -target darwin -arch arm64 # dist/Kobashi-macOS-arm64.zip
+go run ./cmd/build -target darwin -arch amd64 # dist/Kobashi-macOS-x64.zip
+```
+
+Each single-architecture app has the same features and includes one Go core and
+one Cocoa launcher. A Universal app contains both CPU builds and is therefore
+larger after extraction. ZIP download size and extracted `.app` size are separate
+measurements; build provenance records both.
 
 Go 1.26+ is required; Cocoa builds also require macOS and Xcode Command Line Tools.
 Builds run from a disposable local copy outside the checkout and OneDrive. Only

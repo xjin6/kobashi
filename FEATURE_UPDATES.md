@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-06**。本分支版本字段为 **3.0.0-beta.1**，原生源码以
+基线核对日期：**2026-12-06**。本分支版本字段为 **3.0.0-beta.2**，原生源码以
 已发布 **v2.4.3** 的行为为迁移基准。最近的正式公开版本仍为 v2.4.3；本分支原生
 候选不是已发布更新，构建与验证状态见最新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
@@ -168,6 +168,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   控件可访问。两边分别实现相同设计，并在同次 UI 变更中同步维护。
 - 登录、已连接视图共享布局；三条 Bridge 卡片、账户额度、主题切换和底部动画共同
   适配该尺寸。支持系统明暗主题跟随及手动切换。
+- **beta.2 校准：** 以原 HTML 的 WebKit DOM/截图为基准，恢复背景合成、93/88
+  账户卡、68 点桥接卡、原 SVG 图标、独立控件颜色、额度字重和日期 footer；
+  恢复脉冲、hover、开关/页面/按压反馈、错误面板、Copy 两秒反馈及切回系统色后
+  继续跟随。开关只接受原 44×24 区域的点击，标签/卡片空白不再触发切换。
+  固定状态下已对照 18 组明暗截图；没有声称不同渲染器逐像素完全相同。
 - 可点击启动图标在 hover 时使用蓝色柔光 `0 0 20px rgba(88,166,255,.16)`，禁用态
   不触发；原生版本用各自绘图实现相应反馈，字体与系统焦点环可能有平台差异。
   旧 Web UI 的过渡为 0.2 秒。**2026-11-27 的提交明确是对齐 TokenX 的既有光效**，
@@ -190,6 +195,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   已从 Node/pkg 改为 `cmd/build`，仅携带 Go/Swift 和资源；不包含 Node/V8、HTML UI。
   Windows 本机构建会执行 `--self-test`，跨平台构建只验证 x64 GUI PE、Go 程序身份
   及资源；两者均保存源码快照，源码途中变化则拒绝发布该构建。
+- **beta.2 打包选项：** 默认 `Kobashi.zip` 保持 Universal（两个 Go core、universal
+  launcher），另有 `-arch arm64` / `-arch amd64` 单架构 ZIP（一个 core、thin
+  launcher）。仅去掉另一 CPU 的机器码，不裁剪功能。每个产物独立记录 architecture、
+  下载 bytes、unpackedBytes、buildDate 和逐架构 archSelfTest；非本机架构不冒充已
+  执行验证。Dock 图标恢复原纵横比和光学偏移，并显式使用 sRGB。
 - **兼容变化：** Go 1.26 工具链的最低 macOS 为 **12.0**，替代旧 Swift wrapper
   10.15（Intel）/11（Apple Silicon）目标；继续提供 Intel/Apple Silicon。Windows
   仍为 10/11 x64。旧 macOS 可继续使用已发布 v2.4.3，不能宣称原生包仍支持旧目标。
@@ -288,6 +298,70 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   不要把图片型号伪装成 `/responses` 聊天模型。
 
 ## 更新记录
+
+### 2026-12-06 · beta.2：逐项校准原生视觉与 Dock 图标，增加 Mac 单架构包
+
+- **涉及：** KB-009、KB-010。用户反馈 beta.1 界面效果、Dock 图标和原版不一致，
+  同时询问解压后约 17 MB 的 Mac App 为什么大于 Windows 单一 EXE。
+- **已确认根因：** beta.1 使用了近似的布局/调色和动画实现，缺少原 Web UI 的背景
+  叠加、独立控件颜色与光效，账户卡有额度时的真实高度也没有完整对齐。Dock 图标
+  源素材为 804×1024，旧流程等比缩为 518×660；beta.1 的 Swift 工具拉伸成
+  660×660，导致图案横向变宽。此前“保留设计”的描述只证明功能/布局意图，不能
+  当作已达到视觉一致；本条明确修正这一验证缺口。
+- **核对方法：** 用保留的 `assets/ui.html` 在独立 WKWebView 测试窗口中渲染，固定
+  viewport、合成状态、主题和动画时间，记录 DOM 几何、计算样式与截图，再校准
+  Cocoa 与 Win32 实现；参考渲染器只用于开发验证，不进入原生产品。
+- **体积解释：** beta.1 通用 App 的两个 Go core 分别为 7,753,968 / 8,431,472
+  bytes，另有 universal Swift launcher 及资源，合计 17,098,263 bytes。Windows
+  只包含一套 x64 程序。PR #5 的源码同样构建 arm64/amd64 两套核心，未找到它的
+  已构建 Mac 产物，不能证实“David 的 App 小于 10 MB”或假定它是单架构。
+- **源码结果：** 保留 Universal 默认选项，增加明确标记 CPU 架构的 Mac 包；
+  单架构包仅省去另一套机器码，保留同一份业务功能。恢复原图标比例/位置，并让
+  Cocoa 与真实 Win32 WM_PAINT 路径按原 CSS/动画规格对齐。共享原太阳/月亮 SVG
+  生成的 alpha 图标；macOS 设备码以实际 glyph mask 选定 Menlo-Bold 32，撤销
+  仅凭 Canvas 字宽推断 Courier 的中间判断。主屏之外还补齐 token 错误面板、启动
+  错误替换描述、全部暂停、Copy 两秒反馈、主题恢复系统跟随与正确点击范围。
+- **实际验证：** `go test -race ./... -count=1`、`go vet ./...`、Windows 全项目
+  交叉编译与 desktop vet 通过；Go 绘图与原 JS canvas 的 12 个确定性样本逐点
+  一致，WebKit 背景采样每通道差≤2。Cocoa 完整 toggles/state/lifecycle harness
+  exit 0，覆盖正向开关/负向标签点击、独立 launcher、状态竞争、过渡/暂停、Copy
+  和系统主题恢复；测试不读凭据、不操作真实剪贴板、不重启运行实例。
+- 在 sRGB 统一色彩空间、相同 400×576 viewport / 800×1152 raster、合成状态和
+  动画 phase 下，已审查 18 组 reference/native 截图。连接页平均 RGB 通道绝对误差
+  （0～255）从 beta.1 的 dark **15.544** / light **16.030** 降到 **0.517 / 0.656**。
+  这些数字只描述截图差异，不代表功能正确率。Quartz/WebKit 边缘光栅和模糊仍有
+  少量差异；Windows 字体、真实 DPI 与焦点等仍未在 Windows 真机视觉验收。
+- Dock 图标完成实际 ICNS 打包/解包后对照，核对全部 10 个 representation 的几何与像素；
+  PNG 块均显式 sRGB。64px 归一色彩后的平均误差从 **3.627/255** 降到
+  **0.02718/255**，16px ICNS 对照为 **0.01042/255**。新增构建时图标比例/颜色
+  检查，防止重复发生拉伸；原型 PR 没有作为 UI 规格使用。
+- **入口：** `macos/main.swift`、`macos/icon.swift`、`macos/tests/visual-*`、
+  `internal/desktop/{dashboard_visual,surface_windows,appearance_windows,windows}.go`、
+  `cmd/build/{architecture,icon,main,verify}.go`、`assets/theme-*`，对照方法见
+  [docs/NATIVE_VISUAL_PARITY.md](docs/NATIVE_VISUAL_PARITY.md)。
+- **构建状态：** 四个 **3.0.0-beta.2** 产物已按顺序构建，115 项完整 source map
+  完全一致并匹配当前源码。Apple Silicon ZIP 为 **3,523,390 bytes**，解压 App
+  **8,394,825 bytes**；Intel ZIP **3,890,098 bytes**，解压 App **9,066,293 bytes**；
+  Universal ZIP **7,227,498 bytes**，解压 App **17,268,923 bytes**；Windows EXE
+  **8,815,104 bytes**。两个单架构 Mac App 均实测低于十进制 10 MB，没有裁剪功能。
+- **产物摘要：** `Kobashi-macOS-arm64.zip` SHA-256
+  `a367073ca6d9257726c83511e43d8d42a2504391550f120ed3bd09fe63c9085d`；
+  `Kobashi-macOS-x64.zip`
+  `c91562bd314273640f094eaf2af4f591080049dd46612d7fc38fff209cc0227c`；
+  `Kobashi.zip`
+  `eda8dbdca1638cc955125a3e933d84d894cfbbf22410caf4872e2ff07da421ce`；
+  `Kobashi.exe`
+  `14f23b31d28417f892d883f02e0a1e79670691ba51035fb9da0e7dcdee2b87c3`。
+  `dist/SHA256SUMS.txt` 四项均复核通过。
+- 三个 Mac ZIP 均再次独立解压，核对选中架构、所有入口 755、完整 ad-hoc 签名、
+  plist 版本/日期/架构、资源摘要和 ICNS sRGB。ARM 单架构和 Universal ARM core
+  实际执行 `--self-test` 及隔离 MCP initialize/tools/list（正确 imagegen，stderr 空）。
+  Intel 与 Windows 未在目标环境执行；Windows 仅复核 x64 GUI PE、Go 身份、图标/
+  版本/manifest。逐架构 `archSelfTest` 如实记录，完整证据在
+  `output/native-beta2-package-validation.json`。没有安装、重启或公开发布新候选。
+- **TokenX 对齐：** 核对半透明叠加、动态账户卡高度、控件独立颜色/阴影/动画、
+  图标纵横比，以及 Universal/单架构产物的区分；不能用“原生”解释本可修复的
+  视觉偏差，也不能把压缩 ZIP 与解压 App 大小混为同一指标。
 
 ### 2026-12-06 · Go 共享核心与双平台纯原生候选 3.0.0-beta.1
 

@@ -23,6 +23,7 @@ import (
 type Ports struct{ Codex, Control, Claude, Grok int }
 type Options struct {
 	Home, CodexHome, Executable, AppPath, Version, ControlToken string
+	ReleaseDate                                                 string
 	Ports                                                       Ports
 	Desktop                                                     bool
 	Client                                                      *http.Client
@@ -547,7 +548,7 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 			a.mu.RLock()
 			s := a.state
 			status := object{"connected": s.Token != "", "username": s.Username, "authMethod": s.Method, "codexEnabled": s.Codex, "claudeEnabled": s.Claude, "grokEnabled": s.Grok,
-				"version": a.options.Version, "error": a.lastError, "lastEffort": a.lastEffort, "usage": a.usage, "appearance": a.appearance}
+				"version": a.options.Version, "releaseDate": a.options.ReleaseDate, "error": a.lastError, "lastEffort": a.lastEffort, "usage": a.usage, "appearance": a.appearance}
 			a.mu.RUnlock()
 			status["usage"] = a.getUsage(r.Context())
 			status["desktopLaunchSupported"] = true

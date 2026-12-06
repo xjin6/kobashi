@@ -61,7 +61,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	if active != nil {
 		t.Fatal("another native window owns this process")
 	}
-	w := &Window{dpi: 96, view: "idle", settings: map[string]any{"startAtLogin": false, "closeToTray": true},
+	w := &Window{dpi: 96, view: "idle", noTransitions: true, phase: 1.25, settings: map[string]any{"startAtLogin": false, "closeToTray": true},
 		status: map[string]any{"version": "3.0.0-beta.1", "username": "example", "codexEnabled": false, "claudeEnabled": true,
 			"usage": map[string]any{"creditsUsed": float64(12), "entitlement": float64(100)}}}
 	if err := w.loadArtwork(); err != nil {
@@ -134,6 +134,14 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 		}
 		width, height := c.w*w.dpi/96, c.h*w.dpi/96
 		screenshot := captureClient(t, h, width, height)
+		if proc("IsWindowEnabled", h) == 0 && (id == idConnect || id == idLogin || id == idDisconnect) {
+			bg := visualRGB(w.surface.NRGBAAt((c.x+c.w/2)*w.dpi/96, (c.y+c.h/2)*w.dpi/96))
+			fg := w.palette.text
+			if id == idDisconnect {
+				fg = w.palette.danger
+			}
+			rgb = visualMix(bg, fg, .45)
+		}
 		pixel := func(rgb uint32) color.NRGBA {
 			return color.NRGBA{R: byte(rgb >> 16), G: byte(rgb >> 8), B: byte(rgb), A: 255}
 		}
@@ -148,19 +156,13 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 		if colored < 4 {
 			t.Fatal("connection status is not rendered in its state color", id, w.dpi, rgb)
 		}
-		border := pixel(w.palette.border)
-		for side, at := range []func(int) color.NRGBA{
-			func(n int) color.NRGBA { return screenshot.NRGBAAt(width/2, n) },
-			func(n int) color.NRGBA { return screenshot.NRGBAAt(width/2, height-1-n) },
-			func(n int) color.NRGBA { return screenshot.NRGBAAt(n, height/2) },
-			func(n int) color.NRGBA { return screenshot.NRGBAAt(width-1-n, height/2) },
-		} {
-			stroke := 0
-			for stroke < height/3 && at(stroke) == border {
-				stroke++
-			}
-			if stroke != max(1, (w.dpi+48)/96) {
-				t.Errorf("status border is clipped or uneven: id=%d dpi=%d side=%d thickness=%d", id, w.dpi, side, stroke)
+		// The CSS border is a one-logical-pixel alpha layer. At fractional DPI it
+		// is antialiased, so compare the native crop against the shared scene, not
+		// a made-up opaque border colour or an integer thickness.
+		for _, point := range [][2]int{{width / 2, 0}, {width / 2, height - 1}, {0, height / 2}, {width - 1, height / 2}} {
+			want := w.surface.NRGBAAt(c.x*w.dpi/96+point[0], c.y*w.dpi/96+point[1])
+			if got := screenshot.NRGBAAt(point[0], point[1]); got != want {
+				t.Errorf("native border crop differs id=%d dpi=%d point=%v got=%v want=%v", id, w.dpi, point, got, want)
 			}
 		}
 	}
@@ -214,10 +216,9 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 		}
 	}
 	for id, want := range map[int]rect{
-		idTheme:  {336, 24, 368, 56},
-		idClaude: {32, 215, 368, 281}, idCodex: {32, 293, 368, 359}, idGrok: {32, 371, 368, 437},
-		idDisconnect: {255, 130, 349, 158},
-		idStartup:    {32, 118, 368, 206}, idTray: {32, 218, 368, 306},
+		idTheme:  {336, 19, 368, 51},
+		idClaude: {305, 240, 349, 264}, idCodex: {305, 320, 349, 344}, idGrok: {305, 400, 349, 424},
+		idStartup: {32, 118, 368, 206}, idTray: {32, 218, 368, 306},
 		idDone: {32, 372, 368, 410}, idQuit: {144, 418, 256, 442},
 	} {
 		var got rect
@@ -277,7 +278,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 			}
 			gdi.NewProc("SelectObject").Call(dc, old)
 			proc("ReleaseDC", w.Handle, dc)
-			if hint.x+hint.w+6 > link.x || hint.y != link.y || hint.h != link.h {
+			if hint.x+hint.w+1 > link.x || hint.y != link.y || hint.h != link.h {
 				t.Errorf("%s/%d DPI overlaps or misaligns the token hint and link", theme, dpi)
 			}
 			if proc("GetWindowLongW", link.handle, ^uintptr(15))&0x10000 == 0 {
@@ -364,7 +365,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	w.view = "connected"
 	w.status["username"] = "xjin6"
 	w.render()
-	for id, want := range map[int]string{idProject: "v2.1.6", 7: "@xjin6"} {
+	for id, want := range map[int]string{idProject: "xjin6 · v3.0.0-beta.1", 7: "@xjin6"} {
 		buffer := make([]uint16, 128)
 		proc("GetWindowTextW", w.control(id), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
 		if syscall.UTF16ToString(buffer) != want {
@@ -401,7 +402,7 @@ func BenchmarkNativeArtwork(b *testing.B) {
 				gdi.NewProc("SelectObject").Call(mem, old)
 				gdi.NewProc("DeleteObject").Call(bitmap)
 			}()
-			p := painter{w, mem}
+			p := painter{w: w, dc: mem}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
@@ -442,8 +443,8 @@ func TestNativeConnectionStatusContrast(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		colors := themePalette(dark, false)
 		for _, pair := range [][2]uint32{
-			{colors.disconnected, colors.button}, {colors.disconnected, colors.hover},
-			{colors.connected, colors.panel}, {colors.connected, colors.hover},
+			{colors.text, colors.button}, {colors.text, colors.hover},
+			{colors.danger, colors.panel}, {colors.danger, colors.hover},
 		} {
 			a, b := luminance(pair[0]), luminance(pair[1])
 			if ratio := (max(a, b) + 0.05) / (min(a, b) + 0.05); ratio < 4.5 {

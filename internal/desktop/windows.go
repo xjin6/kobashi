@@ -94,6 +94,15 @@ type control struct {
 	class      string
 	previous   uintptr
 	hover      bool
+	hoverAt    time.Time
+	hoverFrom  float64
+	pressed    bool
+	pressAt    time.Time
+	pressFrom  float64
+}
+type visualTransition struct {
+	from float64
+	at   time.Time
 }
 type event struct {
 	path     string
@@ -103,6 +112,17 @@ type event struct {
 	revision uint64
 }
 type Window struct {
+	copiedUntil                                                                                time.Time
+	usageFrom, usageTarget                                                                     float64
+	usageAt                                                                                    time.Time
+	launchErrorID                                                                              int
+	pendingLaunchID                                                                            int
+	staticSurface                                                                              *image.NRGBA
+	tokenErrorShift, tokenErrorHeight                                                          int
+	tokenErrorLines                                                                            []string
+	pageAt                                                                                     time.Time
+	lastVisualView                                                                             string
+	noTransitions, reducedMotion                                                               bool
 	app                                                                                        *bridge.App
 	Handle                                                                                     uintptr
 	controls                                                                                   []control
@@ -130,6 +150,12 @@ type Window struct {
 	noticeUntil                                                                                time.Time
 	stateRevision                                                                              uint64
 	tokenInvalid                                                                               bool
+	backdrop, surface                                                                          *image.NRGBA
+	backdropDark                                                                               bool
+	toggleTransitions                                                                          [3]visualTransition
+	lastToggle                                                                                 [3]bool
+	visualInitialized                                                                          bool
+	badgeFont, valueFont, footerFont, smallBold, tinyBold                                      uintptr
 }
 
 //go:uintptrescapes
@@ -204,28 +230,28 @@ func (w *Window) build() error {
 		id, x, y, width, height int
 		style                   uintptr
 	}{
-		{"STATIC", "Kobashi", "all", 1, 28, 24, 170, 28, 0},
-		{"BUTTON", "Toggle light/dark &mode", "all", idTheme, 336, 24, 32, 32, 0x10000},
-		{"STATIC", "Route Claude Code, Codex and Grok Build\r\nthrough your GitHub Copilot subscription", "all", 13, 32, 64, 336, 38, 0},
+		{"STATIC", "Kobashi", "all", 1, 28, 20, 170, 28, 0},
+		{"BUTTON", "Toggle light/dark &mode", "all", idTheme, 336, 19, 32, 32, 0x10000},
+		{"STATIC", "Route Claude Code, Codex and Grok Build\r\nthrough your GitHub Copilot subscription", "all", 13, 32, 60, 336, 34, 0},
 		{"BUTTON", "Connect with &GitHub", "sign-in", idConnect, 80, 260, 240, 42, 0x10000 | 1},
 		{"STATIC", "Have an access token?", "idle", 3, 99, 319, 119, 24, 0},
 		{"BUTTON", "Paste it instead", "idle", idTokenView, 218, 315, 91, 24, 0x10000},
 		{"STATIC", "Access token", "token", 4, 60, 253, 280, 12, 0},
-		{"EDIT", "", "token", idToken, 73, 274, 254, 22, 0x10000 | 0x80 | 0x20},
-		{"BUTTON", "Connect", "token", idLogin, 60, 314, 280, 40, 0x10000 | 1},
-		{"STATIC", "Enter this code at GitHub", "device", 5, 53, 203, 294, 20, 1},
-		{"BUTTON", "Open GitHub", "device", idBrowser, 70, 230, 260, 24, 0x10000},
-		{"STATIC", "", "device", 6, 53, 262, 294, 42, 1},
-		{"BUTTON", "&Copy", "device", idCopy, 166, 309, 68, 24, 0x10000},
-		{"STATIC", "", "connected", 7, 50, 130, 175, 27, 0},
-		{"BUTTON", "&Disconnect", "connected", idDisconnect, 255, 130, 94, 28, 0x10000},
-		{"STATIC", "", "connected", 8, 50, 171, 299, 16, 0},
-		{"BUTTON", "C&laude Bridge", "connected", idClaude, 32, 215, 336, 66, 0x10000 | 3},
-		{"BUTTON", "&Codex Bridge", "connected", idCodex, 32, 293, 336, 66, 0x10000 | 3},
-		{"BUTTON", "&Grok Bridge", "connected", idGrok, 32, 371, 336, 66, 0x10000 | 3},
-		{"BUTTON", "Open Claude", "connected", idOpenClaude, 50, 232, 32, 32, 0x10000},
-		{"BUTTON", "Open Codex", "connected", idOpenCodex, 50, 310, 32, 32, 0x10000},
-		{"BUTTON", "Open Grok", "connected", idOpenGrok, 50, 388, 32, 32, 0x10000},
+		{"EDIT", "", "token", idToken, 74, 283, 252, 16, 0x10000 | 0x80 | 0x20},
+		{"BUTTON", "Connect", "token", idLogin, 60, 320, 280, 41, 0x10000 | 1},
+		{"STATIC", "Enter this code at GitHub", "device", 5, 53, 211, 294, 15, 1},
+		{"BUTTON", "Open GitHub", "device", idBrowser, 53, 236, 294, 18, 0x10000},
+		{"STATIC", "", "device", 6, 53, 266, 294, 38, 1},
+		{"BUTTON", "&Copy", "device", idCopy, 165, 314, 70, 23, 0x10000},
+		{"STATIC", "", "connected", 7, 51, 129, 175, 27, 0},
+		{"BUTTON", "&Disconnect", "connected", idDisconnect, 252, 128, 97, 29, 0x10000},
+		{"STATIC", "", "connected", 8, 51, 171, 298, 12, 0},
+		{"BUTTON", "C&laude Bridge", "connected", idClaude, 305, 240, 44, 24, 0x10000 | 3},
+		{"BUTTON", "&Codex Bridge", "connected", idCodex, 305, 320, 44, 24, 0x10000 | 3},
+		{"BUTTON", "&Grok Bridge", "connected", idGrok, 305, 400, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open Claude", "connected", idOpenClaude, 51, 236, 32, 32, 0x10000},
+		{"BUTTON", "Open Codex", "connected", idOpenCodex, 51, 316, 32, 32, 0x10000},
+		{"BUTTON", "Open Grok", "connected", idOpenGrok, 51, 396, 32, 32, 0x10000},
 		{"STATIC", "Settings", "settings", 9, 32, 70, 260, 32, 0},
 		{"BUTTON", "&Start at login", "settings", idStartup, 32, 118, 336, 88, 0x10000 | 3},
 		{"STATIC", "Start Kobashi when you sign in to your computer.", "settings", 10, 48, 156, 268, 34, 0x100},
@@ -234,7 +260,7 @@ func (w *Window) build() error {
 		{"STATIC", "", "all", 12, 32, 373, 336, 42, 0},
 		{"BUTTON", "&Done", "settings", idDone, 32, 372, 336, 38, 0x10000},
 		{"BUTTON", "&Quit Kobashi", "settings", idQuit, 144, 418, 112, 24, 0x10000},
-		{"BUTTON", "Version", "all", idProject, 200, 542, 168, 24, 0x10000},
+		{"BUTTON", "Version", "all", idProject, 32, 546, 336, 16, 0x10000},
 	}
 	for _, item := range items {
 		if err := w.add(item.class, item.title, item.view, item.id, item.x, item.y, item.width, item.height, item.style); err != nil {
@@ -243,11 +269,13 @@ func (w *Window) build() error {
 	}
 	w.fonts()
 	proc("SendMessageW", w.control(idToken), 0xc5, 8192, 0)
-	proc("SendMessageW", w.control(idToken), 0x1501, 1, uintptr(unsafe.Pointer(wide("Paste your access token"))))
+	proc("SendMessageW", w.control(idToken), 0xd3, 3, 0) // EM_SETMARGINS: CSS padding is outside this native text field.
 	return nil
 }
 func (w *Window) fonts() {
-	old := []uintptr{w.font, w.heading, w.small, w.tiny, w.bold, w.codeFont, w.inputFont, w.symbolFont}
+	w.surface = nil
+	w.staticSurface = nil
+	old := []uintptr{w.font, w.heading, w.small, w.tiny, w.bold, w.codeFont, w.inputFont, w.symbolFont, w.badgeFont, w.valueFont, w.footerFont, w.smallBold, w.tinyBold}
 	makeFont := func(size, weight int, name string) uintptr {
 		f, _, _ := gdi.NewProc("CreateFontW").Call(uintptr(int64(-size*w.dpi/96)), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide(name))))
 		return f
@@ -257,7 +285,12 @@ func (w *Window) fonts() {
 	w.small = makeFont(12, 400, "Segoe UI")
 	w.tiny = makeFont(11, 400, "Segoe UI")
 	w.bold = makeFont(14, 600, "Segoe UI")
-	w.codeFont = makeFont(32, 700, "Consolas")
+	w.codeFont = makeFont(32, 800, "Consolas")
+	w.badgeFont = makeFont(13, 400, "Segoe UI")
+	w.valueFont = makeFont(13, 500, "Segoe UI")
+	w.footerFont = makeFont(10, 400, "Segoe UI")
+	w.smallBold = makeFont(12, 600, "Segoe UI")
+	w.tinyBold = makeFont(11, 600, "Segoe UI")
 	w.inputFont = makeFont(13, 400, "Consolas")
 	w.symbolFont = makeFont(16, 400, "Segoe MDL2 Assets")
 	for _, c := range w.controls {
@@ -363,6 +396,8 @@ func (w *Window) post(path string, value map[string]any) {
 	w.notice = "Working..."
 	w.noticeUntil = time.Time{}
 	if name := launchName(path); name != "" {
+		w.launchErrorID = 0
+		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok}[path]
 		w.notice = "Opening " + name + "…"
 	}
 	w.render()
@@ -392,12 +427,45 @@ func (w *Window) refresh() {
 	}()
 }
 func (w *Window) render() {
+	if used, total, valid := w.usage(); valid {
+		target := max(0, min(1, used/total))
+		if target > 0 {
+			target = max(target, .0035)
+		}
+		if target != w.usageTarget {
+			w.usageFrom = w.usageFill()
+			w.usageTarget = target
+			w.usageAt = time.Now()
+		}
+	}
+	if w.view != w.lastVisualView {
+		w.lastVisualView = w.view
+		if w.view == "connected" || w.view == "device" {
+			w.pageAt = time.Now()
+		} else {
+			w.pageAt = time.Time{}
+		}
+	}
+	for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled"} {
+		on := w.status[field] == true
+		if w.visualInitialized && on != w.lastToggle[i] {
+			from := w.toggleAmount(i, w.lastToggle[i])
+			w.toggleTransitions[i] = visualTransition{from: from, at: time.Now()}
+		}
+		w.lastToggle[i] = on
+	}
+	w.visualInitialized = true
+	w.surface = nil
+	w.staticSurface = nil
 	w.layout()
 	for _, c := range w.controls {
 		show := c.view == "all" || c.view == w.view || (c.view == "sign-in" && (w.view == "idle" || w.view == "token"))
 		if c.id == 8 {
 			_, _, show = w.usage()
 			show = show && w.view == "connected"
+		}
+		if c.id == 4 {
+			show = false
 		}
 		if c.id == 13 {
 			show = w.view != "settings" && (w.view != "connected" || (w.notice == "" && text(w.status["error"]) == ""))
@@ -440,6 +508,8 @@ func (w *Window) render() {
 	check(idStartup, w.settings["startAtLogin"])
 	check(idTray, w.settings["closeToTray"])
 	w.setText(6, w.code)
+	copyLabel, _ := copyButtonFeedback(w.copiedUntil, time.Now())
+	w.setText(idCopy, copyLabel)
 	if w.busy && w.view == "token" {
 		w.setText(idLogin, "Verifying…")
 	} else {
@@ -465,7 +535,11 @@ func (w *Window) render() {
 		notice = "Waiting for authorization..."
 	}
 	w.setText(12, notice)
-	w.setText(idProject, "xjin6 · v"+text(w.status["version"]))
+	footer := "xjin6 · v" + text(w.status["version"])
+	if date := text(w.status["releaseDate"]); date != "" {
+		footer += " · " + date
+	}
+	w.setText(idProject, footer)
 	w.applyTheme()
 	w.syncAnimation()
 	proc("RedrawWindow", w.Handle, 0, 0, 0x85)
@@ -496,9 +570,14 @@ func (w *Window) accept(e event) {
 		return
 	}
 	w.busy = false
+	w.pendingLaunchID = 0
 	w.notice = ""
 	if e.err != nil {
 		w.notice = e.err.Error()
+		if launchName(e.path) != "" {
+			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok}[e.path]
+			w.noticeUntil = time.Now().Add(6 * time.Second)
+		}
 		if e.path == "/api/token-login" {
 			w.tokenInvalid = true
 			w.focus = w.control(idToken)
@@ -564,6 +643,7 @@ func (w *Window) accept(e event) {
 		w.settings = e.value
 		w.notice = "Settings saved."
 	case "/api/disconnect":
+		w.launchErrorID = 0
 		w.view = "idle"
 		w.focus = w.control(idConnect)
 		if text(e.value["next"]) == "token" {
@@ -632,7 +712,8 @@ func (w *Window) command(id int) {
 		if err := copyClipboard(w.Handle, w.code); err != nil {
 			w.notice = err.Error()
 		} else {
-			w.notice = "Code copied."
+			w.copiedUntil = time.Now().Add(copyFeedbackDuration)
+			proc("SetTimer", w.Handle, 3, uintptr(copyFeedbackDuration.Milliseconds()), 0)
 		}
 		w.render()
 	case idBrowser:
@@ -667,10 +748,7 @@ func (w *Window) command(id int) {
 		checked := proc("SendMessageW", w.control(id), 0xf0, 0, 0) == 1
 		w.post("/api/settings", map[string]any{key: checked})
 	case idTheme:
-		mode := "dark"
-		if text(w.status["appearance"]) == "dark" || (text(w.status["appearance"]) == "system" && systemDark()) {
-			mode = "light"
-		}
+		mode := nextAppearance(text(w.status["appearance"]), systemDark())
 		w.post("/api/appearance", map[string]any{"appearance": mode})
 	case idProject:
 		if err := OpenURL("https://github.com/xjin6/kobashi"); err != nil {
@@ -799,6 +877,8 @@ func (w *Window) applyTheme() {
 		return
 	}
 	w.dark, w.highContrast, w.palette = dark, high, p
+	w.surface = nil
+	w.staticSurface = nil
 	w.foreground, w.background = colorRef(p.text), colorRef(p.background)
 	if w.brush != 0 {
 		gdi.NewProc("DeleteObject").Call(w.brush)
@@ -872,17 +952,43 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case 0x113:
+		if wp == 3 {
+			proc("KillTimer", hwnd, 3)
+			w.copiedUntil = time.Time{}
+			w.render()
+			return 0
+		}
 		if wp == 2 {
+			wasAnimating := w.animation
 			w.syncAnimation()
-			if w.animation {
+			if wasAnimating {
 				w.phase += 0.05
-				r := rect{int32(32 * w.dpi / 96), int32(457 * w.dpi / 96), int32(368 * w.dpi / 96), int32(521 * w.dpi / 96)}
-				proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
+				w.surface = nil
+				if w.visualMoving() || !w.animation {
+					w.layout()
+					proc("RedrawWindow", hwnd, 0, 0, 0x85)
+				} else {
+					_, _, usage := w.usage()
+					host, _ := dashboardFooter(w.view, usage)
+					region := rect{int32(host.X * float64(w.dpi) / 96), int32(host.Y * float64(w.dpi) / 96), int32((host.X + host.W) * float64(w.dpi) / 96), int32((host.Y + host.H) * float64(w.dpi) / 96)}
+					proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&region)), 0)
+					if w.view == "connected" {
+						for i := 0; i < 3; i++ {
+							y := int(dashboardPanelTop(i, usage))
+							r := rect{int32(82 * w.dpi / 96), int32((y + 28) * w.dpi / 96), int32(116 * w.dpi / 96), int32((y + 62) * w.dpi / 96)}
+							proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
+						}
+					} else if w.view == "device" {
+						r := rect{int32(32 * w.dpi / 96), int32(384 * w.dpi / 96), int32(47 * w.dpi / 96), int32(401 * w.dpi / 96)}
+						proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
+					}
+				}
 			}
 			return 0
 		}
 		if w.view != "quitting" {
 			if !w.noticeUntil.IsZero() && time.Now().After(w.noticeUntil) {
+				w.launchErrorID = 0
 				w.notice = ""
 				w.noticeUntil = time.Time{}
 				w.render()
@@ -973,8 +1079,9 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	case 2:
 		proc("KillTimer", hwnd, 1)
 		proc("KillTimer", hwnd, 2)
+		proc("KillTimer", hwnd, 3)
 		w.removeTray()
-		for _, f := range []uintptr{w.font, w.heading, w.small, w.tiny, w.bold, w.codeFont, w.inputFont, w.symbolFont} {
+		for _, f := range []uintptr{w.font, w.heading, w.small, w.tiny, w.bold, w.codeFont, w.inputFont, w.symbolFont, w.badgeFont, w.valueFont, w.footerFont, w.smallBold, w.tinyBold} {
 			if f != 0 {
 				gdi.NewProc("DeleteObject").Call(f)
 			}

@@ -1,0 +1,102 @@
+// Development-only v2.4.3 reference renderer. This file is not linked into the app.
+// All network APIs are replaced before page scripts run; no real bridge is used.
+import Cocoa
+import WebKit
+
+final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
+    var window: NSWindow!
+    var web: WKWebView!
+    let source = URL(fileURLWithPath: CommandLine.arguments[1])
+    let output = URL(fileURLWithPath: CommandLine.arguments[2])
+    let phase = Double(CommandLine.arguments[3]) ?? 1.25
+    var fixtures: [(String,String)] = []
+    var index = 0
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        try! FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","token-error","connected-launch-error","all-paused"] {fixtures.append((theme,view))}}
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.addUserScript(WKUserScript(source: """
+          window.fetch = async () => ({ok:true,status:200,json:async()=>({connected:false,version:'2.4.3',releaseDate:'2026-11-28'})});
+          window.setInterval = () => 0;
+          window.requestAnimationFrame = () => 0;
+          window.cancelAnimationFrame = () => {};
+          navigator.sendBeacon = () => true;
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web = WKWebView(frame: NSRect(x:0,y:0,width:400,height:576),configuration:config)
+        web.navigationDelegate = self
+        window = NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:576),styleMask:[.titled],backing:.buffered,defer:false)
+        window.title="Kobashi Visual Reference — isolated"
+        window.contentView=web
+        window.orderFront(nil)
+        var html = try! String(contentsOf: source.appendingPathComponent("ui.html"),encoding:.utf8)
+        let png = try! Data(contentsOf: source.appendingPathComponent("codex.png"))
+        html = html.replacingOccurrences(of:"/codex-logo.png",with:"data:image/png;base64,"+png.base64EncodedString())
+        html = html.replacingOccurrences(of:"var P=4,D=3,W=0,H=0,t=0,",with:"var P=4,D=3,W=0,H=0,t=\(phase),")
+        html = html.replacingOccurrences(of:"<link rel=\"icon\" type=\"image/svg+xml\" href=\"/kobashi.svg?v=4\"/>",with:"")
+        html = html.replacingOccurrences(of:"<link rel=\"manifest\" href=\"/manifest.json\"/>",with:"")
+        web.loadHTMLString(html,baseURL:nil)
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { next() }
+    func next() {
+        guard index<fixtures.count else {NSApp.terminate(nil);return}
+        let (theme,view)=fixtures[index]
+        let script="""
+        (()=>{
+          applyTheme('\(theme)');
+          show('\(view == "device" ? "waiting" : (["idle","token","token-error"].contains(view) ? "idle":"connected"))');
+          revealToken(\(["token","token-error"].contains(view) ? "true":"false"));
+          document.activeElement?.blur();
+          syncStatus({username:'example',claudeEnabled:\(view=="all-paused" ? "false":"true"),codexEnabled:\(view=="all-paused" ? "false":"true"),grokEnabled:false,
+            usage:\(view == "no-usage" ? "null" : "{creditsUsed:1200.5,entitlement:1000000,unlimited:false}")});
+          document.getElementById('ver').textContent='v2.4.3 · 2026-11-28';
+          document.getElementById('user-code').textContent='ABCD-1234';
+          document.getElementById('verify-link').textContent='https://github.com/login/device';
+          document.getElementById('verify-link').href='https://github.com/login/device';
+          document.getElementById('claude-launch').disabled=false;
+          document.getElementById('codex-launch').disabled=false;
+          document.getElementById('grok-launch').disabled=true;
+          document.getElementById('claude-launch').classList.remove('launch-error');
+          dashboardNotice('claude-launch-feedback');
+          \(view=="token-error" ? "document.getElementById('token-input').value='example';tokenFail('invalid_token');document.getElementById('token-input').setSelectionRange(0,0);document.getElementById('token-input').blur();" : "")
+          \(view=="connected-launch-error" ? "dashboardNotice('claude-launch-feedback','Could not open Claude. Click the Claude icon to retry.',true);document.getElementById('claude-launch').classList.add('launch-error');" : "")
+          document.getElementById('visual-style')?.remove();
+          let style=document.createElement('style');style.id='visual-style';
+          style.textContent='*{transition:none!important}';
+          \(view == "hover" ? "style.textContent+='button.bridge-logo#claude-launch{border-color:var(--btn-hover-border);box-shadow:0 0 20px rgba(88,166,255,.16)}';" : "")
+          document.head.appendChild(style);
+          document.getAnimations().forEach(a=>{a.pause();a.currentTime=\(phase*1000)});
+          window.kobashiRepaintAnim();
+          const selectors=['.card','.logo','.logo svg','h1','.sub','#theme-btn','#view-idle>.btn','#token-teaser','#token-area','#token-input','#token-submit','.err','.err svg','#token-errmsg','.header-feedback','#claude-launch-feedback','.code-box','.code-box>div','.user-code','.btn-copy','.status','.acct','.user-badge','.btn-disconnect','.usage','.usage-row','.usage-label','.usage-num','.usage-num b','.track','.panel','.panel-row','.panel-label','.panel-value','.bridge-logo','.toggle','.knob','.dot','.footer','.footer a','#dx','#dx-canvas'];
+          let metrics={viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},theme:'\(theme)',view:'\(view)',phase:\(phase),elements:[]};
+          const measure=document.createElement('canvas').getContext('2d');metrics.monospace={};for(const font of ['800 32px "SF Mono",Consolas,monospace','bold 32px Menlo','800 32px monospace']){measure.font=font;metrics.monospace[font]=measure.measureText('ABCD-1234').width;}
+          for(const selector of selectors) document.querySelectorAll(selector).forEach((e,i)=>{
+            const r=e.getBoundingClientRect(),s=getComputedStyle(e);if(r.width===0||r.height===0)return;
+            metrics.elements.push({selector,index:i,x:r.x,y:r.y,width:r.width,height:r.height,text:e.innerText,
+              style:Object.fromEntries(['fontFamily','fontSize','fontWeight','lineHeight','color','backgroundColor','borderColor','borderWidth','borderRadius','boxShadow','padding','margin','opacity','transform'].map(k=>[k,s[k]]))});
+          });
+          return JSON.stringify(metrics);
+        })()
+        """
+        web.evaluateJavaScript(script) {value,error in
+            if let error {fputs("Reference JS: \(error)\n",stderr);exit(1)}
+            let filename="reference-\(view)-\(theme)"
+            try! (value as! String).write(to:self.output.appendingPathComponent(filename+".json"),atomically:true,encoding:.utf8)
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.12) {
+                let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:576);config.snapshotWidth=400
+                self.web.takeSnapshot(with:config){ image,error in
+                    guard let image,let tiff=image.tiffRepresentation,let bitmap=NSBitmapImageRep(data:tiff),let png=bitmap.representation(using:.png,properties:[:]) else {fputs("Reference snapshot: \(String(describing:error))\n",stderr);exit(1)}
+                    try! png.write(to:self.output.appendingPathComponent(filename+".png"))
+                    print(filename);self.index+=1;self.next()
+                }
+            }
+        }
+    }
+}
+let app=NSApplication.shared
+let reference=Reference()
+app.delegate=reference
+DispatchQueue.main.asyncAfter(deadline:.now()+30){fputs("Reference timed out\n",stderr);exit(1)}
+app.run()

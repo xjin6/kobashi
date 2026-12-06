@@ -11,12 +11,15 @@ class ToggleCheckDelegate: AppDelegate {
     var enabled = ["codexEnabled": true, "claudeEnabled": true, "grokEnabled": true]
     var step = 0
     let clicks = [
-        ("codex", NSPoint(x: 295, y: 40)),
-        ("codex", NSPoint(x: 168, y: 40)),
-        ("claude", NSPoint(x: 295, y: 40)),
-        ("claude", NSPoint(x: 168, y: 40)),
-        ("grok", NSPoint(x: 295, y: 33)),
-        ("grok", NSPoint(x: 168, y: 33))
+        ("codex",NSPoint(x:295,y:34),true),
+        ("codex",NSPoint(x:168,y:40),false),
+        ("codex",NSPoint(x:295,y:34),true),
+        ("claude",NSPoint(x:295,y:34),true),
+        ("claude",NSPoint(x:168,y:40),false),
+        ("claude",NSPoint(x:295,y:34),true),
+        ("grok",NSPoint(x:295,y:34),true),
+        ("grok",NSPoint(x:168,y:40),false),
+        ("grok",NSPoint(x:295,y:34),true)
     ]
 
     override func applicationDidFinishLaunching(_ notification: Notification) {
@@ -40,10 +43,10 @@ class ToggleCheckDelegate: AppDelegate {
 
     func clickNext() {
         guard step < clicks.count else {
-            print("PASS: All three bridge cards toggle off and back on through mouse events")
+            print("PASS: Only the original 44×24 switches toggle; labels and card padding do not")
             exit(0)
         }
-        let (key, point) = clicks[step]
+        let (key,point,shouldToggle)=clicks[step]
         let button = controls[key] as! NSButton
         let location = button.convert(point, to: nil)
         check(window.contentView?.hitTest(location) === button,
@@ -59,8 +62,8 @@ class ToggleCheckDelegate: AppDelegate {
         NSApp.postEvent(down, atStart: false)
         NSApp.postEvent(up, atStart: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            check(self.requests.count == count + 1 && self.requests.last == "/api/toggle-\(key)",
-                  "Clicking the \(key) card at \(point) sends exactly one toggle request")
+            check(self.requests.count==count+(shouldToggle ? 1:0) && (!shouldToggle || self.requests.last=="/api/toggle-\(key)"),
+                  shouldToggle ? "Clicking the \(key) switch sends one request":"Clicking the \(key) label sends no request")
             check(button.state == (self.enabled["\(key)Enabled"] == true ? .on : .off),
                   "The \(key) card displays the confirmed bridge state")
             self.step += 1
