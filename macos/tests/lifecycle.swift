@@ -66,6 +66,15 @@ subject.render()
 check(subject.statusPlaceholder?.isHidden == false &&
       subject.statusPlaceholder?.title == "No active bridges",
       "The status menu explains when all bridges are paused")
+subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":true,"grokEnabled":true]
+subject.startupState = .failed
+subject.backendExited = true
+subject.render()
+check(subject.statusBridgeItems.values.allSatisfy {$0.isHidden} &&
+      subject.statusPlaceholder?.title == "Bridge unavailable",
+      "A stopped bridge never leaves stale active menu rows")
+subject.startupState = .ready
+subject.backendExited = false
 subject.window.performClose(nil)
 check(!subject.window.isVisible, "The red close action hides the window")
 check(application.activationPolicy() == .regular, "Closing preserves the Dock entry")

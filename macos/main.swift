@@ -717,14 +717,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
 
     func updateStatusMenu() {
-        let connected = status["connected"] as? Bool == true
+        let connected = startupState == .ready && !backendExited && !terminating &&
+            status["connected"] as? Bool == true
         var active = false
         for (field, item) in statusBridgeItems {
             let enabled = connected && status[field] as? Bool == true
             item.isHidden = !enabled
             active = active || enabled
         }
-        statusPlaceholder?.title = startupState == .waiting ? "Checking bridges…" :
+        statusPlaceholder?.title = terminating ? "Stopping Kobashi…" :
+            startupState == .waiting ? "Checking bridges…" :
+            backendExited || startupState == .failed ? "Bridge unavailable" :
             connected ? "No active bridges" : "Not connected"
         statusPlaceholder?.isHidden = active
     }
