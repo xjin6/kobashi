@@ -396,12 +396,40 @@ func Run(parent context.Context, input io.Reader, output io.Writer, options Opti
 	write := func(v value) { outputMu.Lock(); defer outputMu.Unlock(); _ = json.NewEncoder(output).Encode(v) }
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
-	for scanner.Scan() {
-		if strings.TrimSpace(scanner.Text()) == "" {
+	lines := make(chan []byte)
+	scanErr := make(chan error, 1)
+	go func() {
+		defer close(lines)
+		for scanner.Scan() {
+			line := append([]byte(nil), scanner.Bytes()...)
+			select {
+			case lines <- line:
+			case <-ctx.Done():
+				return
+			}
+		}
+		scanErr <- scanner.Err()
+	}()
+	for {
+		var line []byte
+		select {
+		case <-ctx.Done():
+			cancel()
+			wg.Wait()
+			return nil
+		case value, ok := <-lines:
+			if !ok {
+				cancel()
+				wg.Wait()
+				return <-scanErr
+			}
+			line = value
+		}
+		if strings.TrimSpace(string(line)) == "" {
 			continue
 		}
 		var message value
-		decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
+		decoder := json.NewDecoder(bytes.NewReader(line))
 		decoder.UseNumber()
 		if decoder.Decode(&message) != nil || decoder.Decode(new(any)) != io.EOF {
 			write(rpcError(nil, -32700, "Parse error"))
@@ -468,7 +496,4 @@ func Run(parent context.Context, input io.Reader, output io.Writer, options Opti
 			write(rpcError(id, -32601, "Method not found"))
 		}
 	}
-	cancel()
-	wg.Wait()
-	return scanner.Err()
 }

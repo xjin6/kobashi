@@ -19,11 +19,11 @@ import (
 	"time"
 )
 
-func TestReleaseArchitecturePlansPublishOnlyThinDownloads(t *testing.T) {
+func TestReleaseArchitecturePlansSupportAppleSiliconAndWindows(t *testing.T) {
 	for _, tc := range []struct {
 		target, arch, name string
 		arches             []string
-	}{{"darwin", "arm64", "Kobashi-macOS-arm64.zip", []string{"arm64"}}, {"darwin", "amd64", "Kobashi-macOS-x64.zip", []string{"amd64"}}, {"windows", "", "Kobashi.exe", []string{"amd64"}}, {"windows", "amd64", "Kobashi.exe", []string{"amd64"}}} {
+	}{{"darwin", "", macZIP, []string{"arm64"}}, {"darwin", "arm64", macZIP, []string{"arm64"}}, {"windows", "", "Kobashi.exe", []string{"amd64"}}, {"windows", "amd64", "Kobashi.exe", []string{"amd64"}}} {
 		p, err := planRelease(tc.target, tc.arch)
 		if err != nil || p.Filename != tc.name || !reflect.DeepEqual(p.Architectures, tc.arches) {
 			t.Fatal(tc, p, err)
@@ -40,32 +40,30 @@ func TestReleaseArchitecturePlansPublishOnlyThinDownloads(t *testing.T) {
 			}
 		}
 	}
-	for _, tc := range [][2]string{{"darwin", "universal"}, {"darwin", "x64"}, {"darwin", "386"}, {"windows", "arm64"}, {"windows", "universal"}, {"linux", "amd64"}} {
+	for _, tc := range [][2]string{{"darwin", "amd64"}, {"darwin", "universal"}, {"darwin", "x64"}, {"darwin", "386"}, {"windows", "arm64"}, {"windows", "universal"}, {"linux", "amd64"}} {
 		if _, err := planRelease(tc[0], tc[1]); err == nil {
 			t.Fatal("unsupported target accepted", tc)
 		}
 	}
 	plans, err := releasePlans("darwin", "")
-	if err != nil || len(plans) != 2 || plans[0].Filename != macArmZIP || plans[1].Filename != macIntelZIP {
+	if err != nil || len(plans) != 1 || plans[0].Filename != macZIP || plans[0].Architecture != "arm64" {
 		t.Fatal(plans, err)
 	}
-	for _, arches := range [][]string{nil, {}, {"arm64", "amd64"}, {"arm64", "arm64"}, {"386"}, {"arm64", "amd64", "arm64"}} {
+	for _, arches := range [][]string{nil, {}, {"amd64"}, {"arm64", "amd64"}, {"arm64", "arm64"}, {"386"}} {
 		if _, err := macArchitectures(arches); err == nil {
 			t.Fatal("invalid architecture list", arches)
 		}
 	}
 }
 
-func TestSingleArchitecturePublishKeepsAllOtherPackagesAndDigests(t *testing.T) {
+func TestSingleMacPublishKeepsWindowsAndRefreshesDigests(t *testing.T) {
 	dist, scratch := t.TempDir(), t.TempDir()
 	for _, name := range releaseFiles {
 		fixture(t, dist, map[string]string{name: "old " + name})
 	}
-	for _, name := range []string{"Kobashi-macOS-arm64.zip", "Kobashi-macOS-x64.zip"} {
-		fixture(t, scratch, map[string]string{name: "new " + name})
-		if err := publishReleases(dist, map[string]string{name: filepath.Join(scratch, name)}, "", nil); err != nil {
-			t.Fatal(err)
-		}
+	fixture(t, scratch, map[string]string{macZIP: "new " + macZIP})
+	if err := publishReleases(dist, map[string]string{macZIP: filepath.Join(scratch, macZIP)}, "", nil); err != nil {
+		t.Fatal(err)
 	}
 	for _, name := range []string{"Kobashi.exe"} {
 		data, _ := os.ReadFile(filepath.Join(dist, name))
@@ -78,7 +76,7 @@ func TestSingleArchitecturePublishKeepsAllOtherPackagesAndDigests(t *testing.T) 
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 3 {
+	if len(lines) != 2 {
 		t.Fatal(string(data))
 	}
 	for _, line := range lines {
@@ -93,42 +91,34 @@ func TestSingleArchitecturePublishKeepsAllOtherPackagesAndDigests(t *testing.T) 
 func TestArchitectureProvenanceDescribesHostCoverageAndUnpackedSize(t *testing.T) {
 	source, destination := t.TempDir(), t.TempDir()
 	created := time.Date(2026, 12, 5, 17, 12, 0, 0, time.UTC)
-	for _, arch := range []string{"arm64", "amd64"} {
-		plan, err := planRelease("darwin", arch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fixture(t, destination, map[string]string{plan.Filename: "synthetic archive"})
-		if err = recordBuild(source, destination, plan, "3.0.0-beta.2", 9000000, map[string]string{"example": "synthetic"}, created); err != nil {
-			t.Fatal(err)
-		}
-		data, err := os.ReadFile(filepath.Join(source, "output", plan.provenanceName()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var value map[string]any
-		if json.Unmarshal(data, &value) != nil {
-			t.Fatal("invalid provenance")
-		}
-		if value["architecture"] != arch || value["file"] != plan.Filename || value["unpackedBytes"] != float64(9000000) || value["buildDate"] != "2026-12-06" || value["runtimeSelfTest"] != plan.canSelfTest(runtime.GOOS, runtime.GOARCH) {
-			t.Fatal(value)
-		}
-		coverage, ok := value["archSelfTest"].(map[string]any)
-		if !ok || len(coverage) != len(plan.Architectures) {
-			t.Fatal("missing per-architecture self-test coverage", value)
-		}
-		for _, architecture := range plan.Architectures {
-			if coverage[architecture] != (runtime.GOOS == "darwin" && runtime.GOARCH == architecture) {
-				t.Fatal(coverage)
-			}
-		}
+	plan, err := planRelease("darwin", "arm64")
+	if err != nil {
+		t.Fatal(err)
 	}
-	plan, _ := planRelease("darwin", "amd64")
-	if plan.canSelfTest("darwin", "arm64") || plan.canSelfTest("windows", "amd64") {
+	fixture(t, destination, map[string]string{plan.Filename: "synthetic archive"})
+	if err = recordBuild(source, destination, plan, "3.1.0", 9000000, map[string]string{"example": "synthetic"}, created); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(source, "output", plan.provenanceName()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value map[string]any
+	if json.Unmarshal(data, &value) != nil {
+		t.Fatal("invalid provenance")
+	}
+	if value["architecture"] != "arm64" || value["file"] != plan.Filename || value["unpackedBytes"] != float64(9000000) || value["buildDate"] != "2026-12-06" || value["runtimeSelfTest"] != plan.canSelfTest(runtime.GOOS, runtime.GOARCH) {
+		t.Fatal(value)
+	}
+	coverage, ok := value["archSelfTest"].(map[string]any)
+	if !ok || len(coverage) != 1 || coverage["arm64"] != (runtime.GOOS == "darwin" && runtime.GOARCH == "arm64") {
+		t.Fatal("missing Apple Silicon self-test coverage", value)
+	}
+	if !plan.canSelfTest("darwin", "arm64") || plan.canSelfTest("darwin", "amd64") || plan.canSelfTest("windows", "amd64") {
 		t.Fatal("cross-architecture self-test advertised")
 	}
-	flags := nativeLinkerFlags("3.0.0-beta.2", buildDateStamp(created), true)
-	for _, field := range []string{"main.Version=3.0.0-beta.2", "main.BuildDate=2026-12-06", "-H=windowsgui"} {
+	flags := nativeLinkerFlags("3.1.0", buildDateStamp(created), true)
+	for _, field := range []string{"main.Version=3.1.0", "main.BuildDate=2026-12-06", "-H=windowsgui"} {
 		if !strings.Contains(flags, field) {
 			t.Fatal(flags)
 		}

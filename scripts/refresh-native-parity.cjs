@@ -6,8 +6,8 @@ const { once } = require('node:events');
 const { createHash } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const modules = ['codex-config', 'codex-model-catalog', 'codex-request-compat'];
-const methods = Object.assign({}, ...modules.map(name => require('../lib/' + name)));
-const { createResponsesSseNormalizer } = require('../lib/responses-sse-normalizer');
+const methods = Object.assign({}, ...modules.map(name => require('../legacy/lib/' + name)));
+const { createResponsesSseNormalizer } = require('../legacy/lib/responses-sse-normalizer');
 function revive(v) {
   if (v && v.type === 'Buffer' && Array.isArray(v.data)) return Buffer.from(v.data);
   if (Array.isArray(v)) return v.map(revive);
@@ -36,7 +36,7 @@ async function main() {
   const sources = [...modules, 'responses-sse-normalizer', 'codex-service-tier', 'codex-image-mcp'];
   const metadata = { baseline: 'v2.4.3', sourceCommit: '52b60cc', cases: fixtures.length,
     sources: Object.fromEntries(sources.map(name => {
-      const file = 'lib/' + name + '.js';
+      const file = 'legacy/lib/' + name + '.js';
       return [file, createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')];
     })) };
   fs.writeFileSync(path.join(root, 'internal/bridge/testdata/parity-source.json'), JSON.stringify(metadata, null, 2) + '\n');

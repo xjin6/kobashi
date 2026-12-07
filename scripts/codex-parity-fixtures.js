@@ -1,8 +1,8 @@
 // Development-only oracle: the retained v2.4.3 JS supplies expected outputs.
 // No Node runtime or JavaScript is included in the native application.
-const catalog = require('../lib/codex-model-catalog');
-const {resolveCodexServiceTier} = require('../lib/codex-service-tier');
-const {retryCodexRequest} = require('../lib/codex-request-compat');
+const catalog = require('../legacy/lib/codex-model-catalog');
+const {resolveCodexServiceTier} = require('../legacy/lib/codex-service-tier');
+const {retryCodexRequest} = require('../legacy/lib/codex-request-compat');
 const cases = [];
 const copy = value => JSON.parse(JSON.stringify(value));
 function add(operation, args, run) {

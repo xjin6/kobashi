@@ -1,4 +1,5 @@
-// Development-only v2.4.3 reference renderer. This file is not linked into the app.
+// Development-only v2.4.3 reference renderer with the fourth native bridge
+// composed from the retained card style. The historical HTML stays unchanged.
 // All network APIs are replaced before page scripts run; no real bridge is used.
 import Cocoa
 import WebKit
@@ -11,6 +12,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     let phase = Double(CommandLine.arguments[3]) ?? 1.25
     var fixtures: [(String,String)] = []
     var index = 0
+    var antigravityImage = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -25,13 +27,16 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           window.cancelAnimationFrame = () => {};
           navigator.sendBeacon = () => true;
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        web = WKWebView(frame: NSRect(x:0,y:0,width:400,height:576),configuration:config)
+        web = WKWebView(frame: NSRect(x:0,y:0,width:400,height:656),configuration:config)
         web.navigationDelegate = self
-        window = NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:576),styleMask:[.titled],backing:.buffered,defer:false)
+        window = NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:656),styleMask:[.titled],backing:.buffered,defer:false)
         window.title="Kobashi Visual Reference — isolated"
         window.contentView=web
         window.orderFront(nil)
         var html = try! String(contentsOf: source.appendingPathComponent("ui.html"),encoding:.utf8)
+        html = html.replacingOccurrences(of:"--dashboard-height:576px",with:"--dashboard-height:656px")
+        html = html.replacingOccurrences(of:"Route Claude Code, Codex and Grok Build<br>through your GitHub Copilot subscription",with:"Connect your AI apps through<br>your GitHub Copilot subscription")
+        antigravityImage = "data:image/png;base64," + (try! Data(contentsOf:source.appendingPathComponent("antigravity.png"))).base64EncodedString()
         let png = try! Data(contentsOf: source.appendingPathComponent("codex.png"))
         html = html.replacingOccurrences(of:"/codex-logo.png",with:"data:image/png;base64,"+png.base64EncodedString())
         html = html.replacingOccurrences(of:"var P=4,D=3,W=0,H=0,t=0,",with:"var P=4,D=3,W=0,H=0,t=\(phase),")
@@ -58,6 +63,15 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           document.getElementById('claude-launch').disabled=false;
           document.getElementById('codex-launch').disabled=false;
           document.getElementById('grok-launch').disabled=true;
+          document.getElementById('antigravity-panel')?.remove();
+          const extra=document.getElementById('grok-launch').closest('.panel').cloneNode(true);
+          extra.id='antigravity-panel';
+          extra.querySelectorAll('[id]').forEach(e=>{e.id=e.id.replace('grok','antigravity');e.removeAttribute('onclick');});
+          extra.querySelector('.panel-label').textContent='Antigravity Bridge';
+          extra.querySelector('.panel-value').textContent='Paused';
+          const launcher=extra.querySelector('.bridge-logo');launcher.disabled=false;
+          launcher.innerHTML='<img src="\(antigravityImage)" style="width:20px;height:20px" alt="Antigravity">';
+          document.getElementById('view-connected').appendChild(extra);
           document.getElementById('claude-launch').classList.remove('launch-error');
           dashboardNotice('claude-launch-feedback');
           \(view=="token-error" ? "document.getElementById('token-input').value='example';tokenFail('invalid_token');document.getElementById('token-input').setSelectionRange(0,0);document.getElementById('token-input').blur();" : "")
@@ -85,7 +99,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             let filename="reference-\(view)-\(theme)"
             try! (value as! String).write(to:self.output.appendingPathComponent(filename+".json"),atomically:true,encoding:.utf8)
             DispatchQueue.main.asyncAfter(deadline:.now()+0.12) {
-                let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:576);config.snapshotWidth=400
+                let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:656);config.snapshotWidth=400
                 self.web.takeSnapshot(with:config){ image,error in
                     guard let image,let tiff=image.tiffRepresentation,let bitmap=NSBitmapImageRep(data:tiff),let png=bitmap.representation(using:.png,properties:[:]) else {fputs("Reference snapshot: \(String(describing:error))\n",stderr);exit(1)}
                     try! png.write(to:self.output.appendingPathComponent(filename+".png"))

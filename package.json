@@ -1,7 +1,7 @@
 {
   "name": "kobashi",
-  "version": "3.0.0",
-  "description": "Route Claude Code, OpenAI Codex and Grok Build through your GitHub Copilot subscription",
+  "version": "3.1.0",
+  "description": "Route Claude Code, OpenAI Codex, Grok Build and Antigravity through your GitHub Copilot subscription",
   "scripts": {
     "test": "go test ./...",
     "test:mac": "go run ./cmd/build -test-mac",

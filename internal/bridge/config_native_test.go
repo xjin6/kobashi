@@ -15,7 +15,7 @@ func TestImageMCPConfigOwnership(t *testing.T) {
 	command := `C:\Program Files\Kobashi\Kobashi.exe`
 	args := []string{"--image-mcp", "quoted value"}
 	live := injectConfigOptions(base, 18921, "/catalog", true, command, args)
-	if !strings.Contains(live, `command = "C:\\Program Files\\Kobashi\\Kobashi.exe"`) || !managedConfig(live) {
+	if !strings.Contains(live, `command = "C:\\Program Files\\Kobashi\\Kobashi.exe"`) || !strings.Contains(live, `KOBASHI_IMAGE_OWNER = "v1"`) || !managedConfig(live) {
 		t.Fatal(live)
 	}
 	if again := injectConfigOptions(live, 18921, "/catalog", true, command, args); again != live {
@@ -31,6 +31,29 @@ func TestImageMCPConfigOwnership(t *testing.T) {
 		out := injectConfigOptions(user, 18921, "", true, command, args)
 		if strings.Contains(out, imageMCPMarker) || !strings.Contains(out, user) {
 			t.Fatal("user MCP overwritten", out)
+		}
+	}
+	legacy := `[mcp_servers.kobashi_image]
+command = 'C:\Users\example\Kobashi.exe'
+args = ["--image-mcp"]
+startup_timeout_sec = 15.0
+tool_timeout_sec = 660.0
+`
+	migrated := injectConfigOptions(legacy, 18921, "", true, command, []string{"--image-mcp", "--bridge-pid", "42"})
+	if strings.Count(migrated, "[mcp_servers.kobashi_image]") != 1 || !strings.Contains(migrated, imageMCPMarker) || !strings.Contains(migrated, `"--bridge-pid"`) {
+		t.Fatal("legacy managed image MCP was not upgraded", migrated)
+	}
+	if restored := restoreConfig(migrated, "", ""); strings.Contains(restored, "kobashi_image") {
+		t.Fatal("upgraded image MCP was not restored", restored)
+	}
+	for _, changed := range []string{
+		strings.Replace(legacy, `args = ["--image-mcp"]`, `args = ["--image-mcp", "user"]`, 1),
+		strings.Replace(legacy, "tool_timeout_sec = 660.0", "tool_timeout_sec = 600.0", 1),
+		strings.Replace(legacy, "Kobashi.exe", "Other.exe", 1),
+	} {
+		out := injectConfigOptions(changed, 18921, "", true, command, []string{"--image-mcp", "--bridge-pid", "42"})
+		if strings.Contains(out, imageMCPMarker) || !strings.Contains(out, changed) {
+			t.Fatal("similar user image MCP was claimed", out)
 		}
 	}
 }
@@ -108,6 +131,9 @@ func TestOfflineFirstLaunchKeepsManagedRouteReadyForNextClient(t *testing.T) {
 	}
 	if !strings.Contains(string(live), `model_provider = "kobashi"`) || !strings.Contains(string(live), "mcp_servers.kobashi_image") {
 		t.Fatal(string(live))
+	}
+	if !strings.Contains(string(live), `"--bridge-pid"`) || !strings.Contains(string(live), `KOBASHI_IMAGE_OWNER = "v1"`) {
+		t.Fatal("image helper is not bound to this bridge instance", string(live))
 	}
 	catalog, err := os.ReadFile(a.path("codex-model-catalog.json"))
 	if err != nil || !strings.Contains(string(catalog), "kobashi-no-available-models") {

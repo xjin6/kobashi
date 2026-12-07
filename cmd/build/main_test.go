@@ -42,8 +42,8 @@ func fixture(t *testing.T, root string, files map[string]string) {
 
 func TestPublishPreservesOtherPlatformAndUpdatesDigests(t *testing.T) {
 	dist, scratch := t.TempDir(), t.TempDir()
-	fixture(t, dist, map[string]string{macArmZIP: "old mac", "Kobashi.exe": "old windows"})
-	for _, name := range []string{macArmZIP, "Kobashi.exe"} {
+	fixture(t, dist, map[string]string{macZIP: "old mac", "Kobashi.exe": "old windows"})
+	for _, name := range []string{macZIP, "Kobashi.exe"} {
 		fixture(t, scratch, map[string]string{name: "native " + name})
 		if err := publishReleases(dist, map[string]string{name: filepath.Join(scratch, name)}, "", nil); err != nil {
 			t.Fatal(err)
@@ -79,19 +79,19 @@ func TestPublishPreservesOtherPlatformAndUpdatesDigests(t *testing.T) {
 
 func TestFailedPublishPreservesPreviousPackage(t *testing.T) {
 	dist, scratch := t.TempDir(), t.TempDir()
-	fixture(t, dist, map[string]string{macArmZIP: "previous"})
-	if err := publishReleases(dist, map[string]string{macArmZIP: filepath.Join(scratch, "missing.zip")}, "", nil); err == nil {
+	fixture(t, dist, map[string]string{macZIP: "previous"})
+	if err := publishReleases(dist, map[string]string{macZIP: filepath.Join(scratch, "missing.zip")}, "", nil); err == nil {
 		t.Fatal("missing release accepted")
 	}
-	fixture(t, scratch, map[string]string{macArmZIP: ""})
-	if err := publishReleases(dist, map[string]string{macArmZIP: filepath.Join(scratch, macArmZIP)}, "", nil); err == nil {
+	fixture(t, scratch, map[string]string{macZIP: ""})
+	if err := publishReleases(dist, map[string]string{macZIP: filepath.Join(scratch, macZIP)}, "", nil); err == nil {
 		t.Fatal("empty release accepted")
 	}
 	fixture(t, scratch, map[string]string{"Kobashi.app/Contents/Info.plist": "test"})
 	if err := publishReleases(dist, map[string]string{"Kobashi.app": filepath.Join(scratch, "Kobashi.app")}, "", nil); err == nil {
 		t.Fatal("intermediate bundle accepted")
 	}
-	data, err := os.ReadFile(filepath.Join(dist, macArmZIP))
+	data, err := os.ReadFile(filepath.Join(dist, macZIP))
 	if err != nil || string(data) != "previous" {
 		t.Fatal("previous release was damaged", err)
 	}

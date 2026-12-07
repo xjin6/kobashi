@@ -9,5 +9,7 @@
   "grok_other_profile_running": "Grok is open with a different or unconfirmed profile. Quit Grok, then click its icon here again.",
   "no_grok_models": "This Copilot account has no available Grok models. Check model access in GitHub Copilot.",
   "profile_conflict": "An existing Grok profile needs review. Back up and check the managed Grok profile before trying again.",
-  "profile_unavailable": "Could not prepare the Grok profile. Check that Kobashi's data directory is writable, then try again."
+  "profile_unavailable": "Could not prepare the Grok profile. Check that Kobashi's data directory is writable, then try again.",
+  "antigravity_config_unavailable": "Could not prepare Antigravity's gateway. Check model access and its configuration, then try again.",
+  "antigravity_restart_required": "Quit and reopen the Kobashi Antigravity profile to refresh its models. Your personal Antigravity window is separate."
 }

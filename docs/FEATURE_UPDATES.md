@@ -4,31 +4,29 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-07**。版本字段为正式版 **3.0.0**，原生源码以
-已发布 **v2.4.3** 的行为为迁移基准。v3.0.0 构建与发布状态见最新记录。这里的
+基线核对日期：**2026-12-07**。源码版本为 **3.1.0 release target**，最新公开正式版
+仍为 **3.0.0**，直到 tag build 完成；原生迁移以已发布 **v2.4.3** 的行为为基准。
+各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
 本文没有检查 TokenX 当前源码，因此不预设它缺少哪些能力。
 
-## 每次更新的维护规则
+## 维护约定入口
 
-每次新增功能、修复用户可见问题、调整兼容性、UI/尺寸/交互或打包与生命周期行为，
-都要在同一次改动中维护本文：新增日期记录，并同步修改受影响的基线条目。
-保留既有记录及能力编号；删除或替代的行为也要明确注明。
-
-每条更新至少包含：**能力编号、问题/触发条件、更新后的行为、实现入口、实际验证、
-限制/生效条件、TokenX 对齐要点**。版本、打包、发布状态分别记录，不把测试文件的
-存在写成“本次测试已通过”。纯文档整理可以补充已有条目，无须制造功能更新。
-此约定同时写入 [AGENTS.md](AGENTS.md) 和 [CLAUDE.md](CLAUDE.md)。
+项目规则、双目标同步要求及本文的维护要求统一见 [AGENTS.md](../AGENTS.md)。
+本文保留能力基线、稳定 KB 编号、验证证据与更新历史，不再独立维护一套工作规则。
+仓库只保留 `AGENTS.md` 这一份规则入口。
 
 ## 当前能力基线
 
 **原生迁移分支说明（2026-12-06）：** 下列能力已有共享 Go 核心与 Cocoa/Win32
-实现。原有 JS 和 Node 测试保留作 v2.4.3 行为对照，不进入原生安装包；条目里的
+实现。原有 JS 和 Node 测试归档在 `legacy/` 作 v2.4.3 行为对照，不进入原生安装包；条目里的
 旧 JS 链接是参考入口，实际原生入口见下表。旧 PR 的功能范围没有被当作当前基线。
 Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 macOS 原生窗口测试
-已通过；Windows 仅完成交叉编译与 PE 检查，本机 GUI/系统集成尚未验收。
-迁移设计与验证边界见 [docs/NATIVE_MIGRATION.md](docs/NATIVE_MIGRATION.md)。
+的历史验证见各条记录。v3.0.0 正式 Windows 包当时仅完成交叉编译与 PE 检查；
+2026-12-07 的 Windows 修复补做本机 Go race、隔离原生绘制/窗口/托盘检查及合成
+状态交互验证，仍不表示真实账号/客户端全链路已在 Windows 验收。
+迁移设计与验证边界见 [docs/NATIVE_MIGRATION.md](NATIVE_MIGRATION.md)。
 
 | 能力 | 本分支原生实现入口 |
 | --- | --- |
@@ -41,6 +39,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 | KB-009 | `macos/main.swift`、`internal/desktop/windows.go`、`appearance_windows.go`、`assets/native-messages.json` |
 | KB-010 | `cmd/build`、`cmd/kobashi`、`macos/tests`、`internal/desktop` |
 | KB-012 | `internal/bridge/images.go`、`internal/imagemcp`、`config.go`、`models.go` |
+| KB-014 | `internal/bridge/antigravity_{catalog,config,input,openai,output,gateway,launch}.go`、两套原生 UI |
 
 ### KB-001 · GitHub 登录、额度与代理连接
 
@@ -48,8 +47,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Copilot token；面板显示从服务取得的实际额度信息，而非用本地请求数估算。
 - 识别系统 HTTP/HTTPS/SOCKS5 代理；直连失败时可发现常用本地代理端口。代理设置
   作用于 Kobashi 自己的上游请求，不改系统全局配置；本地桥接请求保持直连。
-- **实现：** [index.js](index.js) 的登录、`ensureCopilotToken`、`getCopilotUsage`
-  及上游连接逻辑；[assets/ui.html](assets/ui.html) 的账户及额度面板。
+- **实现：** [legacy/index.js](../legacy/index.js) 的登录、`ensureCopilotToken`、`getCopilotUsage`
+  及上游连接逻辑；[assets/ui.html](../assets/ui.html) 的账户及额度面板。
 - **TokenX 对齐：** 核对登录恢复、失效 token 的有限重试、真实额度来源、系统代理和
   loopback 例外；不要复制凭证、账户信息或过时的计费倍率假设。
 
@@ -63,12 +62,12 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Ultra 由原生 Codex 元数据和上游推理力度共同确认，不能仅根据模型名称虚构。
 - **生效条件：** Codex 原生 picker 在进程启动时读取目录。后台生成的新目录供下次
   完整启动采用；`/v1/models` 可先反映验证结果。Kobashi 不自动重启客户端。
-- **实现：** [lib/codex-model-catalog.js](lib/codex-model-catalog.js)、
-  [lib/codex-model-capabilities.js](lib/codex-model-capabilities.js)、
-  [lib/codex-model-probe.js](lib/codex-model-probe.js)、
-  [lib/codex-client-lifecycle.js](lib/codex-client-lifecycle.js)。
-- **验证入口：** `test/codex-model-*.test.js`、`test/codex-catalog-startup.test.js`、
-  `test/codex-native-picker.test.js`。TokenX 需同时对齐目录、验证、缓存和刷新时机。
+- **实现：** [legacy/lib/codex-model-catalog.js](../legacy/lib/codex-model-catalog.js)、
+  [legacy/lib/codex-model-capabilities.js](../legacy/lib/codex-model-capabilities.js)、
+  [legacy/lib/codex-model-probe.js](../legacy/lib/codex-model-probe.js)、
+  [legacy/lib/codex-client-lifecycle.js](../legacy/lib/codex-client-lifecycle.js)。
+- **验证入口：** `legacy/test/codex-model-*.test.js`、`legacy/test/codex-catalog-startup.test.js`、
+  `legacy/test/codex-native-picker.test.js`。TokenX 需同时对齐目录、验证、缓存和刷新时机。
 
 ### KB-003 · Codex 协议适配与流式稳定性
 
@@ -77,10 +76,10 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - 对 Responses SSE 的工具调用标识进行一致性处理；中断的上游流会结束/关闭本地
   连接，避免客户端无限等待。历史 agent 密文解密失败仅触发有明确错误证据的降级，
   本地原始会话不被改写。
-- **实现：** [lib/codex-request-compat.js](lib/codex-request-compat.js)、
-  [lib/responses-sse-normalizer.js](lib/responses-sse-normalizer.js)、[index.js](index.js)。
-- **验证入口：** `test/codex-request-compat.test.js`、`test/codex-proxy.test.js`、
-  `test/responses-sse-normalizer.test.js`。TokenX 需核对错误匹配边界及重试次数，
+- **实现：** [legacy/lib/codex-request-compat.js](../legacy/lib/codex-request-compat.js)、
+  [legacy/lib/responses-sse-normalizer.js](../legacy/lib/responses-sse-normalizer.js)、[legacy/index.js](../legacy/index.js)。
+- **验证入口：** `legacy/test/codex-request-compat.test.js`、`legacy/test/codex-proxy.test.js`、
+  `legacy/test/responses-sse-normalizer.test.js`。TokenX 需核对错误匹配边界及重试次数，
   避免把任意 400 错误都当认证失败重发。
 
 ### KB-004 · 原生 ChatGPT 登录与配置恢复
@@ -91,10 +90,10 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   禁用或退出后恢复之前的 provider。GitHub 上游请求不携带客户端的 ChatGPT 凭证。
 - **范围：** Remote 仍由官方客户端及其账户权限提供。Kobashi 不授予 Remote 权限，
   不需要旧的独立 shared-daemon/Python adapter。
-- **实现：** [lib/codex-config.js](lib/codex-config.js)、
-  [lib/codex-native-auth.js](lib/codex-native-auth.js)、[index.js](index.js)。
-- **验证入口：** `test/codex-native-auth-migration.test.js`、
-  `test/codex-native-config-lifecycle.test.js`、`test/codex-config.test.js`。
+- **实现：** [legacy/lib/codex-config.js](../legacy/lib/codex-config.js)、
+  [legacy/lib/codex-native-auth.js](../legacy/lib/codex-native-auth.js)、[legacy/index.js](../legacy/index.js)。
+- **验证入口：** `legacy/test/codex-native-auth-migration.test.js`、
+  `legacy/test/codex-native-config-lifecycle.test.js`、`legacy/test/codex-config.test.js`。
   TokenX 需对齐字段所有权及恢复行为，不能只复制启动配置。
 
 ### KB-005 · Claude Code / Claude Desktop 桥接与推理力度
@@ -116,13 +115,13 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - Desktop 发现接口同时返回 `supports_1m` 及已知的真实 `max_input_tokens`。输入预算与
   总上下文分别处理。对恰好 200K 且最高为 Low/Medium/High 的合适模型使用匹配的 200K 模板。
   CCD 的网关 profile 无法表达任意精确总窗口，部分模型的界面数字与实际 Copilot 限额可能不同。
-- **实现：** [lib/claude-gateway.js](lib/claude-gateway.js)、
-  [lib/claude-routes.js](lib/claude-routes.js)、[lib/claude-input.js](lib/claude-input.js)、
-  [lib/claude-output.js](lib/claude-output.js)、[lib/claude-effort.js](lib/claude-effort.js)、
-  [lib/claude-desktop-config.js](lib/claude-desktop-config.js)。
-- **验证入口：** `test/claude-gateway.test.js`、`test/claude-input.test.js`、
-  `test/claude-output.test.js`、`test/claude-effort*.test.js`、
-  `test/claude-desktop-config.test.js`。TokenX 应对齐完整交互及恢复流程。
+- **实现：** [legacy/lib/claude-gateway.js](../legacy/lib/claude-gateway.js)、
+  [legacy/lib/claude-routes.js](../legacy/lib/claude-routes.js)、[legacy/lib/claude-input.js](../legacy/lib/claude-input.js)、
+  [legacy/lib/claude-output.js](../legacy/lib/claude-output.js)、[legacy/lib/claude-effort.js](../legacy/lib/claude-effort.js)、
+  [legacy/lib/claude-desktop-config.js](../legacy/lib/claude-desktop-config.js)。
+- **验证入口：** `legacy/test/claude-gateway.test.js`、`legacy/test/claude-input.test.js`、
+  `legacy/test/claude-output.test.js`、`legacy/test/claude-effort*.test.js`、
+  `legacy/test/claude-desktop-config.test.js`。TokenX 应对齐完整交互及恢复流程。
 
 ### KB-006 · Claude Code WebSearch
 
@@ -130,10 +129,10 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Copilot 托管搜索，并把来源链接转换回原生工具结果。
 - 所选模型不能直接完成搜索时，只把搜索问题及约束交给同账号符合要求的 Responses
   模型；主对话继续使用用户所选模型。搜索消耗 Copilot 用量。
-- **实现：** [lib/claude-web-search.js](lib/claude-web-search.js)、
-  [lib/claude-web-search-result.js](lib/claude-web-search-result.js)。
-- **验证入口：** `test/claude-web-search-gateway.test.js`、
-  `test/claude-web-search-result.test.js`。TokenX 需对齐引用、搜索限制和主对话路由。
+- **实现：** [legacy/lib/claude-web-search.js](../legacy/lib/claude-web-search.js)、
+  [legacy/lib/claude-web-search-result.js](../legacy/lib/claude-web-search-result.js)。
+- **验证入口：** `legacy/test/claude-web-search-gateway.test.js`、
+  `legacy/test/claude-web-search-result.test.js`。TokenX 需对齐引用、搜索限制和主对话路由。
 
 ### KB-007 · Grok Bridge 与独立桌面 profile
 
@@ -146,7 +145,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   仍使用 Grok 自己的连接。桌面 profile 启动流程目前以 macOS 为已实现平台。
 - 原生开发入口提供 `--grok-only` 和 `--grok-prepare`，分别运行独立网关与准备受管
   profile；旧 Node 开发脚本留作参考，旧 `grok:desktop` npm 入口被原生准备命令和
-  UI 启动动作替代。独立网关只读取桌面持有的 session/revision，不取得 Codex/Claude
+  UI 启动动作替代。独立网关只读取桌面持有的 session/revision，不取得 Codex/Claude/Antigravity
   配置所有权；账号或持久 revision 变化会取消旧请求。
 - 原生升级会识别正式 v2.4.3 创建的精确 dashboard 地址
   http://127.0.0.1:18922/grok/v1，并只在完整受管 section 身份同时匹配时迁移到
@@ -162,28 +161,35 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   desktop_launch_test.go 与 session_context_test.go。TokenX 需同时对齐开关持久化、
   网关鉴权、原生 composer 选项、profile 隔离及窗口复用。
 
-### KB-008 · 三个桌面启动图标
+### KB-008 · 四个桌面启动图标
 
 - **状态：源码已具备；v2.4.0 更新包含此能力。** 保持原有 32×32 图标块，点击
   Claude/Codex/Grok 图标打开或前置相应桌面应用；桥接开关与启动动作独立。
-- Claude/Codex 桌面启动支持 macOS 和 Windows；Grok 的受管理 profile 启动见 KB-007。
+  3.1.0 新增同规格 Antigravity 图标，允许在 Bridge 关闭时打开原生登录客户端。
+- Claude/Codex/Antigravity 桌面启动支持 macOS 和 Windows；Grok 的受管理 profile 启动见 KB-007。
   Codex 的 macOS 启动可为该应用传递当前系统代理环境，Windows 支持 Store 应用身份
   和独立安装。重复点击合并正在进行的启动，不以 CLI 代替 Desktop。
 - 启动失败通过图标简短提示展示，不新增配置面板；本地启动 API 限定 loopback、
   同源 POST 和空请求，不接受任意可执行路径或命令。
-- **实现：** `lib/*-desktop-launcher.js`、[lib/codex-windows-launcher.js](lib/codex-windows-launcher.js)、
-  [lib/desktop-open-handler.js](lib/desktop-open-handler.js)、[assets/ui.html](assets/ui.html)。
-- **验证入口：** `test/*-desktop-launcher.test.js`、`test/codex-windows-launcher.test.js`、
-  `test/codex-launch-ui.test.js`。TokenX 需核对应用识别、已有窗口和失败提示。
+- **实现：** `legacy/lib/*-desktop-launcher.js`、[legacy/lib/codex-windows-launcher.js](../legacy/lib/codex-windows-launcher.js)、
+  [legacy/lib/desktop-open-handler.js](../legacy/lib/desktop-open-handler.js)、[assets/ui.html](../assets/ui.html)。
+- **验证入口：** `legacy/test/*-desktop-launcher.test.js`、`legacy/test/codex-windows-launcher.test.js`、
+  `legacy/test/codex-launch-ui.test.js`。TokenX 需核对应用识别、已有窗口和失败提示。
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：原生源码已具备。** 面板目标仍为 **400×576**；macOS 使用 Cocoa 控件，
+- **状态：3.1.0 release target 已实现，tag 发布待完成。** 四模块面板为 **400×656**，替代三模块时的
+  **400×576**；macOS 使用 Cocoa 控件，
   Windows 使用 Win32/GDI。**原生包替代原有 WebKit/浏览器界面，不再提供浏览器
   fallback。** Windows 保持正常 DPI 下逻辑尺寸；工作区不足时缩放画布，确保
   控件可访问。两边分别实现相同设计，并在同次 UI 变更中同步维护。
-- 登录、已连接视图共享布局；三条 Bridge 卡片、账户额度、主题切换和底部动画共同
+- 登录、已连接视图共享布局；四条 Bridge 卡片、账户额度、主题切换和底部动画共同
   适配该尺寸。支持系统明暗主题跟随及手动切换。
+- **Windows 3.1.0 修复：** 空反馈控件不再覆盖两行路由说明；说明与登录
+  提示高度按实际 Segoe UI/DPI 测量。保留原生按钮与 checkbox 语义，将其状态消息的
+  同步默认绘制延迟到统一的自绘路径，避免主题切换时泄露按钮内部文字。两套背景与
+  实际 DPI 尺寸的图标缓存复用；主题立即显示并异步保存，失败回滚，不再显示 Working
+  或禁用其他控件。无变化状态轮询不重画整窗。
 - macOS 使用系统 About panel，但传入完整 Kobashi 语义版本并清空重复的 build 版本行；
   只有运行 core 与 bundle 版本确实不同时，才单列 `Core <version>`。
 - **beta.2 校准：** 以原 HTML 的 WebKit DOM/截图为基准，恢复背景合成、93/88
@@ -195,10 +201,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   不触发；原生版本用各自绘图实现相应反馈，字体与系统焦点环可能有平台差异。
   旧 Web UI 的过渡为 0.2 秒。**2026-11-27 的提交明确是对齐 TokenX 的既有光效**，
   不能据此认定 TokenX 还缺少它。
-- **实现：** [assets/ui.html](assets/ui.html)、[macos/main.swift](macos/main.swift)、
-  [lib/windows-dashboard.js](lib/windows-dashboard.js)。
-- **验证入口：** `test/windows-dashboard.test.js`、`test/grok-ui.test.js`；外观仍需在
-  明/暗主题、原生窗口及浏览器 fallback 中检查。TokenX 对齐时核对最终尺寸和互动，
+- **实现：** [assets/ui.html](../assets/ui.html)、[macos/main.swift](../macos/main.swift)、
+  [legacy/lib/windows-dashboard.js](../legacy/lib/windows-dashboard.js)。
+- **验证入口：** 原生 `internal/desktop/*_windows_test.go`、`macos/tests/visual-check.cjs`；
+  `legacy/test/windows-dashboard.test.js`、`legacy/test/grok-ui.test.js` 为历史对照，不再验收浏览器 fallback。
+  外观需在明/暗主题、实际 DPI 与原生窗口中检查。TokenX 对齐时核对最终尺寸和互动，
   不只比较单个 CSS 值。
 
 ### KB-010 · 窗口生命周期与可移植打包
@@ -208,23 +215,31 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - 原生 macOS 的 Swift 父进程通过自己的 stdin pipe 结束 Go 子进程；父进程异常
   退出的 EOF 同样触发清理。Windows 单一 Go/Win32 EXE 支持系统托盘恢复与退出。
   动画在隐藏、最小化、桥接全暂停或减少动画设置下停止。没有默认开启开机启动。
-- macOS Apple Silicon/Intel 打包为 ZIP，解压后复验三个可执行文件权限、架构及完整
+- **3.1 beta.3 修复：** Codex 启动的 `--image-mcp` 辅助进程现在携带所属 Kobashi
+  bridge PID，并在 owner 退出后取消在途请求、从阻塞 stdin 读取中返回并自行结束。
+  MCP 配置增加不会被 TOML 格式化丢弃的语义 ownership 字段；精确识别并升级
+  v2.4.3 的 markerless command/args/timeout 形状，相似用户表仍保留。历史已运行的
+  无 owner 参数 helper 需要完整重开 Codex 一次才能换成新生命周期。
+- **Windows 3.1.0 图标修复：** 任务栏、标题栏和托盘按实际系统 DPI 分别
+  取得原生图标，替代统一放大/缩小同一张 32px 图。Windows 的圆角白底图标使用完整
+  系统图标槽位、原品牌 SVG 比例和抗锯齿边缘；EXE 内嵌 16～256px 共 11 档资源，
+  与运行时使用同一生成器。macOS Dock 素材和构图不变。
+- macOS Apple Silicon 打包为 ZIP，解压后复验两个可执行文件权限、架构及完整
   bundle 签名；Windows 生成单一 EXE，图标/版本/manifest 资源原生链接。构建入口
   已从 Node/pkg 改为 `cmd/build`，仅携带 Go/Swift 和资源；不包含 Node/V8、HTML UI。
   Windows 本机构建会执行 `--self-test`，跨平台构建只验证 x64 GUI PE、Go 程序身份
   及资源；两者均保存源码快照，源码途中变化则拒绝发布该构建。
-- **当前打包选项：** 默认 macOS 构建分别生成 `Kobashi-macOS-arm64.zip` 与
-  `Kobashi-macOS-x64.zip`（一个 core、thin launcher），不再生成 Universal 包。
-  仅去掉另一 CPU 的机器码，不裁剪功能。每个产物独立记录 architecture、
-  下载 bytes、unpackedBytes、buildDate 和逐架构 archSelfTest；非本机架构不冒充已
-  执行验证。Dock 图标恢复原纵横比和光学偏移，并显式使用 sRGB。
-- **兼容变化：** Go 1.26 工具链的最低 macOS 为 **12.0**，替代旧 Swift wrapper
-  10.15（Intel）/11（Apple Silicon）目标；继续提供 Intel/Apple Silicon。Windows
-  仍为 10/11 x64。旧 macOS 可继续使用已发布 v2.4.3，不能宣称原生包仍支持旧目标。
+- **当前打包选项：** macOS 构建只生成 Apple Silicon 的 `Kobashi-macOS.zip`；
+  Windows 生成 `Kobashi.exe`。3.0.0 是最后一个 Intel-compatible release。
+  每个产物独立记录 architecture、下载 bytes、unpackedBytes、buildDate 和
+  archSelfTest。Dock 图标恢复原纵横比和光学偏移，并显式使用 sRGB。
+- **兼容变化：** Go 1.26 工具链的最低 macOS 为 **12.0**，仅支持 Apple Silicon。
+  Windows 仍为 10/11 x64。Intel Mac 可继续使用 3.0.0；旧 macOS 可使用已发布
+  v2.4.3，不能宣称 3.1.0 原生包仍支持旧目标。
 - 所有编译、版本标记、临时 bundle 均在 checkout/OneDrive 以外的临时目录完成。
   成功后才把最终包及校验和写回 `dist`，失败保留旧包；版本取自 `package.json`。
-- **实现：** [cmd/build/main.go](cmd/build/main.go)、[cmd/build/verify.go](cmd/build/verify.go)、
-  [macos/main.swift](macos/main.swift)、[cmd/kobashi/main.go](cmd/kobashi/main.go)。
+- **实现：** [cmd/build/main.go](../cmd/build/main.go)、[cmd/build/verify.go](../cmd/build/verify.go)、
+  [macos/main.swift](../macos/main.swift)、[cmd/kobashi/main.go](../cmd/kobashi/main.go)。
   旧 shell 构建命令转调 Go；保留的 Node build helpers 是历史参考，不是当前构建链。
 - **验证入口：** `go test -race ./...`、`go run ./cmd/build -test-mac`、`internal/desktop`。
   原生检查使用隔离测试应用；不得终止用户正在使用的 Kobashi 来做验证。
@@ -260,10 +275,10 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **生效条件：** 使用包含该实现的新 Kobashi 程序，并按 KB-002 的启动/目录刷新
   流程读取新 picker。Fast 倍率、计费和底层加速机制没有在本次实现中作保证；
   Daybreak Blue 不属于本次范围。
-- **实现：** [lib/codex-service-tier.js](lib/codex-service-tier.js)、
-  [lib/codex-model-catalog.js](lib/codex-model-catalog.js)、
-  [lib/codex-model-capabilities.js](lib/codex-model-capabilities.js)、
-  [lib/responses-sse-normalizer.js](lib/responses-sse-normalizer.js)、[index.js](index.js)。
+- **实现：** [legacy/lib/codex-service-tier.js](../legacy/lib/codex-service-tier.js)、
+  [legacy/lib/codex-model-catalog.js](../legacy/lib/codex-model-catalog.js)、
+  [legacy/lib/codex-model-capabilities.js](../legacy/lib/codex-model-capabilities.js)、
+  [legacy/lib/responses-sse-normalizer.js](../legacy/lib/responses-sse-normalizer.js)、[legacy/index.js](../legacy/index.js)。
 - **TokenX 对齐：** 把账号发现、独立验证、速度档声明、请求映射、响应型号及权限
   失效作为同一组能力实现；Fast endpoint 留在内部 registry、从所有用户模型列表
   隐藏。只显示闪电或删除 `service_tier` 并不等于支持 Fast。
@@ -292,6 +307,10 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   会中止在途 fetch，十分钟上限覆盖完整 response body；无 Content-Length 时也逐块
   执行响应上限，且禁用重定向，避免图片额度或内存继续消耗。
   工作区或其他目录的图片必须先通过 Codex 正常、受权限控制的文件操作复制到该目录。
+- 图片 MCP 的进程身份仍是同一个 Kobashi 可执行文件，但属于 Codex stdio 工具，不是
+  托盘主实例；3.1 beta.3 将其生命周期绑定到注入它的 bridge，避免主窗口 Quit 后在
+  Task Manager 中长期保留。手工运行且没有 `--bridge-pid` 的开发模式继续由 stdin EOF
+  管理，不影响独立协议调试。
 - 独立图片 gateway 使用 Kobashi Copilot token，不转发客户端 ChatGPT 凭证；401 或
   明确认证型 400 最多重试一次。请求上限 128 MiB、响应上限 64 MiB、默认超时十分钟；
   客户端断开或账号/bridge generation 改变会销毁上下游，旧账号图片字节不会返回。
@@ -299,12 +318,12 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - 成功响应保留原始 JSON/base64 字节及 `content-type`、`retry-after`、
   `x-codex-imagegen-request-id`。Codex 负责保存及展示；Kobashi 不重新编码图片，避免
   无意移除 C2PA provenance。启动目录刷新只读图片元数据，不自动生图或消耗图片额度。
-- **实现：** [lib/codex-image-generation.js](lib/codex-image-generation.js)、
-  [lib/codex-image-gateway.js](lib/codex-image-gateway.js)、
-  [lib/codex-image-mcp.js](lib/codex-image-mcp.js)、[lib/codex-config.js](lib/codex-config.js)、
-  [lib/codex-model-catalog.js](lib/codex-model-catalog.js)、[index.js](index.js)。验证入口为
-  `test/codex-image-*.test.js`、`test/codex-native-image-*.test.js`、
-  [test/codex-config.test.js](test/codex-config.test.js)、[test/codex-proxy.test.js](test/codex-proxy.test.js)。
+- **实现：** [legacy/lib/codex-image-generation.js](../legacy/lib/codex-image-generation.js)、
+  [legacy/lib/codex-image-gateway.js](../legacy/lib/codex-image-gateway.js)、
+  [legacy/lib/codex-image-mcp.js](../legacy/lib/codex-image-mcp.js)、[legacy/lib/codex-config.js](../legacy/lib/codex-config.js)、
+  [legacy/lib/codex-model-catalog.js](../legacy/lib/codex-model-catalog.js)、[legacy/index.js](../legacy/index.js)。验证入口为
+  `legacy/test/codex-image-*.test.js`、`legacy/test/codex-native-image-*.test.js`、
+  [test/codex-config.test.js](../legacy/test/codex-config.test.js)、[test/codex-proxy.test.js](../legacy/test/codex-proxy.test.js)。
 - **限制：** 当前以 Codex 原生 JSON generations/edits 为范围，不提供独立图片模型
   picker，也未扩展 Claude/Grok 或通用 multipart Images 客户端。GitHub 图片生成仍是
   preview，受账号计划、组织 policy、安全检查和单独 AI credits 计费影响。实测当前
@@ -315,22 +334,377 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   订阅隐藏工具，还要自动管理本地 MCP 与模型提示，不能要求 API key/第三方插件。
   不要把图片型号伪装成 `/responses` 聊天模型。
 
-### KB-013 · macOS 状态栏品牌与 Bridge 状态菜单
+### KB-013 · 状态栏 / 托盘品牌与 Bridge 状态菜单
 
 - **状态：已随 v3.0.0 正式发布。** macOS
   状态栏使用可随菜单栏明暗和选中状态自适应的 Kobashi `<` 品牌标记，不再使用字母 `K`。
-- 下拉菜单固定显示 Claude、Codex、Grok 三项，去掉 `Bridge` 后缀。启用项使用正常菜单色，
+- 下拉菜单固定显示 Claude、Codex、Grok；3.1.0 在 macOS/Windows 同步新增 Antigravity
+  第四项，均去掉 `Bridge` 后缀。启用项使用正常菜单色，
   暂停项保持可点击并以灰色显示；点击复用现有 toggle API，状态来自既有刷新与开关响应。
-  三枚图标先按 alpha 轮廓裁掉素材内边距，再统一缩放到同一视觉边界；启用时使用纯色
-  template logo 随浅/深菜单显示黑/白，暂停时使用语义灰色。全部暂停、
+  图标先按 alpha 轮廓裁掉素材内边距；Codex 使用空心轮廓与内部终端符号的菜单专用
+  template，Grok 采用略大的光学尺寸。启用时使用纯色 template logo 随浅/深菜单
+  显示黑/白，暂停时使用语义灰色。全部暂停、
   未连接和启动检查分别显示明确占位，同时保留 Show Kobashi 与 Quit Kobashi。
-- **实现与验证入口：** `macos/main.swift`、`macos/tests/lifecycle.swift`。本能力按
-  用户提供的 macOS 菜单栏界面实现；Windows 托盘原本已使用 Kobashi 图标，本条未改
-  其右键菜单。
-- **TokenX 对齐：** 若 TokenX 提供状态栏入口，核对品牌 template image、active-only
-  状态行、Bridge logo、无活动项占位和 Show/Quit 生命周期，不能只替换静态字母。
+- **Windows 3.1.0 补齐：** 托盘左键或右键打开菜单，双击恢复主窗口。
+  Claude、Codex、Grok、Antigravity 固定四项带等尺寸单色图标；启用项正常文字并勾选，暂停项
+  灰色但仍可点击。菜单复用现有 toggle API，确认后与主窗口同步；未连接、启动及
+  停止期间有占位提示，忙碌时不重复操作。保留 Show Kobashi / Quit Kobashi。
+  这替代 Windows 原来的仅 Show/Quit 菜单；macOS 保持相同的开关交互并同步第四项。
+- **实现与验证入口：** `macos/main.swift`、`macos/tests/lifecycle.swift`，
+  `internal/desktop/{menu,icon}_windows.go`、`repaint_windows_test.go`、`icon_windows_test.go`。
+- **TokenX 对齐：** 若 TokenX 提供状态栏入口，核对品牌 template image、当前四项
+  状态行、暂停项可点击、Bridge logo、未连接占位和 Show/Quit 生命周期，不能只替换静态字母。
+
+### KB-014 · Antigravity 原生登录保留与 Copilot Gemini 网关
+
+- **状态：3.1.0 release target 已实现，tag 发布待完成。** 独立的 loopback
+  `18925` 支持原生 Chat Completions 和 GenAI 网关，升级旧 session 或首次 GitHub 登录时默认关闭。
+  Antigravity 本身把个人 Google 认证与 Enterprise Gateway 设为互斥模式，同一窗口
+  无法做到 Codex 式共存。3.1 beta.2 因此不再改用户默认 profile：Kobashi 在
+  `~/.kobashi/antigravity-profile` 创建独立 HOME、`.gemini` 与 Electron user-data，
+  只在那里写 `gateway`、`models` 并启动第二个 Desktop 实例；正常个人窗口、Google
+  keychain、聊天、MCP/plugins 和其他设置保持原样，可与托管窗口同时运行。
+  beta.1 的全局字段 ownership journal 会先外科恢复；字段外部修改时保留恢复证据并
+  明确报冲突，不覆盖或丢弃。持续损坏 JSON 不修补或截断。
+- 参考 CC Switch 官方项目的 Enterprise Gateway、模型元数据和 `@effort` 约定，
+  新旧托管 profile 默认使用 Antigravity 原生 `genai` contract；显式 preference
+  可选择 `openai` 兼容模式。两者只在需要时处理模型档位、不合法的工具名和缺少
+  `properties` 的对象型工具根参数。模型来自当前
+  Copilot 账号内兼容的 Google Gemini 目录，不把其他模型伪装成 Neon。总上下文、
+  输入预算、输出上限分开处理；推理档位使用实际上游枚举，显示名尾部 Low/Medium/
+  High/XHigh/Max 沿用原生选择器约定。未知型号和不支持的档位本地拒绝。
+- 支持流式文本、客户端函数调用和结果；Chat 保留原生消息、调用 ID、数字精度与上游
+  流事件。GenAI 默认路径保留工具图片、thought signature 和结果链接。Chat 兼容模式
+  因 Antigravity 客户端自身省略部分工具结果图片而不宣告 `supportsImages`。
+  客户端 `search_web` 的独立 `googleSearch` utility 请求使用账号可用的 Copilot
+  Responses hosted Web Search；Kobashi 验证来源 URL 后把摘要/结果交回所选 Neon 主轮，
+  不改变主模型、不伪造来源。其他 hosted GenAI 工具、Google file/cache 引用及非图片
+  二进制输入明确报不支持；`countTokens` 为本地粗估，不冒充精确 tokenizer。
+- Desktop/MCP 工具名若不符合 Copilot Chat 的 `^[A-Za-z0-9_-]{1,64}$`，以稳定安全别名
+  发送，并在历史调用、forced choice、流式/非流式结果中还原 Antigravity 原名；有效名
+  不变。GenAI 转换时去掉 `$schema`/`$id`/`$anchor`/`$comment` 等方言元数据，同时保留
+  `properties` 中恰好同名的真实参数。真实 Copilot 已验证原先 400 的 Chrome DevTools
+  MCP 名称经映射后可调用并正确还原。
+- Antigravity Desktop 2.38 空工作区实际声明 18 个内置客户端工具：工作区/执行 6 个、
+  代理编排 6 个、交互状态 3 个、搜索与集成 3 个；桥接完整保留。工具能否执行仍受
+  工作区、权限、后台任务和代理状态约束。MCP 工具动态追加、没有固定上限。个人
+  Google 登录拥有的 Voice、插件账号和 Marketplace entitlement 不由 Copilot 模型注入。
+- 网关使用单独的本地随机密钥，GitHub/Copilot 凭据留在 Kobashi；客户端的 Google
+  认证头/cookie 不转发上游。账号变化、开关 off/on、客户端断开和退出取消旧请求，
+  认证最多重试一次，权限目录刷新失败不授权旧缓存，流中断不伪造成功结束。
+- Windows 与 Apple Silicon Mac 共享 Go 核心；Cocoa/Win32 同步提供第四张
+  卡片、独立桌面启动图标与状态栏/托盘开关。为保留原 68 点卡片和间距，面板扩为
+  400×656；登录/设备码居中和 footer 同步适配。启动器按 profile 身份复用/前置托管
+  实例，不会误前置个人窗口，也不强停任何实例。冷启动后用同 user-data 再启动一次，
+  走 Electron `second-instance` 显示窗口。**生效条件：** 托管客户端在启动时读取网关/
+  模型配置；模型变更需用户完整退出并重开托管窗口。升级 beta.1 后，个人窗口需正常
+  退出重开一次才会读取已恢复的默认配置。两个窗口并存不表示两种认证在同窗合并。
+- **实现与验证入口：** `internal/bridge/antigravity_*.go`、`app.go`、`session_context.go`、
+  `desktop_launch.go`、`macos/main.swift`、`internal/desktop`、对应 Go/Swift 测试；
+  `THIRD_PARTY_NOTICES.md` 与内嵌 `--licenses` 包含来源、MIT 许可和图标署名。
+- **TokenX 对齐：** 同时比较客户端 gateway 协议、模型输入/输出预算、推理档位别名、
+  函数调用与签名/图片往返、登录边界、配置恢复和双目标 UI。CC Switch 的透传适配器
+  本身不证明 GenAI→Copilot 转换已经验证；不能只复制配置键或新增一个开关。
 
 ## 更新记录
+
+### 2026-12-07 · v3.1.0 release target：Antigravity 与双目标发布
+
+- **涉及 KB-009、KB-010、KB-013、KB-014。** 3.1 系列结束 beta 命名并正式定为
+  3.1.0，核心新增能力是 Antigravity / Gemini 4 Neon 原生桥接、独立托管 profile、
+  完整 18-tool contract、GenAI 默认协议及带来源的 Web Search。历史 beta.1～beta.5
+  记录保留为问题定位和验证过程，不再作为可下载产品名称。
+- **支持目标调整。** 正式支持目标从 Apple Silicon、Intel、Windows 三个收口为
+  Apple Silicon macOS 与 Windows x64 两个。2021 年以后发布的新 Mac 均为 Apple
+  Silicon；3.0.0 保留为最后一个 Intel-compatible release。当前构建器拒绝
+  `darwin/amd64`，macOS 只生成 `Kobashi-macOS.zip`，Windows 生成
+  `Kobashi.exe`。
+- **菜单图标。** Windows 托盘与 macOS 状态菜单的 Codex 行改用来源已记录的菜单专用
+  alpha 模板：云形只保留空心轮廓，内部 `>` 与 `_` 单独保留。主面板彩色 Codex
+  图不变。Grok 菜单图按 18pt 光学尺寸绘制，其他 provider 维持 16pt，使细线 logo
+  的视觉重量接近而不改变菜单行高或标题对齐。
+- **仓库布局。** v2.4.3 的 `legacy/index.js`、`legacy/lib/`、`legacy/test/` 统一归档至
+  `legacy/`，并增加说明文件；它们继续作为原生迁移 oracle，但不进入安装包。
+  能力 ledger 移至 `docs/FEATURE_UPDATES.md`，所有脚本、fixture provenance 和文档
+  链接同步更新。根目录只保留规则、README、法律声明、版本源和标准 Go/平台目录。
+- **构建与发布设计。** GitHub Actions 从同一 tag revision 在 Windows runner 与
+  Apple Silicon `macos-26` runner 执行 race、vet、Cocoa 生命周期/视觉检查和 staged
+  原生构建；最终 release job 重新生成同时覆盖两个安装包的 `SHA256SUMS.txt`。
+  正式 Release 将只包含 `Kobashi-macOS.zip`、`Kobashi.exe` 和校验清单；
+  当前仍需 main CI、tag CI 与 Release asset 验证后才能记为已发布。
+- **TokenX 对齐。** 以 3.1.0 的 Antigravity 搜索/工具 contract、双目标发布边界、
+  菜单光学图标和 legacy 归档布局为准；历史 Intel 产物不是后续功能同步目标。
+
+### 2026-12-07 · 3.1.0-beta.5：Antigravity 原生 Web Search、GenAI 默认与工具能力盘点
+
+- **KB-006、KB-014；触发。** 用户在 beta.4 的真实 Desktop 中确认基础对话可用，但
+  `search_web` 连续返回 `no summary returned from GenerateContent`，并要求核清
+  Neon 能使用的工具与思考能力。现场日志证明 Neon 已正确选择 `search_web`；失败发生在
+  工具的第二次模型调用。OpenAI wire 的非流请求得到 HTTP 200、一个 candidate，
+  但正文为空且 `finish_reason=error`；GenAI wire 则发出原生 `googleSearch`
+  hosted tool，旧桥接明确拒绝它。两者都不是主模型不会用工具或普通网络/登录失败。
+- **搜索实现。** 仅识别 Antigravity 2.38 的严格 search utility contract：固定系统指令、
+  单个文本 query，以及 Chat utility 或 GenAI `googleSearch` 请求。桥接复用 KB-006
+  的 Copilot Responses `web_search`、安全 URL 归一化、来源证据和 fallback route；
+  有自然摘要时保留摘要与引用，只有结构化结果时生成标题/摘要片段/已验证 URL 列表，
+  再分别合成 Chat 或 Gemini candidate。普通非流对话和其他 hosted tools 不会误路由。
+  Neon 仍负责主轮、思考、工具选择和最终回答；Responses helper 只承担 Antigravity
+  本来就独立发起的搜索 utility，不把其他模型伪装成 Neon。
+- **原生协议与思考。** 托管 profile 默认迁回 CC Switch 同样的 `genai` contract，
+  因此工具结果图片、reasoning part、opaque/thought signature 和搜索 grounding 能往返；
+  `{"wireProtocol":"openai"}` 保留为显式兼容选项，也支持同一搜索 adapter。当前账号
+  实际发布 Low、Medium、High、XHigh 四档并默认 Medium；每档映射到 Copilot 目录公布的
+  `reasoning_effort`，不删除工具、不静默降档。只有目录将来公布 Max 时才会增加 Max。
+- **工具盘点。** Antigravity Desktop 2.38 在空 profile 中向 Neon 声明 18 个不同且
+  合法的内置工具：工作区/执行 6 个、代理编排 6 个、交互状态 3 个、搜索与集成 3 个。
+  Kobashi 全部转发；权限、工作区、后台任务和代理状态决定单次能否执行。当前隔离 profile
+  没有 MCP；自定义 MCP 会动态追加函数，没有固定上限。浏览器工具未出现在这 18 个中。
+  Voice、插件账号与 Marketplace 属于 Antigravity 自身 Google 登录 entitlement，独立
+  Enterprise Gateway profile 不冒充已拥有这些能力。
+- **真实 Windows Desktop 验收。** 在独立空 profile、默认权限、Gemini 4 Neon Medium
+  的真实输入框中要求只调用一次 `search_web` 查询当前 Go 正式版且不得依赖旧知识。
+  主请求仍含完整 18 工具；search utility 经 Copilot hosted search 返回后，UI 显示
+  `Worked for`、`Explored` 和 `Searched go.dev...`，并显示可点击的
+  `pkg.go.dev` 来源。该次搜索只返回稀疏结果，Neon 明确说明无法据此确认更新的 patch，
+  没有把不充分证据编造成结论；另一个隔离公开查询取得 `https://go.dev/dl/` 与自然摘要。
+  记录中同时有 Neon thinking 内容。没有访问用户项目、个人 Google profile 或私有网页，
+  没有重启正在运行的 Kobashi；所有临时 Desktop 实例均通过正常 Quit 退出。
+- **实现与自动化。** 共享源码为
+  `internal/bridge/antigravity_{search,gateway,config,input,output}.go`，并复用
+  `claude_search.go` 的证据验证；新增 Chat/GenAI 搜索识别、Responses 路由、自然摘要、
+  result-only fallback、恶意标题/URL、窄匹配、认证刷新与默认 profile 迁移回归。Windows
+  最终源码通过 `go test -race ./... -count=1` 与 `go vet ./...`。官方 agy CLI 1.5.25
+  在隔离假上游中验证 OpenAI/GenAI 两种协议、Low/Medium/High/XHigh、文本工具回传；
+  GenAI 另验证图片工具与 thought signature。
+- **三目标、构建与发布。** Windows x64 staged 构建核对 148 项源码摘要不变，原生 PE、
+  资源、amd64 与成品 `--self-test` 通过。`dist/3.1.0-beta.5/Kobashi.exe` 为
+  9,306,112 bytes，SHA-256
+  `e86314f6b12882a364a41da4cadace94115517dd90fd4120ff45ec6699c75638`，
+  同目录 `SHA256SUMS.txt` 已复核。Darwin arm64/amd64 分别编译六个 Go 测试二进制
+  并核对 Mach-O CPU；共享 Go 源码覆盖搜索修复。Mac Cocoa 实机搜索/思考与两份 Mac ZIP
+  仍需 Mac 主机。本 Windows 文件是本地候选；Apple Silicon、Intel、Windows 均未发布新版。
+- **TokenX 对齐。** 比较 18-tool 原始声明、GenAI 默认、搜索 helper 与主 Neon 的职责
+  分离、证据 URL 约束、结果-only fallback、四档 effort 和 Google 登录能力边界。未检查
+  TokenX 源码，不预设其缺口。
+
+### 2026-12-07 · 3.1.0-beta.4：Antigravity Desktop 无参数工具触发的 Copilot 400
+
+- **KB-014；修正 beta.3 记录中的归因。** 已运行的 beta.3 在真实输入框的主请求
+  仍然失败；这轮实际声明的 18 个工具名称全部合法。之前的非法名修复有效，但不能据此
+  判定桌面主对话已修复。无工具的标题请求可以同时成功。Copilot 对主请求只返回纯文本
+  `Bad Request`，没有指出字段。CLI、会话标题和本地 mock 分别验证其他环节。
+- **同账户 Neon Medium 的对照。** 使用独立空桌面采集的内置工具声明和合成问候：
+  18 个工具返回 400；只带 `list_plugin_accounts` 和 `run_workflow` 也为 400；
+  其余 16 个为 200。前者单独 400，后者单独 200。在完整的 18 个声明中只给
+  `list_plugin_accounts` 的根 `{"type":"object"}` 补上 `"properties":{}`，
+  同一模型、档位、预算、工具集和消息得到 200 和流式助手正文。无需截短说明、
+  删除工具或改变用户权限。相同形状的嵌套自由对象不修改。
+- **实现。** 参考 [CC Switch 官方适配器](https://github.com/farion1231/cc-switch/blob/6e02dfff0a4772196b0be39364c48967f9dd7cdc/src-tauri/src/proxy/providers/agy.rs)
+  在托管 profile 选择 Chat 协议。客户端访问本地 `/v1/chat/completions`，Kobashi
+  使用当前 Copilot 目录公布的端点。两种协议共用对象根 schema 修复；文本、历史、
+  模型、工具选择及账户边界保留。纯文本、Google 数组或 SSE 错误可以向客户端显示，
+  日志只记状态、字节数、类型及不含提示词的结构。个人 Google profile 不迁移。
+  托管窗口需完整退出并由 Kobashi 重新打开以读取新配置。
+- **验证入口。** `internal/bridge/antigravity_{input,openai,gateway,config,catalog}.go`、
+  `antigravity_openai_test.go`、`antigravity_native_test.go`。自动化使用临时 home、
+  假账户和假上游；已移除使用真实账号文件、仅查找输出文字的旧测试。真实桌面验收与
+  自动化区分记录。Cocoa 与 Win32 读取同一托管网关，本次不涉及控件或架构专用逻辑。
+- **Windows 真实桌面主对话。** Antigravity Desktop 2.38.0，独立空 profile、默认权限、
+  Gemini 4 Neon Medium。对照前真实输入框主请求为 400；修正后经同一候选 Go 网关与实际
+  Copilot 账号，主请求带 18 个工具、两条消息、流式 HTTP 200。在输入框问十七加六，
+  主对话的「Agent said」显示 `23`，回答没有出现在问题里。单独的标题请求不计为验收。
+  此轮没有让真实模型执行搜索、文件或图片工具。临时实例已正常退出，未重启已有 Kobashi。
+- **Windows 自动化。** 最终源码通过 `go test -race ./... -count=1`、`go vet ./...`。
+  测试启用官方 agy CLI 1.5.25 与隔离假上游：Chat 和 GenAI 的 low/medium/high/xhigh、
+  文本工具调用及返回均通过；GenAI 另验证工具图片和签名。根 schema 修复在两种协议
+  下分别有完整 18-tool 回归。另覆盖原始 SSE、跨块工具名、断开、鉴权与托管 profile 迁移。
+- **三目标与产物。** Windows x64 staged 构建校验 146 项源码摘要、原生 PE 与成品
+  `--self-test`，产物 `dist/3.1.0-beta.4/Kobashi.exe` 为 9,272,832 bytes，
+  SHA-256 `cd3adec9a5bea7154b4cb21b8cc39f721120575d5c021f4dd34a197d15f4030b`。
+  Darwin arm64 与 Darwin amd64 分别编译了六个 Go 测试二进制并核对 Mach-O 架构；
+  两者均未运行 Cocoa、未实机验收、未构建新 Mac ZIP。Windows 为本地候选，三端均未发布新版。
+- **TokenX 对齐。** 比较根对象缺字段和嵌套自由对象、完整工具集、图片模式，以及独立
+  个人登录窗口。验收以主输入框中的助手正文为准。未检查 TokenX 源码。
+
+### 2026-12-07 · 3.1.0-beta.3：修复 Desktop 工具 400 与 Windows Quit 后图片 helper 残留
+
+- **涉及 KB-003、KB-004、KB-009、KB-010、KB-012、KB-014。** 用户在 beta.2 的
+  Antigravity trajectory `c949d216-14a7-42d9-bfea-d554cbb26c37` 再次收到 HTTP 400，
+  并发现 Windows 托盘 Quit 后 Task Manager 仍显示 Kobashi。只读取证确认这两项是
+  独立问题，不停止、替换或杀死用户现有进程。
+- **当时复现的独立 400（不等于已证明是主请求根因，见 beta.4 更正）。** 同一轮两个 `gemini-4-neon@medium` 请求中，轻量请求成功取得 Response
+  ID，携带 18 个 Desktop 工具的主 agent 请求 400。会话元数据包含函数名
+  `$mcp(chrome_devtools/evaluate_script)`；对真实 Copilot 发送该名精确复现
+  `400 invalid_request_body`，而相同 schema 换成合法名返回 200。实现现为所有非法/超长
+  名称生成最多 64 字符的确定性 SHA-256 别名，预留已有合法名避免碰撞，tool declaration、
+  历史调用、allowedFunctionNames、单工具 ANY choice、流与非流输出共用映射并还原原名。
+  17 个根 schema 的 `$schema` 等纯方言元数据同步剥离；真实属性名不被误删。
+- **真实协议验证。** 使用当前账号的极小请求确认 medium/xhigh、json_object/json_schema
+  均可用；官方 agy 全内置工具 xhigh 通过。新增显式真实请求把上述 Chrome DevTools MCP
+  原名经新别名送往 Copilot，HTTP 200 返回 function call 后恢复为 Antigravity 原名。
+  这次验证产生少量 Copilot 用量，不调用工具业务或 Google Search。模型/力度不会静默
+  降级。默认回归继续使用 mock、临时 home 和假 key。
+- **退出残留根因。** 现场 PID 11240 是唯一托盘主进程并监听 18921～18925；PID 37348
+  是 Codex app-server 启动的 `Kobashi.exe --image-mcp`，无窗口、无五端口，stdin 由
+  Codex 持有。主程序 Quit 正常后旧 helper 因只等待 EOF 留在 Task Manager。新注入参数
+  带 `--bridge-pid`，helper 同时监听 owner 生命周期；`imagemcp.Run` 改为可由 context
+  打断 scanner，并取消在途图片调用。没有枚举/终止任意用户进程。
+- **配置兼容。** 当前机器的 `[mcp_servers.kobashi_image]` 是 v2.4.3 精确旧形状，注释
+  已被客户端格式化丢失。新配置写入 `KOBASHI_IMAGE_OWNER="v1"` 语义字段；迁移只接受
+  Kobashi executable、单一 `--image-mcp` 参数和 15/660 标准 timeout 全部匹配，随后
+  补 owner/PID。改过 command/args/timeout 的同名表按用户配置保留。已由 Codex 启动的
+  旧 helper 没有 PID 参数，需用户方便时完整退出并重开 Codex 一次；以后随 bridge 自退。
+- **诊断修复。** Windows GUI EXE 无有效 stderr 时，旧 `io.MultiWriter(os.Stderr,
+  logFile)` 在第一 writer 失败后跳过文件，解释了 beta.2 的空日志。现在私有日志文件是
+  必达 primary、stderr 仅 best effort；上游错误记录 code/param/request ID 和不含内容的
+  shape summary。Stop 另记录 cancel、action、listener、worker、restore、complete 阶段与耗时，
+  以后可区分真正 shutdown 卡点。
+- **验证/平台状态。** 新增 18-tool Desktop 特征、非法名碰撞/往返、schema 元数据与同名
+  属性、legacy MCP 迁移/近似用户表、GUI stderr 失败、bridge owner 取消及阻塞 stdin
+  context 退出回归。Windows x64 本机完整 `go test -race ./... -count=1` 与 `go vet ./...`
+  通过；成品进程级测试保持 helper stdin 打开，确认 owner 活着时 helper 继续运行，owner
+  自然结束后 5 秒内 helper 以 exit 0 自行结束且 stderr 为空。Darwin arm64/amd64 的
+  共享 Go 包均完成 compile-only 检查；Cocoa/Mac 打包仍需 macOS 主机，不能把 Windows
+  执行当 Mac 实测。
+- **构建/发布状态。** staged Windows 构建的 144 项源码摘要逐项一致，
+  `sourceUnchangedDuringBuild=true`、`runtimeSelfTest=true`、
+  `archSelfTest.amd64=true`。`dist/3.1.0-beta.3/Kobashi.exe` 为 9,224,192 bytes，
+  SHA-256 `4931d55da197196dac6b3cd263df595a5803bfd10e14f913a5bf296d98ca73fe`，
+  同目录 `SHA256SUMS.txt` 已复核；当前为本地候选，未公开发布，Mac 3.1 包未构建。
+- **TokenX 对齐。** 比较真实工具名约束、双向 alias、schema 方言清理、stdio helper owner
+  生命周期与不依赖注释的配置 ownership。不要把 Codex 持有的 MCP helper 误判为托盘
+  主进程，也不要以进程名批量终止。未检查 TokenX 源码，不预设其缺口。
+
+### 2026-12-07 · 3.1.0-beta.2：修复 Antigravity 真实 400 并分离个人与 Kobashi profile
+
+- **涉及 KB-007、KB-008、KB-010、KB-014。** 用户实测 beta.1 的 trajectory
+  `62197c97-54da-4ca5-8ad6-716d107169d2` 返回泛化 HTTP 400，且全局 gateway 让个人
+  账号入口消失。日志确认同轮 `gemini-4-neon@medium` 获得 Response ID，完整 agent 的
+  `@xhigh` 请求被拒；旧网关仅读 `error.message`，已无法从历史日志恢复具体 param。
+- **协议诊断与结果。** 使用当前账号的极小请求分别验证 medium、xhigh、`json_object`
+  和 `json_schema` 均为 HTTP 200；官方 agy 1.5.25 携全部内置工具 schema 的 xhigh
+  真实 Copilot 请求也通过。因此不隐藏 xhigh、不静默降级。beta.2 完整保留上游
+  `error.message`、顶层 message、字符串 error、code/param，并记录不含内容的请求形状
+  （model/effort、消息/工具数量、可选字段、schema 关键字、字节数和 request ID）；
+  不记录 prompt、工具名/description、schema property、Authorization 或密钥。
+- **真正的行为修复。** beta.1 把网关写进个人 `~/.gemini`，同时带入该 profile 的
+  插件/工具集合；Antigravity 的认证设计也会隐藏个人账号。beta.2 改成独立托管
+  Desktop profile，个人配置原字节不动；旧注入可恢复，冲突字段保留 journal。Windows
+  真机同时运行个人窗口和托管窗口，两个进程使用不同 user-data、HOME、`.gemini`、
+  language-server 端口及会话库；托管模型选择器显示 Neon，个人会话仍在原窗口。
+- **真实 Desktop 验证。** 在临时托管 profile 中通过 Antigravity 自带 Conversations API
+  创建短消息，完整 Desktop agent 经当前 Go 网关和真实 Copilot 返回
+  `KOBASHI_DESKTOP_OK`；随后从确认框正常 Quit，个人实例继续运行。第一次冷启动需要
+  等 language server 初始化后以同 profile 二次启动，才能可靠显示窗口，启动器已据此
+  修正。测试未读取/写入 Google keychain，也未改个人配置和会话。真实请求消耗少量
+  Copilot 用量；没有调用 Google Search 或付费 Google 推理。
+- **平台覆盖与限制。** Windows 双实例、窗口显示、正常退出和真实生成已执行。macOS
+  共用启动器源码改为直接启动 bundle executable、独立 HOME/user-data，并有 Windows/
+  Darwin 合成启动测试；Apple Silicon/Intel 的 Go 编译及 Cocoa 实机双实例/Dock 行为
+  待 Mac 主机验证。两个 profile 仍由 Antigravity 自身共享系统 keychain，Kobashi
+  从不读写它；用户不应在托管窗口执行 logout。托管 profile 当前不自动复制个人
+  自定义 plugins/MCP，避免重新带入未验证 schema；内置 search_web/read_file 等工具可用。
+- **构建/发布状态。** 源码版本为 3.1.0-beta.2，Windows x64 本机完整
+  `go test -race ./... -count=1`、`go vet ./...` 与 staged package self-test 通过；
+  `dist/3.1.0-beta.2/Kobashi.exe` 为 9,200,128 bytes，SHA-256
+  `95b204acfa8c3e9a28dad9c86a6df23589df6491ac837e65790e235dbb8e6ae5`，
+  同目录 `SHA256SUMS.txt` 已复核。141 项构建源码摘要逐项一致，
+  `sourceUnchangedDuringBuild=true`、`runtimeSelfTest=true`、
+  `archSelfTest.amd64=true`，成品许可证输出包含 CC Switch/LobeHub 署名。
+  Darwin arm64/amd64 的共享 Go 包均完成 compile-only 检查；未公开发布，Mac 3.1
+  安装包和 Cocoa/WebKit 原生检查仍待 macOS 主机。beta.1 产物保留为历史候选。
+- **TokenX 对齐。** 不要把“凭据文件未删除”当同窗口共存；核对客户端认证模式、独立
+  Electron/profile 身份、旧注入迁移、详细错误保真与真实 Desktop 工具集合。未检查
+  TokenX 源码，不预设其缺口。
+
+### 2026-12-07 · 3.1.0-beta.1：Antigravity / Gemini 4 Neon 原生模块
+
+- **涉及 KB-007、KB-008、KB-009、KB-010、KB-013、KB-014。** 用户要求参考 CC Switch 官方
+  项目，把 Copilot 新开放的 Neon 接入 Antigravity，并保留已登录的桌面账号。核对
+  官方源码提交 `6e02dfff0a4772196b0be39364c48967f9dd7cdc`，采用其 Enterprise Gateway
+  配置/模型档位约定；原适配器只透传 GenAI/OpenAI Chat，Kobashi 新增所需的 Go
+  GenAI↔Copilot Chat 转换。代码/图标署名与 MIT 条款随源码和二进制保留。
+- **目录证据。** 只读取得的 Copilot 元数据包含 `gemini-4-neon`，端点为
+  `/chat/completions`，总窗口 1,048,576、输入 983,040、输出 65,536，支持工具、图片、
+  streaming 和 low/medium/high/xhigh。当前实现不硬编码这些数字为通用模型能力，
+  也没有为刷新目录发起付费推理。
+- **源码/配置结果。** 五个本地端口独立服务；Antigravity 默认 opt-in，使用专用
+  gateway key 和字段所有权 journal，保存失败回滚；损坏 JSON、外部字段编辑、
+  model/effort 不匹配及旧账号请求均有明确处理。只读元数据核对没有写入已安装
+  Antigravity 的配置、登录、keychain 或会话，也没有重启其进程。
+  共享生命周期同步隔离 Grok-only 的被动 session：它不能恢复桌面进程拥有的
+  Antigravity 配置，也不能因自己的认证失败删除桌面 session；新增回归覆盖此边界。
+- **实际验证。** Windows 本机 Go 全量测试、race 与 vet 已通过；新增测试覆盖模型
+  筛选/预算/力度、原字节恢复与运行中编辑、失败回滚、账号 epoch、认证有限重试、
+  函数调用 ID、图片、搜索链接、精确整数、思考签名和流中断。官方 agy CLI 1.5.25
+  在临时 home/workspace、假凭据、本地网关与 mock Copilot 上游下完成模型列表、
+  low/medium/high/xhigh 四档别名、流式回复、真实 `read_file` 文本及 PNG 图片两轮调用；图片和 thought signature
+  回到上游的内容均有断言。只允许读取两份临时 fixture，未授予全局工具自动许可。
+  其真实请求包含 `search_web` 声明；声明与结果/引用转换已覆盖，未调用真实 Google
+  搜索服务或真实 Copilot 推理。
+- **平台覆盖。** Windows 四卡明暗窗口、新开关、完整提示与四项托盘菜单已在隔离
+  原生窗口实际点测。macOS 共用的 Cocoa 代码、资源打包、开关/生命周期 harness 和
+  HTML 参考合成器同步更新；Darwin arm64、amd64 的 Go 核心/测试包均完成交叉编译，
+  不等于 Mac 运行验证。Cocoa/WebKit 视觉、Mac 原生交互及两个 Mac 安装包需在
+  macOS/Xcode 环境完成。既有 Grok Desktop 的 macOS-only 范围仍如 KB-007 所述。
+- **构建/发布状态。** 当前为本地 beta 候选，未公开发布。使用 staged 构建器完成
+  Windows amd64 GUI EXE、PE/图标/版本/manifest 检查和本机成品 self-test；141 项
+  源码摘要逐项匹配，`runtimeSelfTest=true`。原 `dist/Kobashi.exe` 正被运行实例占用，
+  默认目标发布失败时旧包/校验和保持不变；随后通过构建器的 `-output` 参数输出到
+  独立版本目录，未停止或替换运行实例。新包为 `dist/3.1.0-beta.1/Kobashi.exe`，
+  9,178,112 bytes，SHA-256
+  `78df476d270aab029832feac284bbc5ca504260c548fd05cd8ec6c526ab78d92`，
+  同目录 `SHA256SUMS.txt` 已复核；成品 `--licenses` 确认包含 CC Switch/LobeHub 署名。
+  两个 Mac ZIP 摘要与原 3.0.0 正式产物一致，未重建，不将其描述为 3.1 同步发布。
+- **TokenX 对齐。** 按 KB-014 比较实际协议与配置生命周期，记录三目标源码、静态
+  检查、运行验证和构建产物各自状态；本次未检查 TokenX 源码。
+
+### 2026-12-07 · Windows 原生文字、主题切换、任务栏图标与托盘控制修复
+
+- **涉及 KB-009、KB-010、KB-013。** 用户实机截图显示两行说明被截断且闪烁，切换
+  主题时出现按钮内部文字和明显卡顿，任务栏图标偏小且锯齿明显，托盘缺少 macOS
+  已有的三个 Bridge 开关。本次明确限定 Windows。
+- **根因与行为。** 空 STATIC 提示控件与说明区域重叠；Win32 BUTTON/STATIC 在
+  enable、focus、text、check 和 theme 消息中会直接取 DC 绘制，绕过 WM_PAINT。
+  现在空提示隐藏，字体高度实测布局，默认同步绘制受控延迟，保留原生输入、键盘、
+  checkbox 和可访问语义。去掉重复 Show/Enable/Move/Check 操作；静态文字不产生
+  hover 动画。主题背景双缓存与按 DPI 缩放的图标缓存避免每帧转换整张大图；主题
+  在持久化前立即显示，失败恢复，并拒绝旧状态响应回滚新主题。
+- **图标与菜单。** Windows 图标从原 SVG 几何直接抗锯齿生成，白色圆角背景填满
+  系统槽位，不再使用过小的旧 ICO 外形或固定 32px HICON。PE 与运行时共享同一
+  Windows 图标生成器，标题栏/托盘和任务栏分别按系统指标选择尺寸，DPI 变化更新。
+  托盘菜单补齐三项 Bridge，暂停为灰色可点击，启用为正常色并勾选，与主窗口共享
+  现有 API 和已确认状态；关闭主窗口后仍可使用，Show/Quit 保留。
+- **源码入口。** `internal/desktop/{windows,appearance_windows,surface_windows,
+  artwork_windows,icon_windows,menu_windows}.go`，`internal/winicon`，
+  `cmd/build/main.go` 的 Windows 资源分支。未修改共享登录、配置所有权、模型发现、
+  协议/推理路由或 Cocoa 运行代码。测试中的 Windows 权限断言改为正确区分 Unix
+  mode 与 Windows ACL；原生颜色检查不再把透明渐变背景当纯色或混用按钮 hover 色。
+- **实际验证。** Windows x64 本机完整 `go test -race ./... -count=1` 与 `go vet ./...`
+  已通过，包含
+  临时 home、随机端口下的窗口、托盘及关闭恢复；新增真实 DC 像素回归验证默认
+  状态绘制不会泄露文字、空提示不遮挡说明、主题快速显示及保存失败回滚。原有
+  明暗主题、多个页面和 96～384 DPI 布局检查通过；菜单状态、灰色项可点击、
+  三个 toggle API 与隐藏窗口行为有隔离测试。用 Computer Use 操作合成账号原生
+  窗口，验证明暗切换、实际弹出菜单、灰色 Grok 启用后的主窗口/菜单同步及 Quit。
+  图标验证覆盖 11 档 PNG/ICO 尺寸、透明抗锯齿边缘、槽位占比及 Windows HICON。
+  单个 Codex 图标基准从约 20.21 ms / 409,617 allocs 降为约 0.064 ms / 294 allocs
+  （含首次缓存摊销）；150% DPI、固定合成状态下整窗主题切换基准约 79 ms。原生
+  回归通过激活与正式包相同的 Common Controls v6 补验，避免仅测试经典控件。
+  这些是本机绘制基准，不是整应用或推理速度指标。
+- **构建状态与限制。** 本条为本地 Windows 修复候选，沿用 `package.json` 的 3.0.0
+  版本，尚未公开发布。通过 `go run ./cmd/build -target windows` 在 checkout/OneDrive
+  外 staged 构建，源码前后摘要一致；`dist/Kobashi.exe` 为 9,015,808 bytes，SHA-256
+  `e75774a27b01542a8e0ac1212acc1b36f0930047837b280704fcb3cf77de2d3b`。
+  x64 GUI PE、图标/版本/manifest 资源检查及 Windows 本机成品 `--self-test` 通过，
+  provenance 的 `runtimeSelfTest=true`、`archSelfTest.amd64=true`；SHA256SUMS 读回复核。
+  两个 macOS ZIP 摘要与 v3.0.0 正式包一致，未重建。原 WebKit/Cocoa 视觉对照需要
+  macOS/Xcode，本机未重跑；本次对照保留 HTML 的几何规格与 Windows 原生截图。
+  Windows 合成状态验证不代表真实账号或
+  Claude/Codex/Grok 全链路验收。未操作、替换或重启用户正在使用的 Kobashi。
+- **TokenX 对齐。** 比较真实 Windows 状态消息而非仅 WM_PRINT 截图；检查空反馈
+  遮挡、字体/DPI 高度、主题缓存、不同 shell 图标尺寸，以及灰色菜单项的可点击
+  状态和关闭窗口后的控制。本次未检查 TokenX 源码，不预设其缺口。
 
 ### 2026-12-07 · v3.0.0 原生正式版
 
@@ -552,7 +926,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **入口：** `macos/main.swift`、`macos/icon.swift`、`macos/tests/visual-*`、
   `internal/desktop/{dashboard_visual,surface_windows,appearance_windows,windows}.go`、
   `cmd/build/{architecture,icon,main,verify}.go`、`assets/theme-*`，对照方法见
-  [docs/NATIVE_VISUAL_PARITY.md](docs/NATIVE_VISUAL_PARITY.md)。
+  [docs/NATIVE_VISUAL_PARITY.md](NATIVE_VISUAL_PARITY.md)。
 - **构建状态：** 四个 **3.0.0-beta.2** 产物已按顺序构建，115 项完整 source map
   完全一致并匹配当前源码。Apple Silicon ZIP 为 **3,523,390 bytes**，解压 App
   **8,394,825 bytes**；Intel ZIP **3,890,098 bytes**，解压 App **9,066,293 bytes**；
@@ -658,7 +1032,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   或搜索/安装 Visual Sandbox。用户无需为每个会话安装或连接任何内容。
 - **配置所有权：** 注入使用精确管理标记；重复启动幂等，退出/禁用只移除 Kobashi
   自己的 MCP，保留其他 MCP 和运行期间修改。若用户已经拥有同名 section，完整保留
-  并跳过注入。源码运行使用 Node + `index.js --image-mcp`，打包后重入当前平台的
+  并跳过注入。源码运行使用 Node + `legacy/index.js --image-mcp`，打包后重入当前平台的
   Kobashi 可执行文件；stdout 只输出 JSON-RPC，诊断写 stderr。
 - **源码验证（构建前）：** 设置本机原生 Codex 入口执行完整 `npm test`：322 项，
   320 通过、2 项 Windows 原生检查按平台跳过、0 失败；macOS WebKit 布局与生命周期
@@ -695,9 +1069,9 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `image_gen` 调用由独立 gateway 把 `gpt-image-2` 精确映射到已发现的 Flare。
   Fast sibling 继续独立验证及承接请求，但从原生 picker 和 `/v1/models` 隐藏；
   基础模型只有验证兼容时显示闪电。
-- **实现入口：** [lib/codex-image-generation.js](lib/codex-image-generation.js)、
-  [lib/codex-image-gateway.js](lib/codex-image-gateway.js)、
-  [lib/codex-model-catalog.js](lib/codex-model-catalog.js)、[index.js](index.js) 及对应测试。
+- **实现入口：** [legacy/lib/codex-image-generation.js](../legacy/lib/codex-image-generation.js)、
+  [legacy/lib/codex-image-gateway.js](../legacy/lib/codex-image-gateway.js)、
+  [legacy/lib/codex-model-catalog.js](../legacy/lib/codex-model-catalog.js)、[legacy/index.js](../legacy/index.js) 及对应测试。
 - **实际验证：** 设置本机原生 Codex 测试入口执行完整 `npm test`：306 项，304 通过、
   2 项 Windows 原生检查按平台跳过、0 失败；macOS WebKit 布局与生命周期 12 项
   全部通过。图片 resolver/gateway、入口分流、Fast 目录及原生 provider capability
@@ -728,11 +1102,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   同一验证条件控制的原生闪电能力标记。后续任一 OpenAI 同系 Fast 开放后，按
   正常启动发现/验证流程入选，不需要逐个添加型号。此前对所有型号都清空
   `additional_speed_tiers` 的实现被本条的条件发布替代；无支持时仍清空继承字段。
-- **实现入口：** [lib/codex-model-catalog.js](lib/codex-model-catalog.js)、
-  [lib/codex-service-tier.js](lib/codex-service-tier.js)；新增跨型号与权限/验证状态
-  覆盖见 [test/codex-model-catalog.test.js](test/codex-model-catalog.test.js)、
-  [test/codex-proxy.test.js](test/codex-proxy.test.js)、
-  [test/codex-native-picker.test.js](test/codex-native-picker.test.js)。
+- **实现入口：** [legacy/lib/codex-model-catalog.js](../legacy/lib/codex-model-catalog.js)、
+  [legacy/lib/codex-service-tier.js](../legacy/lib/codex-service-tier.js)；新增跨型号与权限/验证状态
+  覆盖见 [test/codex-model-catalog.test.js](../legacy/test/codex-model-catalog.test.js)、
+  [test/codex-proxy.test.js](../legacy/test/codex-proxy.test.js)、
+  [test/codex-native-picker.test.js](../legacy/test/codex-native-picker.test.js)。
 - **实际验证：** 设置本机原生 Codex 测试入口执行完整 `npm test`：290 项，
   288 通过、2 项 Windows 原生检查按平台跳过、0 失败。合成目录验证多个 OpenAI
   系列与 `o3` 的精确 Fast 路由、未验证/禁用/较窄变体不发布标记、变体移除后
@@ -785,6 +1159,17 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   执行了所有历史功能测试，也不改变发布版本。
 - **TokenX 对齐：** 逐项与其当前实现比较，标记已具备/需补齐/不适用；不能把这份
   Kobashi 清单直接等同于 TokenX 的缺陷列表。
+- **2026-12-07 文档维护补充（适用全部 KB 编号）：** 原 `AGENTS.md` 与 `CLAUDE.md`
+  互相引用且分散保存规则，现合并为 `AGENTS.md` 唯一规则源，并按用户后续要求
+  删除 `CLAUDE.md`，不再保留兼容入口；防误停 hook 的提示及迁移文档也改为引用
+  统一规则。未来 UI、核心功能、
+  集成、兼容、配置、生命周期与打包行为的变更均须在同一次源码改动中保持 Apple
+  Silicon、Intel Mac、Windows 三目标一致。分主机构建可以后续完成，不能以本机
+  无法打包为由省略另一端实现；本已正确的目标不要求形式性改动，但须说明核对依据。
+  源码覆盖、实际执行、产物构建和发布状态逐目标记录，既有平台缺口仍如实保留。
+  本次仅整理规则、文档和 hook 提示文字；检查了引用、规则迁移完整性及差异格式，
+  不改变程序功能、已有 Windows 修复包或发布状态，也未重跑运行测试或重新打包。
+  TokenX 可采用相同的单一规则入口和三目标核对方式，不据此假定其已达到功能一致。
 
 ### 已有更新索引（根据 Git 历史补录）
 

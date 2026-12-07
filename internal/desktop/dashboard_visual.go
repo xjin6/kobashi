@@ -56,7 +56,7 @@ func visualOver(dst, src color.NRGBA) color.NRGBA {
 }
 
 func dashboardBackground(dark bool) *image.NRGBA {
-	const width, height = 400, 576
+	const width, height = 400, dashboardHeight
 	theme := dashboardTheme(dark)
 	layers := []struct {
 		x, y, stop, alpha float64
@@ -132,9 +132,9 @@ func dashboardPanelTop(index int, usage bool) float64 {
 	return y
 }
 func dashboardFooter(view string, usage bool) (host, canvas visualRect) {
-	y, h, pad := 448.0, 82.0, 18.0
+	y, h, pad := 528.0, 82.0, 18.0
 	if view == "connected" {
-		y, h, pad = 441, 84, 20
+		y, h, pad = 521, 84, 20
 		if usage {
 			y += 5
 		}

@@ -34,16 +34,29 @@ var imageMCPPattern = regexp.MustCompile(`(?i)^\s*(?:mcp_servers|"mcp_servers"|'
 
 const imageMCPMarker = "# Kobashi managed image tool"
 
+var imageMCPOwnerPattern = regexp.MustCompile(`(?im)^\s*env\s*=.*KOBASHI_IMAGE_OWNER\s*=\s*["']v1["']`)
+var legacyImageCommandPattern = regexp.MustCompile(`(?im)^\s*command\s*=\s*(?:"[^"\r\n]*(?:kobashi(?:\.exe)?|kobashi-(?:arm64|x64))"|'[^'\r\n]*(?:kobashi(?:\.exe)?|kobashi-(?:arm64|x64))')\s*(?:#.*)?$`)
+var legacyImageArgsPattern = regexp.MustCompile(`(?im)^\s*args\s*=\s*\[\s*["']--image-mcp["']\s*\]\s*(?:#.*)?$`)
+var legacyImageStartupPattern = regexp.MustCompile(`(?im)^\s*startup_timeout_sec\s*=\s*15(?:\.0+)?\s*(?:#.*)?$`)
+var legacyImageToolPattern = regexp.MustCompile(`(?im)^\s*tool_timeout_sec\s*=\s*660(?:\.0+)?\s*(?:#.*)?$`)
+
 func managedImageTable(source string, t *tomlTable) bool {
 	if !imageMCPPattern.MatchString(t.path) {
 		return false
 	}
-	for _, line := range strings.Split(source[t.start:t.end], "\n") {
+	block := source[t.start:t.end]
+	for _, line := range strings.Split(block, "\n") {
 		if strings.TrimSpace(line) == imageMCPMarker {
 			return true
 		}
 	}
-	return false
+	if imageMCPOwnerPattern.MatchString(block) {
+		return true
+	}
+	// v2.4.3 packages wrote this exact, markerless shape. Recognize only the
+	// Kobashi executable, single image-mcp argument and both standard timeouts;
+	// nearby user-owned tables remain conflicts and are preserved.
+	return legacyImageCommandPattern.MatchString(block) && legacyImageArgsPattern.MatchString(block) && legacyImageStartupPattern.MatchString(block) && legacyImageToolPattern.MatchString(block)
 }
 
 func (s *tomlState) neutral() bool { return s.quote == "" && s.square == 0 && s.curly == 0 }
@@ -332,7 +345,7 @@ func injectConfigOptions(source string, port int, catalog string, nativeAuth boo
 		for _, arg := range imageArgs {
 			args = append(args, string(jsonBytes(arg)))
 		}
-		block += nl + nl + "[mcp_servers.kobashi_image]" + nl + imageMCPMarker + nl + "command = " + string(jsonBytes(imageCommand)) + nl + "args = [" + strings.Join(args, ", ") + "]" + nl + "startup_timeout_sec = 15" + nl + "tool_timeout_sec = 660"
+		block += nl + nl + "[mcp_servers.kobashi_image]" + nl + imageMCPMarker + nl + "command = " + string(jsonBytes(imageCommand)) + nl + "args = [" + strings.Join(args, ", ") + "]" + nl + `env = { KOBASHI_IMAGE_OWNER = "v1" }` + nl + "startup_timeout_sec = 15" + nl + "tool_timeout_sec = 660"
 	}
 	if offset < len(cleaned) {
 		return bom + prefix + block + nl + nl + cleaned[offset:]

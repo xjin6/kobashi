@@ -415,11 +415,11 @@ try { const s = require("node:sea"); if (s.isSea()) SEA = s; } catch {}
 
 function getAsset(name) {
   if (SEA) return Buffer.from(SEA.getAsset(name));
-  return fs.readFileSync(path.join(__dirname, "assets", name));
+  return fs.readFileSync(path.join(__dirname, "..", "assets", name));
 }
 function getAssetText(name) {
   if (SEA) return SEA.getAsset(name, "utf-8");
-  return fs.readFileSync(path.join(__dirname, "assets", name), "utf-8");
+  return fs.readFileSync(path.join(__dirname, "..", "assets", name), "utf-8");
 }
 
 // No longer templated: the UI used to print the port numbers in a config panel,

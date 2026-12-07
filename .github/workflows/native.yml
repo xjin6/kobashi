@@ -1,8 +1,9 @@
-name: Native parity and packages
+name: Native validation and release
 
-on:
+"on":
   push:
-    branches: [codex/native-go]
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -10,15 +11,19 @@ permissions:
   contents: read
 
 jobs:
-  native:
+  build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-26
             target: darwin
+            installer: Kobashi-macOS.zip
+            provenance: last-native-darwin-build.json
           - os: windows-latest
             target: windows
+            installer: Kobashi.exe
+            provenance: last-native-windows-build.json
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -26,27 +31,74 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Check retained v2.4.3 service oracle
+        if: matrix.target == 'windows'
+        run: node scripts/service-parity-fixtures.cjs --check
       - name: Test shared core and platform code
         run: go test -race ./...
+      - name: Vet shared core and platform code
+        run: go vet ./...
+      - name: Test Cocoa lifecycle and visuals
+        if: matrix.target == 'darwin'
+        run: go run ./cmd/build -test-mac
       - name: Build and verify native package
         run: go run ./cmd/build -target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
-        if: matrix.target == 'darwin'
         with:
-          name: kobashi-native-${{ matrix.target }}
-          path: |
-            dist/Kobashi-macOS-arm64.zip
-            dist/Kobashi-macOS-x64.zip
-            dist/SHA256SUMS.txt
-            output/last-native-darwin-arm64-build.json
-            output/last-native-darwin-amd64-build.json
+          name: kobashi-installer-${{ matrix.target }}
+          path: dist/${{ matrix.installer }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: matrix.target == 'windows'
         with:
-          name: kobashi-native-windows
-          path: |
-            dist/Kobashi.exe
-            dist/SHA256SUMS.txt
-            output/last-native-windows-build.json
+          name: kobashi-provenance-${{ matrix.target }}
+          path: output/${{ matrix.provenance }}
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kobashi-installer-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify tag and assemble release manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          test "${GITHUB_REF_NAME}" = "v${version}"
+          test -s "docs/releases/${version}.md"
+          test -s release-assets/Kobashi-macOS.zip
+          test -s release-assets/Kobashi.exe
+          cd release-assets
+          sha256sum Kobashi-macOS.zip Kobashi.exe > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 2
+      - name: Publish verified release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          notes="docs/releases/${version}.md"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            test "$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq '.isDraft')" = "true"
+            gh release edit "${GITHUB_REF_NAME}" --title "Kobashi ${version}" --notes-file "${notes}"
+            while read -r asset; do
+              case "${asset}" in
+                Kobashi-macOS.zip|Kobashi.exe|SHA256SUMS.txt) ;;
+                *) gh release delete-asset "${GITHUB_REF_NAME}" "${asset}" --yes ;;
+              esac
+            done < <(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name')
+            gh release upload "${GITHUB_REF_NAME}" --clobber release-assets/Kobashi-macOS.zip release-assets/Kobashi.exe release-assets/SHA256SUMS.txt
+          else
+            gh release create "${GITHUB_REF_NAME}" --verify-tag --draft --title "Kobashi ${version}" --notes-file "${notes}" release-assets/Kobashi-macOS.zip release-assets/Kobashi.exe release-assets/SHA256SUMS.txt
+          fi
+          test "$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '[.assets[].name] | sort | join(",")')" = "Kobashi-macOS.zip,Kobashi.exe,SHA256SUMS.txt"
+          gh release edit "${GITHUB_REF_NAME}" --draft=false --latest

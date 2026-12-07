@@ -12,7 +12,7 @@ BLOCKED: this command would kill Kobashi (or Claude Desktop).
 Kobashi is the user's live connection to the AI — killing it cuts the
 conversation they are having right now, and they cannot tell you so.
 
-Ask the user to quit and relaunch it themselves, then wait. See CLAUDE.md.
+Ask the user to quit and relaunch it themselves, then wait. See AGENTS.md.
 MSG
   exit 2
 fi

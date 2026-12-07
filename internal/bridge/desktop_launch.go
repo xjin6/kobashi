@@ -25,16 +25,18 @@ type launchOperation struct {
 }
 type grokInstance struct{ ASN, PID string }
 type desktopLauncher struct {
-	Platform, Home, CodexHome string
-	Run                       launchRunner
-	Exists                    func(string) bool
-	Wait                      func(context.Context) error
-	mu                        sync.Mutex
-	pending                   map[string]*launchOperation
-	confirmed                 *grokInstance
-	Prepare                   func(context.Context) (string, string, error)
-	Ready                     func() bool
-	NativeAccount             func() (bool, error)
+	Platform, Home, CodexHome        string
+	AntigravityHome, AntigravityData string
+	Run                              launchRunner
+	Start                            func(context.Context, string, []string, []string) error
+	Exists                           func(string) bool
+	Wait                             func(context.Context) error
+	mu                               sync.Mutex
+	pending                          map[string]*launchOperation
+	confirmed                        *grokInstance
+	Prepare                          func(context.Context) (string, string, error)
+	Ready                            func() bool
+	NativeAccount                    func() (bool, error)
 }
 
 var appLaunchers sync.Map
@@ -53,6 +55,19 @@ func boundedLaunch(ctx context.Context, file string, args, env []string) (string
 	command.Stderr = out
 	err := command.Run()
 	return strings.TrimSpace(out.String()), err
+}
+
+func startDesktop(_ context.Context, file string, args, env []string) error {
+	command := exec.Command(file, args...)
+	command.Dir = filepath.Dir(file)
+	if env != nil {
+		command.Env = env
+	}
+	hideCommand(command)
+	if err := command.Start(); err != nil {
+		return err
+	}
+	return command.Process.Release()
 }
 
 type limitedLaunchBuffer struct {
@@ -79,10 +94,10 @@ func waitLaunch(ctx context.Context) error {
 	}
 }
 func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
-	if !contains([]string{"codex", "claude", "grok"}, name) {
+	if !contains([]string{"codex", "claude", "grok", "antigravity"}, name) {
 		return nil, errors.New("invalid_request")
 	}
-	value, _ := appLaunchers.LoadOrStore(a, &desktopLauncher{Platform: runtime.GOOS, Home: a.options.Home, CodexHome: a.options.CodexHome, Run: boundedLaunch, Exists: desktopExists, Wait: waitLaunch, pending: map[string]*launchOperation{}, Prepare: a.PrepareGrokProfile, NativeAccount: a.nativeAuthPreference, Ready: func() bool { s := a.snapshot(); return s.Token != "" && s.Grok }})
+	value, _ := appLaunchers.LoadOrStore(a, &desktopLauncher{Platform: runtime.GOOS, Home: a.options.Home, CodexHome: a.options.CodexHome, AntigravityHome: a.antigravityProfileHome(), AntigravityData: a.antigravityElectronData(), Run: boundedLaunch, Start: startDesktop, Exists: desktopExists, Wait: waitLaunch, pending: map[string]*launchOperation{}, Prepare: a.PrepareGrokProfile, NativeAccount: a.nativeAuthPreference, Ready: func() bool { s := a.snapshot(); return s.Token != "" && s.Grok }})
 	launcher := value.(*desktopLauncher)
 	if name == "grok" {
 		bound, cancel, stale := a.bindSession(ctx, "grok")
@@ -98,6 +113,29 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 			a.report(err)
 			return nil, errors.New("launch_failed")
 		}
+	}
+	if name == "antigravity" {
+		state := a.snapshot()
+		if state.Token == "" || !state.Antigravity {
+			return nil, errors.New("bridge_not_ready")
+		}
+		before, err := readOptional(a.antigravityConfigPath())
+		if err != nil {
+			return nil, errors.New("antigravity_config_unavailable")
+		}
+		if err := a.injectAntigravity(ctx); err != nil {
+			a.report(err)
+			return nil, errors.New("antigravity_config_unavailable")
+		}
+		after, err := readOptional(a.antigravityConfigPath())
+		if err != nil {
+			return nil, errors.New("antigravity_config_unavailable")
+		}
+		result, err := launcher.open(ctx, name)
+		if err == nil && result["state"] == "already_running" && !bytes.Equal(before, after) {
+			result["restartRequired"] = true
+		}
+		return result, err
 	}
 	return launcher.open(ctx, name)
 }
@@ -122,6 +160,8 @@ func (l *desktopLauncher) open(ctx context.Context, name string) (object, error)
 		op.result, op.err = l.openCodex(ctx)
 	case "grok":
 		op.result, op.err = l.openGrok(ctx)
+	case "antigravity":
+		op.result, op.err = l.openAntigravity(ctx)
 	}
 	if op.err != nil {
 		safe := []string{"unsupported_platform", "desktop_not_found", "launch_failed", "launch_pending", "proxy_settings_unavailable", "shared_backend_running", "bridge_not_ready", "grok_other_profile_running", "no_grok_models", "profile_conflict", "profile_unavailable", "catalog_unavailable"}

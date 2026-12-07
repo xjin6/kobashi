@@ -16,17 +16,10 @@ type releasePlan struct {
 }
 
 const (
-	macArmZIP          = "Kobashi-macOS-arm64.zip"
-	macIntelZIP        = "Kobashi-macOS-x64.zip"
-	legacyUniversalZIP = "Kobashi.zip"
+	macZIP = "Kobashi-macOS.zip"
 )
 
 func releasePlans(target, architecture string) ([]releasePlan, error) {
-	if target == "darwin" && architecture == "" {
-		arm, _ := planRelease(target, "arm64")
-		intel, _ := planRelease(target, "amd64")
-		return []releasePlan{arm, intel}, nil
-	}
 	p, err := planRelease(target, architecture)
 	if err != nil {
 		return nil, err
@@ -43,15 +36,10 @@ func planRelease(target, architecture string) (releasePlan, error) {
 		}
 		p.Architecture, p.Architectures, p.Filename = "amd64", []string{"amd64"}, "Kobashi.exe"
 	case "darwin":
-		p.Architecture = architecture
-		switch architecture {
-		case "arm64":
-			p.Architectures, p.Filename = []string{"arm64"}, macArmZIP
-		case "amd64":
-			p.Architectures, p.Filename = []string{"amd64"}, macIntelZIP
-		default:
-			return p, errors.New("macOS -arch must be arm64 or amd64; omit it to build both ZIPs")
+		if architecture != "" && architecture != "arm64" {
+			return p, errors.New("macOS supports Apple Silicon arm64 only")
 		}
+		p.Architecture, p.Architectures, p.Filename = "arm64", []string{"arm64"}, macZIP
 	default:
 		return p, errors.New("target must be windows or darwin")
 	}
@@ -59,11 +47,7 @@ func planRelease(target, architecture string) (releasePlan, error) {
 }
 
 func (p releasePlan) provenanceName() string {
-	suffix := p.Target
-	if p.Target == "darwin" {
-		suffix += "-" + p.Architecture
-	}
-	return "last-native-" + suffix + "-build.json"
+	return "last-native-" + p.Target + "-build.json"
 }
 
 func (p releasePlan) canSelfTest(hostOS, hostArch string) bool {
@@ -78,19 +62,15 @@ func macArchitectures(architectures []string) ([]macArchitecture, error) {
 	}
 	result := []macArchitecture{}
 	for _, architecture := range architectures {
-		switch architecture {
-		case "arm64":
-			result = append(result, macArchitecture{"arm64", "arm64", "kobashi-arm64"})
-		case "amd64":
-			result = append(result, macArchitecture{"amd64", "x86_64", "kobashi-x64"})
-		default:
+		if architecture != "arm64" {
 			return nil, fmt.Errorf("unsupported macOS architecture: %s", architecture)
 		}
+		result = append(result, macArchitecture{"arm64", "arm64", "kobashi-arm64"})
 	}
 	return result, nil
 }
 
-var releaseFiles = []string{"Kobashi.exe", macArmZIP, macIntelZIP}
+var releaseFiles = []string{"Kobashi.exe", macZIP}
 
 func buildDateStamp(created time.Time) string {
 	return created.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02")

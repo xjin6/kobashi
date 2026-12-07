@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 
-const html = fs.readFileSync(path.join(__dirname, '../assets/ui.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../../assets/ui.html'), 'utf8');
 const handlers = html.slice(html.indexOf('let currentNoticeId='), html.indexOf('async function toggleCodex()'));
 
 function fixture(fetch) {

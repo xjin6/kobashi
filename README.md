@@ -1,34 +1,29 @@
 # Kobashi
 
-Route Claude Code, OpenAI Codex, and Grok Build through your GitHub Copilot
+Route Claude Code, OpenAI Codex, Grok Build, and Antigravity through your GitHub Copilot
 subscription.
 
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
-the local configuration needed to use them. The current release is **3.0.0**.
+the local configuration needed to use them. The current public release is
+**3.0.0**; this branch is the reviewed **3.1.0 release target**.
 
-Kobashi 3.0 uses a native Go core with Cocoa on macOS and Win32 on Windows.
+Kobashi 3.1 uses a native Go core with Cocoa on macOS and Win32 on Windows.
 Its packages contain no Node.js runtime, browser engine, or Web UI.
-
-<p align="center">
-  <img src="assets/light.png?v=2.4.0" width="380" alt="Kobashi — light mode">
-  &nbsp;&nbsp;
-  <img src="assets/dark.png?v=2.4.0" width="380" alt="Kobashi — dark mode">
-</p>
 
 ## Download
 
 | Platform | Download |
 | --- | --- |
 | **macOS — Apple Silicon** | **[Kobashi-macOS-arm64.zip (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi-macOS-arm64.zip)** |
-| **macOS — Intel** | **[Kobashi-macOS-x64.zip (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi-macOS-x64.zip)** |
+| **macOS — Intel (final compatible release)** | **[Kobashi-macOS-x64.zip (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi-macOS-x64.zip)** |
 | **Windows x64** | **[Kobashi.exe (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi.exe)** |
 
 Kobashi is self-contained and needs no additional runtime.
 
 ### macOS
 
-1. Download the ZIP matching your Mac, then extract it with macOS Archive Utility.
+1. Download the macOS ZIP, then extract it with macOS Archive Utility.
 2. Move `Kobashi.app` to `/Applications`.
 3. For a download you trust from this repository, remove its quarantine flag once:
 
@@ -49,7 +44,7 @@ installed browser for its interface.
 
 1. Open Kobashi and connect your GitHub account.
 2. Enable the bridges you want to use.
-3. Click the Claude, Codex, or Grok icon to open the corresponding desktop app.
+3. Click the Claude, Codex, Grok, or Antigravity icon to open the corresponding desktop app.
 4. Start a new client session and select one of the models available to your
    Copilot account.
 
@@ -90,6 +85,57 @@ a version that adds a new MCP tool.
 - Grok voice, Imagine, and other official services continue to use Grok's own
   connections.
 
+### Antigravity
+
+- An opt-in bridge for Copilot-enabled Gemini models, including Gemini 4 Neon when
+  available on the connected account. Models, context limits and reasoning levels
+  come from the Copilot catalog.
+- Uses Antigravity's native Gemini GenAI contract by default, following the
+  official CC Switch configuration and preserving tool-result images, thinking
+  parts and thought signatures. Chat Completions remains an explicit compatibility
+  mode, following the
+  [official CC Switch adapter](https://github.com/farion1231/cc-switch/blob/6e02dfff0a4772196b0be39364c48967f9dd7cdc/src-tauri/src/proxy/providers/agy.rs).
+  Set `~/.kobashi/antigravity-wire.json` to
+  `{"wireProtocol":"genai"}` or `{"wireProtocol":"openai"}` to select explicitly.
+  Reopen the managed window from Kobashi after the gateway settings are prepared.
+- Selecting a reasoning level maps `model@level` to the Copilot model's advertised
+  `reasoning_effort`. The current Neon catalog exposes Low, Medium, High and XHigh;
+  Kobashi does not invent or silently downgrade levels.
+- Both routes add an empty `properties` map when a function's root schema is
+  `type: object` and omits that field. Copilot Gemini rejects the desktop
+  client's zero-argument `list_plugin_accounts` declaration without it. This
+  keeps every tool, its arguments and its permissions intact.
+- Antigravity 2.38 currently declares 18 built-in client tools in an empty
+  workspace. Kobashi preserves all 18. `search_web` uses Copilot hosted Web
+  Search for its separate search-utility request, validates returned URLs and
+  supplies the summary and sources back to Neon. The final answer, reasoning
+  and tool choice remain on the selected Gemini model.
+- Keeps the normal Antigravity Desktop profile, Google login and conversations
+  untouched. Kobashi opens a second managed Desktop profile with its own Electron
+  data, HOME and `.gemini` directory for Copilot inference. Both windows can run at
+  the same time. Antigravity cannot combine personal Google auth and Enterprise
+  Gateway in one window; Kobashi therefore does not merge their entitlements.
+- A beta.1 global gateway injection is surgically restored on upgrade before the
+  managed profile is created. If those fields were edited externally, Kobashi keeps
+  its recovery evidence and asks for review instead of overwriting them.
+- The fourth bridge card and desktop launcher are implemented for Windows and
+  Apple Silicon macOS. The dashboard is now 400×656 logical pixels.
+
+The managed profile's built-in tools cover workspace I/O, commands, workflows,
+agent orchestration, scheduling, questions and web search. Optional MCP tools are
+added dynamically by Antigravity and therefore have no fixed count. Google-account
+plugin services, Marketplace entitlements and Voice still require Antigravity's
+own login and are not acquired from a Copilot model entitlement. Other hosted
+Gemini tools, Google file/cache references, and binary non-image inputs remain
+unsupported. `countTokens` is a local estimate, not the upstream model's exact
+tokenizer. See [third-party notices](THIRD_PARTY_NOTICES.md).
+The upstream error is returned to the managed client. Local diagnostics retain
+only status/code/parameter plus a content-free request shape summary; prompts,
+tool names/descriptions, schema property names and credentials are not logged.
+Desktop/MCP function names that Chat Completions cannot accept are represented by
+stable wire aliases and restored before Antigravity sees them. The GenAI adapter
+removes JSON Schema dialect metadata without changing real parameter properties.
+
 ### Shared behavior
 
 - GitHub device-flow or token login, automatic Copilot token refresh, and current
@@ -99,6 +145,9 @@ a version that adds a new MCP tool.
 - System HTTP, HTTPS, and SOCKS proxy discovery while loopback bridge traffic stays
   direct.
 - Light and dark themes, compact native windows, and desktop launch shortcuts.
+- The managed Codex image MCP binds itself to the Kobashi bridge that injected it,
+  so it exits after the bridge quits even while Codex remains open. Upgrading from
+  a markerless 2.4.3 image MCP requires one full Codex restart to load this binding.
 
 Closing the macOS window leaves enabled bridges running. Use **Cmd-Q**,
 **Kobashi → Quit Kobashi**, or **Dock → Quit** to stop Kobashi and run its normal
@@ -107,9 +156,9 @@ client and the signed-in ChatGPT account.
 
 ## Requirements
 
-- macOS 12+ on Apple Silicon or Intel, or Windows 10/11 x64
+- macOS 12+ on Apple Silicon, or Windows 10/11 x64
 - A GitHub Copilot plan that includes the models or tools you want to use
-- Claude Code, OpenAI Codex, or Grok Build for the corresponding bridge
+- Claude Code, OpenAI Codex, Grok Build, or Antigravity for the corresponding bridge
 
 Model and tool availability remains account- and organization-policy-specific.
 Image generation is billed separately against GitHub AI credits.
@@ -119,19 +168,11 @@ Image generation is billed separately against GitHub AI credits.
 ```bash
 go test -race ./...
 go run ./cmd/build -test-mac       # isolated native window and lifecycle checks
-go run ./cmd/build -target darwin  # both architecture-specific Mac ZIPs
+go run ./cmd/build -target darwin  # dist/Kobashi-macOS.zip
 go run ./cmd/build -target windows # dist/Kobashi.exe
 ```
 
-The default macOS build creates both architecture-specific packages. To package
-only one architecture, use:
-
-```bash
-go run ./cmd/build -target darwin -arch arm64 # dist/Kobashi-macOS-arm64.zip
-go run ./cmd/build -target darwin -arch amd64 # dist/Kobashi-macOS-x64.zip
-```
-
-Each app has the same features and includes one Go core and one Cocoa launcher.
+The macOS package targets Apple Silicon and includes one Go core and one Cocoa launcher.
 ZIP download size and extracted `.app` size are separate measurements; build
 provenance records both.
 
@@ -147,11 +188,18 @@ Do not stop a running Kobashi instance to build or test it. `go run ./cmd/build 
 uses an isolated test app and does not bind the live bridge ports.
 
 For headless development, use `go run ./cmd/kobashi --no-open --home <temporary-home>
---port-offset 10000`. `--grok-only` serves the standalone Grok gateway using the
+--port-offset 10000`. All five loopback ports are offset. `--grok-only` serves the standalone Grok gateway using the
 desktop-owned session; `--grok-prepare` prepares the managed desktop profile.
 `--image-mcp` is the bundled stdio image tool and does not launch the app.
+`--licenses` prints the bundled third-party notices without starting services.
 
-The retained JavaScript code and fixture-generating scripts are development-only
+To check an official Antigravity CLI against the isolated native gateway fixture,
+set `KOBASHI_ANTIGRAVITY_BIN` to that executable and run
+`go test ./internal/bridge -run TestAntigravityNativeGatewayContract -count=1 -v`.
+It uses synthetic credentials, a temporary home/workspace and mock Copilot replies;
+its file permissions cover only two temporary read fixtures.
+
+The retained JavaScript code under `legacy/` and fixture-generating scripts are development-only
 behavior references. They are not included in native packages. Native source,
 package checks, and actual Windows UI validation are reported separately.
 

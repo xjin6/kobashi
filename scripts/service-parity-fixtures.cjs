@@ -3,8 +3,8 @@
 
 // Reproducible development oracle for the native Claude/Grok migration.
 // The original generator contains synthetic inputs and invokes the retained
-// v2.4.3 lib/claude-{routes,input,output,web-search,web-search-result}.js and
-// lib/grok-{gateway,desktop}.js implementations. It does not read expected Go
+// v2.4.3 legacy/lib/claude-{routes,input,output,web-search,web-search-result}.js and
+// legacy/lib/grok-{gateway,desktop}.js implementations. It does not read expected Go
 // results or the existing fixture file. JavaScript is never a release runtime.
 //
 // node scripts/service-parity-fixtures.cjs --check  # read-only; also the default

@@ -5,12 +5,12 @@ package desktop
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	"net/http"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -18,7 +18,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/xjin6/kobashi/assets"
 	"github.com/xjin6/kobashi/internal/bridge"
 )
 
@@ -51,6 +50,8 @@ const (
 	idOpenClaude
 	idOpenCodex
 	idOpenGrok
+	idAntigravity
+	idOpenAntigravity
 )
 
 type point struct{ X, Y int32 }
@@ -86,19 +87,20 @@ type notifyIcon struct {
 	Balloon            uintptr
 }
 type control struct {
-	handle     uintptr
-	id         int
-	view       string
-	x, y, w, h int
-	title      string
-	class      string
-	previous   uintptr
-	hover      bool
-	hoverAt    time.Time
-	hoverFrom  float64
-	pressed    bool
-	pressAt    time.Time
-	pressFrom  float64
+	handle           uintptr
+	id               int
+	view             string
+	x, y, w, h       int
+	title            string
+	class            string
+	previous         uintptr
+	hover            bool
+	hoverAt          time.Time
+	hoverFrom        float64
+	pressed          bool
+	pressAt          time.Time
+	pressFrom        float64
+	nativePaintDepth int
 }
 type visualTransition struct {
 	from float64
@@ -135,6 +137,8 @@ type Window struct {
 	client                                                                                     *http.Client
 	polling                                                                                    atomic.Bool
 	busy                                                                                       bool
+	appearancePending                                                                          bool
+	appearancePrevious                                                                         string
 	focus                                                                                      uintptr
 	tray                                                                                       bool
 	dpi                                                                                        int
@@ -144,6 +148,9 @@ type Window struct {
 	foreground, background                                                                     uintptr
 	palette                                                                                    palette
 	artwork                                                                                    map[string]image.Image
+	scaledArtwork                                                                              map[artworkKey]*image.NRGBA
+	backgrounds                                                                                [2]*image.NRGBA
+	smallIcon                                                                                  uintptr
 	taskbar                                                                                    uint32
 	animation                                                                                  bool
 	phase                                                                                      float64
@@ -152,8 +159,8 @@ type Window struct {
 	tokenInvalid                                                                               bool
 	backdrop, surface                                                                          *image.NRGBA
 	backdropDark                                                                               bool
-	toggleTransitions                                                                          [3]visualTransition
-	lastToggle                                                                                 [3]bool
+	toggleTransitions                                                                          [4]visualTransition
+	lastToggle                                                                                 [4]bool
 	visualInitialized                                                                          bool
 	badgeFont, valueFont, footerFont, smallBold, tinyBold                                      uintptr
 }
@@ -232,7 +239,7 @@ func (w *Window) build() error {
 	}{
 		{"STATIC", "Kobashi", "all", 1, 28, 20, 170, 28, 0},
 		{"BUTTON", "Toggle light/dark &mode", "all", idTheme, 336, 19, 32, 32, 0x10000},
-		{"STATIC", "Route Claude Code, Codex and Grok Build\r\nthrough your GitHub Copilot subscription", "all", 13, 32, 60, 336, 34, 0},
+		{"STATIC", "Connect your AI apps through\r\nyour GitHub Copilot subscription", "all", 13, 32, 60, 336, 34, 0},
 		{"BUTTON", "Connect with &GitHub", "sign-in", idConnect, 80, 260, 240, 42, 0x10000 | 1},
 		{"STATIC", "Have an access token?", "idle", 3, 99, 319, 119, 24, 0},
 		{"BUTTON", "Paste it instead", "idle", idTokenView, 218, 315, 91, 24, 0x10000},
@@ -252,6 +259,8 @@ func (w *Window) build() error {
 		{"BUTTON", "Open Claude", "connected", idOpenClaude, 51, 236, 32, 32, 0x10000},
 		{"BUTTON", "Open Codex", "connected", idOpenCodex, 51, 316, 32, 32, 0x10000},
 		{"BUTTON", "Open Grok", "connected", idOpenGrok, 51, 396, 32, 32, 0x10000},
+		{"BUTTON", "Antigravity Bridge", "connected", idAntigravity, 305, 480, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open Antigravity", "connected", idOpenAntigravity, 51, 476, 32, 32, 0x10000},
 		{"STATIC", "Settings", "settings", 9, 32, 70, 260, 32, 0},
 		{"BUTTON", "&Start at login", "settings", idStartup, 32, 118, 336, 88, 0x10000 | 3},
 		{"STATIC", "Start Kobashi when you sign in to your computer.", "settings", 10, 48, 156, 268, 34, 0x100},
@@ -312,28 +321,8 @@ func (w *Window) fonts() {
 		}
 	}
 }
-func appIcon() uintptr {
-	data := assets.Icon
-	if len(data) < 22 {
-		return proc("LoadIconW", 0, 32512)
-	}
-	count := int(binary.LittleEndian.Uint16(data[4:6]))
-	index := 0
-	for i := 0; i < count && 6+i*16+16 <= len(data); i++ {
-		if data[6+i*16] == 32 {
-			index = i
-			break
-		}
-	}
-	entry := 6 + index*16
-	size, offset := int(binary.LittleEndian.Uint32(data[entry+8:])), int(binary.LittleEndian.Uint32(data[entry+12:]))
-	if offset < 0 || size <= 0 || offset+size > len(data) {
-		return proc("LoadIconW", 0, 32512)
-	}
-	return proc("CreateIconFromResourceEx", uintptr(unsafe.Pointer(&data[offset])), uintptr(size), 1, 0x30000, 32, 32, 0)
-}
 func (w *Window) addTray() error {
-	n := notifyIcon{HWnd: w.Handle, ID: 1, Flags: 7, Message: trayMessage, Icon: w.icon}
+	n := notifyIcon{HWnd: w.Handle, ID: 1, Flags: 7, Message: trayMessage, Icon: w.smallIcon}
 	n.Size = uint32(unsafe.Sizeof(n))
 	copy(n.Tip[:], syscall.StringToUTF16("Kobashi"))
 	ok, _, err := shell.NewProc("Shell_NotifyIconW").Call(0, uintptr(unsafe.Pointer(&n)))
@@ -390,6 +379,22 @@ func (w *Window) post(path string, value map[string]any) {
 	if w.busy || w.view == "quitting" {
 		return
 	}
+	if path == "/api/appearance" {
+		if w.appearancePending {
+			return
+		}
+		w.appearancePending = true
+		w.appearancePrevious = text(w.status["appearance"])
+		w.status["appearance"] = value["appearance"]
+		w.stateRevision++
+		w.render()
+		go func() {
+			out, err := w.request(path, value)
+			w.events <- event{path: path, value: out, err: err}
+			proc("PostMessageW", w.Handle, eventMessage, 0, 0)
+		}()
+		return
+	}
 	w.focus = proc("GetFocus")
 	w.busy = true
 	w.stateRevision++
@@ -397,7 +402,7 @@ func (w *Window) post(path string, value map[string]any) {
 	w.noticeUntil = time.Time{}
 	if name := launchName(path); name != "" {
 		w.launchErrorID = 0
-		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok}[path]
+		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity}[path]
 		w.notice = "Opening " + name + "…"
 	}
 	w.render()
@@ -408,7 +413,7 @@ func (w *Window) post(path string, value map[string]any) {
 	}()
 }
 func (w *Window) refresh() {
-	if w.busy || w.view == "quitting" {
+	if w.busy || w.appearancePending || w.view == "quitting" {
 		return
 	}
 	if !w.polling.CompareAndSwap(false, true) {
@@ -446,7 +451,7 @@ func (w *Window) render() {
 			w.pageAt = time.Time{}
 		}
 	}
-	for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled"} {
+	for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled"} {
 		on := w.status[field] == true
 		if w.visualInitialized && on != w.lastToggle[i] {
 			from := w.toggleAmount(i, w.lastToggle[i])
@@ -473,11 +478,18 @@ func (w *Window) render() {
 		if c.id == 13 {
 			show = w.view != "settings" && (w.view != "connected" || (w.notice == "" && text(w.status["error"]) == ""))
 		}
+		if c.id == 12 {
+			// An empty STATIC still paints its background. On the connected
+			// page it occupies the same header slot as the route description.
+			show = w.notice != "" || text(w.status["error"]) != "" || w.view == "starting" || w.view == "settings" || w.view == "device"
+		}
 		visible := uintptr(0)
 		if show {
 			visible = 5
 		}
-		proc("ShowWindow", c.handle, visible)
+		if (proc("GetWindowLongW", c.handle, ^uintptr(15))&0x10000000 != 0) != show {
+			proc("ShowWindow", c.handle, visible)
+		}
 		if c.id >= idConnect && c.id != idQuit && c.id != idDone {
 			enabled := uintptr(1)
 			if w.busy {
@@ -493,12 +505,14 @@ func (w *Window) render() {
 				id    int
 				field string
 				grok  bool
-			}{{idOpenCodex, "desktopLaunchSupported", false}, {idOpenClaude, "claudeDesktopLaunchSupported", false}, {idOpenGrok, "grokDesktopLaunchSupported", true}} {
-				if c.id == launch.id && (w.status["connected"] != true || w.status[launch.field] != true || (launch.grok && w.status["grokEnabled"] != true)) {
+			}{{idOpenCodex, "desktopLaunchSupported", false}, {idOpenClaude, "claudeDesktopLaunchSupported", false}, {idOpenGrok, "grokDesktopLaunchSupported", true}, {idOpenAntigravity, "antigravityDesktopLaunchSupported", false}} {
+				if c.id == launch.id && (w.status["connected"] != true || w.status[launch.field] != true || (launch.grok && w.status["grokEnabled"] != true) || (c.id == idOpenAntigravity && w.status["antigravityEnabled"] != true)) {
 					enabled = 0
 				}
 			}
-			proc("EnableWindow", c.handle, enabled)
+			if proc("IsWindowEnabled", c.handle) != enabled {
+				proc("EnableWindow", c.handle, enabled)
+			}
 		}
 	}
 	check := func(id int, value any) {
@@ -506,11 +520,14 @@ func (w *Window) render() {
 		if value == true {
 			n = 1
 		}
-		proc("SendMessageW", w.control(id), 0xf1, n, 0)
+		if proc("SendMessageW", w.control(id), 0xf0, 0, 0) != n {
+			proc("SendMessageW", w.control(id), 0xf1, n, 0)
+		}
 	}
 	check(idCodex, w.status["codexEnabled"])
 	check(idClaude, w.status["claudeEnabled"])
 	check(idGrok, w.status["grokEnabled"])
+	check(idAntigravity, w.status["antigravityEnabled"])
 	check(idStartup, w.settings["startAtLogin"])
 	check(idTray, w.settings["closeToTray"])
 	w.setText(6, w.code)
@@ -556,8 +573,20 @@ func (w *Window) render() {
 func text(v any) string           { s, _ := v.(string); return s }
 func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func (w *Window) accept(e event) {
+	if e.path == "/api/appearance" {
+		w.appearancePending = false
+		if e.err != nil {
+			w.status["appearance"] = w.appearancePrevious
+			w.notice = e.err.Error()
+			w.render()
+		}
+		return
+	}
 	if e.path == "refresh" {
 		if e.revision != w.stateRevision {
+			return
+		}
+		if e.err == nil && reflect.DeepEqual(w.status, e.value) && reflect.DeepEqual(w.settings, e.settings) {
 			return
 		}
 		if e.value != nil {
@@ -579,7 +608,7 @@ func (w *Window) accept(e event) {
 	if e.err != nil {
 		w.notice = e.err.Error()
 		if launchName(e.path) != "" {
-			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok}[e.path]
+			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity}[e.path]
 			w.noticeUntil = time.Now().Add(6 * time.Second)
 		}
 		if e.path == "/api/token-login" {
@@ -656,22 +685,24 @@ func (w *Window) accept(e event) {
 		}
 		w.status["connected"] = false
 		w.refresh()
-	case "/api/appearance":
-		w.status["appearance"] = e.value["appearance"]
-	case "/api/codex/open", "/api/claude/open", "/api/grok/open":
+	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open":
 		w.notice = launchName(e.path) + " opened."
 		if e.value["state"] == "already_running" {
 			w.notice = launchName(e.path) + " is already running."
 		}
 		w.noticeUntil = time.Now().Add(6 * time.Second)
-	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok":
-		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled"} {
+	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity":
+		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled"} {
 			if enabled, ok := e.value[field].(bool); ok {
 				w.status[field] = enabled
 			}
 		}
 	default:
 		w.refresh()
+	}
+	if e.value["restartRequired"] == true {
+		w.notice = launchMessages["antigravity_restart_required"]
+		w.noticeUntil = time.Now().Add(10 * time.Second)
 	}
 	w.render()
 	w.restoreFocus()
@@ -731,12 +762,16 @@ func (w *Window) command(id int) {
 		w.post("/api/toggle-claude", map[string]any{})
 	case idGrok:
 		w.post("/api/toggle-grok", map[string]any{})
+	case idAntigravity:
+		w.post("/api/toggle-antigravity", map[string]any{})
 	case idOpenClaude:
 		w.post("/api/claude/open", map[string]any{})
 	case idOpenCodex:
 		w.post("/api/codex/open", map[string]any{})
 	case idOpenGrok:
 		w.post("/api/grok/open", map[string]any{})
+	case idOpenAntigravity:
+		w.post("/api/antigravity/open", map[string]any{})
 	case idDisconnect:
 		w.post("/api/disconnect", map[string]any{})
 	case idSettings:
@@ -809,7 +844,7 @@ func (w *Window) fixedSize(x, y int) {
 	if frameDPI == 0 {
 		frameDPI = uintptr(w.dpi)
 	}
-	r := rect{Right: int32(400 * w.dpi / 96), Bottom: int32(576 * w.dpi / 96)}
+	r := rect{Right: int32(400 * w.dpi / 96), Bottom: int32(dashboardHeight * w.dpi / 96)}
 	adjust := user.NewProc("AdjustWindowRectExForDpi")
 	if adjust.Find() == nil {
 		adjust.Call(uintptr(unsafe.Pointer(&r)), style, 0, extended, frameDPI)
@@ -827,13 +862,13 @@ func (w *Window) fixedSize(x, y int) {
 		id := proc("MonitorFromRect", uintptr(unsafe.Pointer(&position)), 2)
 		if id != 0 && proc("GetMonitorInfoW", id, uintptr(unsafe.Pointer(&monitor))) != 0 {
 			borderX := int(r.Right-r.Left) - 400*w.dpi/96
-			borderY := int(r.Bottom-r.Top) - 576*w.dpi/96
+			borderY := int(r.Bottom-r.Top) - dashboardHeight*w.dpi/96
 			dpi := effectiveCanvasDPI(w.dpi, int(monitor.Work.Right-monitor.Work.Left), int(monitor.Work.Bottom-monitor.Work.Top), borderX, borderY)
 			if dpi != w.dpi {
 				w.dpi = dpi
 				w.fonts()
 				r.Right = r.Left + int32(400*dpi/96+borderX)
-				r.Bottom = r.Top + int32(576*dpi/96+borderY)
+				r.Bottom = r.Top + int32(dashboardHeight*dpi/96+borderY)
 			}
 			x = max(int(monitor.Work.Left), min(x, int(monitor.Work.Right)-int(r.Right-r.Left)))
 			y = max(int(monitor.Work.Top), min(y, int(monitor.Work.Bottom)-int(r.Bottom-r.Top)))
@@ -843,22 +878,6 @@ func (w *Window) fixedSize(x, y int) {
 	for _, c := range w.controls {
 		proc("MoveWindow", c.handle, uintptr(c.x*w.dpi/96), uintptr(c.y*w.dpi/96), uintptr(c.w*w.dpi/96), uintptr(c.h*w.dpi/96), 1)
 	}
-}
-func (w *Window) trayMenu() {
-	menu := proc("CreatePopupMenu")
-	defer proc("DestroyMenu", menu)
-	proc("AppendMenuW", menu, 0, 1, uintptr(unsafe.Pointer(wide("Show Kobashi"))))
-	proc("AppendMenuW", menu, 0, 2, uintptr(unsafe.Pointer(wide("Quit Kobashi"))))
-	var p point
-	proc("GetCursorPos", uintptr(unsafe.Pointer(&p)))
-	proc("SetForegroundWindow", w.Handle)
-	selected := proc("TrackPopupMenu", menu, 0x100|2, uintptr(p.X), uintptr(p.Y), 0, w.Handle, 0)
-	if selected == 1 {
-		w.Show()
-	} else if selected == 2 {
-		w.quit()
-	}
-	proc("PostMessageW", w.Handle, 0, 0, 0)
 }
 func (w *Window) applyTheme() {
 	dark := text(w.status["appearance"]) == "dark"
@@ -896,13 +915,16 @@ func (w *Window) applyTheme() {
 	}
 	syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(w.Handle, 20, uintptr(unsafe.Pointer(&enabled)), 4)
 	for _, c := range w.controls {
+		if c.class != "EDIT" {
+			continue
+		}
 		theme := "Explorer"
 		if dark {
 			theme = "DarkMode_Explorer"
 		}
 		syscall.NewLazyDLL("uxtheme.dll").NewProc("SetWindowTheme").Call(c.handle, uintptr(unsafe.Pointer(wide(theme))), 0)
 	}
-	proc("InvalidateRect", w.Handle, 0, 1)
+	proc("RedrawWindow", w.Handle, 0, 0, 0x85)
 }
 func systemDark() bool {
 	adv := syscall.NewLazyDLL("advapi32.dll")
@@ -931,6 +953,14 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		return 0
 	}
 	switch msg {
+	case 0x2c: // WM_MEASUREITEM: native tray menu owner-drawn bridge rows.
+		if w.measureMenuItem(lp) {
+			return 1
+		}
+	case 0x2b: // WM_DRAWITEM
+		if w.drawMenuItem(lp) {
+			return 1
+		}
 	case 0x11:
 		return 1
 	case 0x16:
@@ -977,13 +1007,13 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 					region := rect{int32(host.X * float64(w.dpi) / 96), int32(host.Y * float64(w.dpi) / 96), int32((host.X + host.W) * float64(w.dpi) / 96), int32((host.Y + host.H) * float64(w.dpi) / 96)}
 					proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&region)), 0)
 					if w.view == "connected" {
-						for i := 0; i < 3; i++ {
+						for i := 0; i < 4; i++ {
 							y := int(dashboardPanelTop(i, usage))
 							r := rect{int32(82 * w.dpi / 96), int32((y + 28) * w.dpi / 96), int32(116 * w.dpi / 96), int32((y + 62) * w.dpi / 96)}
 							proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
 						}
 					} else if w.view == "device" {
-						r := rect{int32(32 * w.dpi / 96), int32(384 * w.dpi / 96), int32(47 * w.dpi / 96), int32(401 * w.dpi / 96)}
+						r := rect{int32(32 * w.dpi / 96), int32(424 * w.dpi / 96), int32(47 * w.dpi / 96), int32(441 * w.dpi / 96)}
 						proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
 					}
 				}
@@ -1026,9 +1056,9 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 		}
 	case trayMessage:
-		if lp == 0x202 || lp == 0x203 {
+		if lp == 0x203 {
 			w.Show()
-		} else if lp == 0x205 || lp == 0x7b {
+		} else if lp == 0x202 || lp == 0x205 || lp == 0x7b {
 			w.trayMenu()
 		}
 		return 0
@@ -1038,6 +1068,8 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		var r rect
 		kernel.NewProc("RtlMoveMemory").Call(uintptr(unsafe.Pointer(&r)), lp, unsafe.Sizeof(r))
 		w.fixedSize(int(r.Left), int(r.Top))
+		w.updateIcons()
+		w.render()
 		return 0
 	case 0xf:
 		w.paintWindow(0)
@@ -1121,14 +1153,14 @@ func Run(app *bridge.App, hidden bool) error {
 		}
 	}
 	w.fonts()
-	w.icon = appIcon()
-	class := windowClass{Procedure: syscall.NewCallback(windowProc), Icon: w.icon, SmallIcon: w.icon, Cursor: proc("LoadCursorW", 0, 32512), Background: 6, Name: wide("KobashiNativeWindow")}
+	w.updateIcons()
+	class := windowClass{Procedure: syscall.NewCallback(windowProc), Icon: w.icon, SmallIcon: w.smallIcon, Cursor: proc("LoadCursorW", 0, 32512), Background: 6, Name: wide("KobashiNativeWindow")}
 	class.Size = uint32(unsafe.Sizeof(class))
 	if atom, _, err := user.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&class))); atom == 0 {
 		return err
 	}
 	defer user.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(wide("KobashiNativeWindow"))), 0)
-	h, _, err := user.NewProc("CreateWindowExW").Call(0x10000, uintptr(unsafe.Pointer(wide("KobashiNativeWindow"))), uintptr(unsafe.Pointer(wide("Kobashi"))), 0x02ca0000, 100, 100, 400, 576, 0, 0, 0, 0)
+	h, _, err := user.NewProc("CreateWindowExW").Call(0x10000, uintptr(unsafe.Pointer(wide("KobashiNativeWindow"))), uintptr(unsafe.Pointer(wide("Kobashi"))), 0x02ca0000, 100, 100, 400, dashboardHeight, 0, 0, 0, 0)
 	if h == 0 {
 		return err
 	}
@@ -1188,6 +1220,9 @@ func Run(app *bridge.App, hidden bool) error {
 	}
 	if w.icon != 0 {
 		proc("DestroyIcon", w.icon)
+	}
+	if w.smallIcon != 0 {
+		proc("DestroyIcon", w.smallIcon)
 	}
 	return nil
 }

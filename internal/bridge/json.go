@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,13 +151,17 @@ func readObject(r io.Reader, limit int64) (object, error) {
 	if int64(len(b)) > limit {
 		return nil, fmt.Errorf("JSON body exceeds %d bytes", limit)
 	}
+	return decodeObject(b)
+}
+
+func decodeObject(b []byte) (object, error) {
 	var v object
-	decoder := json.NewDecoder(strings.NewReader(string(b)))
+	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.UseNumber()
-	if err = decoder.Decode(&v); err != nil {
+	if err := decoder.Decode(&v); err != nil {
 		return nil, err
 	}
-	if err = decoder.Decode(new(any)); err != io.EOF {
+	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, errors.New("unexpected data after JSON object")
 	}
 	if v == nil {

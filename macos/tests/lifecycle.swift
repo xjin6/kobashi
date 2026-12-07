@@ -57,8 +57,8 @@ check(subject.currentView=="starting" && subject.controls["connect"]?.isHidden==
 subject.startupState = .ready
 subject.currentView="idle"
 subject.render()
-check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 576),
-      "The compact window has a fixed 400 by 576 content area")
+check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 656),
+      "The compact window has a fixed 400 by 656 content area")
 check(!subject.window.styleMask.contains(.resizable), "The window cannot be resized")
 check(subject.statusItem?.button?.title.isEmpty == true &&
       subject.statusItem?.button?.image?.isTemplate == true,
@@ -70,11 +70,13 @@ subject.render()
 check(subject.statusBridgeItems.values.allSatisfy {!$0.isHidden && $0.isEnabled} &&
       subject.statusBridgeItems["claudeEnabled"]?.title == "Claude" &&
       subject.statusBridgeItems["codexEnabled"]?.title == "Codex" &&
-      subject.statusBridgeItems["grokEnabled"]?.title == "Grok",
-      "The status menu always lists the three actionable providers without a Bridge suffix")
+      subject.statusBridgeItems["grokEnabled"]?.title == "Grok" &&
+      subject.statusBridgeItems["antigravityEnabled"]?.title == "Antigravity",
+      "The status menu always lists the four actionable providers without a Bridge suffix")
 check(subject.statusBridgeItems["claudeEnabled"]?.image != nil &&
       subject.statusBridgeItems["codexEnabled"]?.image != nil &&
-      subject.statusBridgeItems["grokEnabled"]?.image != nil,
+      subject.statusBridgeItems["grokEnabled"]?.image != nil &&
+      subject.statusBridgeItems["antigravityEnabled"]?.image != nil,
       "Every bridge status row includes its logo")
 check(subject.statusBridgeArtwork.values.allSatisfy {$0.active.isTemplate && $0.inactive.isTemplate},
       "Active and paused bridge logos remain adaptive templates in either menu appearance")
@@ -90,11 +92,23 @@ check(subject.statusBridgeArtwork.values.allSatisfy {
           let ratio=alphaMass($0.inactive)/max(alphaMass($0.active),0.001)
           return ratio > 0.45 && ratio < 0.6
       }, "Paused bridge icons use a reduced template mask instead of a fixed dark tint")
-let activeBounds = subject.statusBridgeArtwork.values.compactMap { visibleArtworkBounds($0.active) }
-let longestSides = activeBounds.map { max($0.width, $0.height) }
-check(activeBounds.count == 3 && (longestSides.max() ?? 0) - (longestSides.min() ?? 0) <= 1 &&
-      activeBounds.allSatisfy { abs($0.midX - 8) <= 1 && abs($0.midY - 8) <= 1 },
-      "Transparent asset padding is cropped before every menu logo is fit to the same visual box")
+let standardMenuFields = ["claudeEnabled", "codexEnabled", "antigravityEnabled"]
+check(standardMenuFields.allSatisfy { subject.statusBridgeArtwork[$0]?.active.size == NSSize(width:16,height:16) } &&
+      subject.statusBridgeArtwork["grokEnabled"]?.active.size == NSSize(width:18,height:18),
+      "Grok receives a small optical enlargement while other menu logos remain 16 points")
+let activeBounds = subject.statusBridgeArtwork.values.compactMap { images -> (NSSize, NSRect)? in
+    guard let bounds=visibleArtworkBounds(images.active) else{return nil}
+    return (images.active.size,bounds)
+}
+check(activeBounds.count == 4 && activeBounds.allSatisfy {
+          abs($0.1.midX - $0.0.width/2) <= 1 && abs($0.1.midY - $0.0.height/2) <= 1
+      }, "Transparent asset padding is cropped and every menu logo remains optically centered")
+if let codex=subject.statusBridgeArtwork["codexEnabled"]?.active,
+   let data=codex.tiffRepresentation,let bitmap=NSBitmapImageRep(data:data) {
+    let center=bitmap.colorAt(x:bitmap.pixelsWide/2,y:bitmap.pixelsHigh/2)?.alphaComponent ?? 1
+    check(center < 0.15 && alphaMass(codex) > 25,
+          "The Codex menu template is a hollow outline with visible internal terminal marks")
+} else {check(false,"The Codex menu template can be inspected")}
 check(subject.statusBridgeItems["claudeEnabled"]?.image?.isTemplate == true &&
       subject.statusBridgeItems["codexEnabled"]?.image?.isTemplate == true &&
       (subject.statusBridgeItems["claudeEnabled"]?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.isEqual(NSColor.labelColor) == true &&
@@ -193,8 +207,9 @@ for (key, title, action) in [
 }
 check(subject.controls["claude"]?.frame == NSRect(x:32,y:213,width:336,height:68) &&
       subject.controls["codex"]?.frame == NSRect(x:32,y:293,width:336,height:68) &&
-      subject.controls["grok"]?.frame == NSRect(x:32,y:373,width:336,height:68),
-      "The three bridge cards preserve the current layout and order")
+      subject.controls["grok"]?.frame == NSRect(x:32,y:373,width:336,height:68) &&
+      subject.controls["antigravity"]?.frame == NSRect(x:32,y:453,width:336,height:68),
+      "The fourth bridge preserves the existing card layout and order")
 check(subject.controls["startup"]?.frame == NSRect(x: 32, y: 118, width: 336, height: 88) &&
       subject.controls["tray"]?.frame == NSRect(x: 32, y: 218, width: 336, height: 88),
       "Settings uses consistently padded cards")
@@ -235,7 +250,7 @@ check(subject.controls["usageLabel"]?.isHidden == true && subject.controls["usag
 for appearance in ["light", "dark"] {
     subject.status["appearance"] = appearance
     subject.render()
-    check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 576),
+    check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 656),
           "The \(appearance) appearance keeps the original fixed dimensions")
 }
 subject.status["username"] = "xjin6"
@@ -249,9 +264,9 @@ check((subject.controls["account"] as? NativeLabel)?.stringValue == "@xjin6",
 
 subject.status = ["connected": true, "username": "example", "version": "3.0.0-beta.1", "claudeEnabled": true,
                   "codexEnabled": true, "grokEnabled": true, "desktopLaunchSupported": true,
-                  "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": true]
+                  "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": true, "antigravityDesktopLaunchSupported": true]
 subject.render()
-for name in ["claude", "codex", "grok"] {
+for name in ["claude", "codex", "grok", "antigravity"] {
     let button = subject.controls[name + "Launch"] as! NSButton
     check(button.isEnabled && button.accessibilityRole() == .button, "\(name) has an independent accessible launcher")
     let before = (subject.controls[name] as! NSButton).state
@@ -265,7 +280,7 @@ subject.render()
 check((subject.controls["grokLaunch"] as? NSButton)?.isEnabled == false, "Grok launch waits for its bridge")
 subject.toggleGrok()
 check(subject.status["grokEnabled"] as? Bool == true && subject.status["codexEnabled"] as? Bool == true && subject.status["claudeEnabled"] as? Bool == true, "One toggle response preserves the other bridge states")
-for field in ["claudeEnabled", "codexEnabled", "grokEnabled"] { subject.status[field] = false }
+for field in ["claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled"] { subject.status[field] = false }
 subject.render()
 check(subject.dither.timer == nil && !subject.dither.active, "All paused bridges freeze and dim the footer")
 check(abs(cssPulse(1.25)-0.5645808)<0.00001,"Pulse uses the CSS ease-in-out curve, not a cosine approximation")

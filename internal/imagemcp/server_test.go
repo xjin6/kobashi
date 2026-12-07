@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,9 @@ func TestImageGenerationEditAndOriginalBytes(t *testing.T) {
 		t.Fatal("image bytes changed", e)
 	}
 	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0600 {
+	// Go reports synthesized 0666 mode bits on Windows; that is not an ACL
+	// check. Keep the Unix permission assertion and the byte checks everywhere.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal(info.Mode())
 	}
 	if endpoint != "/v1/images/generations" || payload["model"] != "gpt-image-2" || payload["background"] != "transparent" {
@@ -192,5 +195,24 @@ func TestStdioCancellationAndRecovery(t *testing.T) {
 	writer.Close()
 	if e := <-done; e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestStdioReturnsWhenBridgeContextEndsWithInputStillOpen(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, reader, io.Discard, Options{Home: t.TempDir(), Gateway: "http://127.0.0.1:1/v1", Version: "test"})
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stdio helper remained blocked on Codex stdin after its bridge ended")
 	}
 }

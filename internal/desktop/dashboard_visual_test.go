@@ -43,19 +43,19 @@ func TestVisualGeometryKeepsOriginalUsageHeightAndFooterFlow(t *testing.T) {
 		if usage {
 			offset = 5
 		}
-		for i := 0; i < 3; i++ {
+		for i := 0; i < 4; i++ {
 			if dashboardPanelTop(i, usage) != 213+80*float64(i)+offset {
 				t.Fatal("panel flow changed")
 			}
 		}
 		host, canvas := dashboardFooter("connected", usage)
-		if host != (visualRect{32, 441 + offset, 336, 84}) || canvas != (visualRect{32, 461 + offset, 336, 64}) {
+		if host != (visualRect{32, 521 + offset, 336, 84}) || canvas != (visualRect{32, 541 + offset, 336, 64}) {
 			t.Fatal(host, canvas)
 		}
 	}
 	for _, view := range []string{"idle", "token", "device"} {
 		host, canvas := dashboardFooter(view, false)
-		if host != (visualRect{32, 448, 336, 82}) || canvas != (visualRect{32, 466, 336, 64}) {
+		if host != (visualRect{32, 528, 336, 82}) || canvas != (visualRect{32, 546, 336, 64}) {
 			t.Fatal(view, host, canvas)
 		}
 	}

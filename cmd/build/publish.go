@@ -123,15 +123,17 @@ func publishReleases(destination string, packages map[string]string, recordDir s
 			}
 		}
 	}
-	// Only a complete pair supersedes the old universal installer. Ignore
-	// directories and symlinks at that name, as well as any extracted app.
-	if packages[macArmZIP] != "" && packages[macIntelZIP] != "" {
-		path := filepath.Join(destination, legacyUniversalZIP)
-		info, err := os.Lstat(path)
-		if err == nil && info.Mode().IsRegular() {
-			changes = append(changes, releaseFileChange{target: path, backup: filepath.Join(output, legacyUniversalZIP+".old")})
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+	// The Apple Silicon package supersedes all historical Mac naming schemes.
+	// Ignore directories and symlinks at those names, as well as extracted apps.
+	if packages[macZIP] != "" {
+		for _, name := range []string{"Kobashi.zip", "Kobashi-macOS-arm64.zip", "Kobashi-macOS-x64.zip"} {
+			path := filepath.Join(destination, name)
+			info, err := os.Lstat(path)
+			if err == nil && info.Mode().IsRegular() {
+				changes = append(changes, releaseFileChange{target: path, backup: filepath.Join(output, name+".old")})
+			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	sumFile := filepath.Join(output, "SHA256SUMS.txt")

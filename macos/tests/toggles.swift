@@ -8,7 +8,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 
 class ToggleCheckDelegate: AppDelegate {
     var requests: [String] = []
-    var enabled = ["codexEnabled": true, "claudeEnabled": true, "grokEnabled": true]
+    var enabled = ["codexEnabled": true, "claudeEnabled": true, "grokEnabled": true, "antigravityEnabled": true]
     var step = 0
     let clicks = [
         ("codex",NSPoint(x:295,y:34),true),
@@ -19,14 +19,17 @@ class ToggleCheckDelegate: AppDelegate {
         ("claude",NSPoint(x:295,y:34),true),
         ("grok",NSPoint(x:295,y:34),true),
         ("grok",NSPoint(x:168,y:40),false),
-        ("grok",NSPoint(x:295,y:34),true)
+        ("grok",NSPoint(x:295,y:34),true),
+        ("antigravity",NSPoint(x:295,y:34),true),
+        ("antigravity",NSPoint(x:168,y:40),false),
+        ("antigravity",NSPoint(x:295,y:34),true)
     ]
 
     override func applicationDidFinishLaunching(_ notification: Notification) {
         check(createWindow(), "The isolated toggle window loads")
         startupState = .ready
         currentView = "connected"
-        status = ["connected": true, "codexEnabled": true, "claudeEnabled": true, "grokEnabled": true]
+        status = ["connected": true, "codexEnabled": true, "claudeEnabled": true, "grokEnabled": true, "antigravityEnabled": true]
         render()
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.clickNext() }
@@ -79,7 +82,7 @@ let application = NSApplication.shared
 application.setActivationPolicy(.regular)
 let toggles = ToggleCheckDelegate()
 application.delegate = toggles
-DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
     check(false, "The isolated mouse tests complete before the timeout")
 }
 application.run()

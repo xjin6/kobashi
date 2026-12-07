@@ -17,14 +17,24 @@ var Claude []byte
 //go:embed codex.png
 var Codex []byte
 
+//go:embed codex-menu.png
+var CodexMenu []byte
+
 //go:embed grok.png
 var Grok []byte
+
+//go:embed antigravity.png
+var Antigravity []byte
+
+//go:embed third-party-notices.txt
+var ThirdPartyNotices []byte
 
 //go:embed native-messages.json
 var NativeMessages []byte
 
 // White alpha templates rasterized from the established ui.html SVG paths.
 // The native renderers apply their own foreground tint without a SVG engine.
+//
 //go:embed theme-sun.png
 var ThemeSun []byte
 

@@ -50,7 +50,7 @@ enum NativeBackground {
     static var cache: [Bool:NSImage] = [:]
     static func image(dark: Bool) -> NSImage {
         if let image=cache[dark] {return image}
-        let w=400,h=576
+        let w=400,h=656
         let base: UInt32=dark ? 0x0a0c10 : 0xf0f4f0
         let layers: [(Double,Double,Double,Double,UInt32)] = dark
           ? [(0.5,0.8,0.5,0.12,0x8867ff),(0.8,0.2,0.5,0.12,0x3fb950),(0.2,0.5,0.6,0.15,0x58a6ff)]
@@ -151,7 +151,8 @@ func bundledMenuArtwork(_ name: String, opacity: CGFloat = 1) -> NSImage? {
         bundledMenuArtworkSources[name] = artwork
     }
     let source = artwork.source, crop = artwork.crop
-    let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { box in
+    let logicalSize: CGFloat = name == "grok" ? 18 : 16
+    let image = NSImage(size: NSSize(width: logicalSize, height: logicalSize), flipped: false) { box in
         let scale = min(box.width / crop.width, box.height / crop.height)
         let size = NSSize(width: crop.width * scale, height: crop.height * scale)
         let target = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
@@ -264,11 +265,11 @@ final class DecorationView: NSView {
                 }
             }
         } else {
-            rounded(NSRect(x:32,y:190,width:336,height:168),radius:12,fill:c.input,border:c.codeBorder)
+            rounded(NSRect(x:32,y:230,width:336,height:168),radius:12,fill:c.input,border:c.codeBorder)
             withShadow(.clear,blur:0) {
-                let circle=NSBezierPath(ovalIn:NSRect(x:33,y:386,width:12,height:12));circle.lineWidth=2;c.spinnerBorder.setStroke();circle.stroke()
+                let circle=NSBezierPath(ovalIn:NSRect(x:33,y:426,width:12,height:12));circle.lineWidth=2;c.spinnerBorder.setStroke();circle.stroke()
                 let start:CGFloat = -135+CGFloat(owner.dither.phase/0.7*360)
-                let arc=NSBezierPath();arc.appendArc(withCenter:NSPoint(x:39,y:392),radius:6,startAngle:start,endAngle:start+90);arc.lineWidth=2;c.accent.setStroke();arc.stroke()
+                let arc=NSBezierPath();arc.appendArc(withCenter:NSPoint(x:39,y:432),radius:6,startAngle:start,endAngle:start+90);arc.lineWidth=2;c.accent.setStroke();arc.stroke()
             }
         }
     }
@@ -291,9 +292,9 @@ final class FlippedView: NSView {
         case "connected", "device": break
         case "token":
             let focus = (owner.controls["token"] as? NSTextField)?.currentEditor() != nil
-            rounded(NSRect(x:60,y:271-owner.tokenShift,width:280,height:39),radius:10,fill:c.input,border:owner.tokenInvalid ? c.danger.withAlphaComponent(0.3) : focus ? c.hoverBorder:c.codeBorder)
+            rounded(NSRect(x:60,y:311-owner.tokenShift,width:280,height:39),radius:10,fill:c.input,border:owner.tokenInvalid ? c.danger.withAlphaComponent(0.3) : focus ? c.hoverBorder:c.codeBorder)
             if owner.tokenErrorHeight>0 {
-                let y=371-owner.tokenShift
+                let y=411-owner.tokenShift
                 rounded(NSRect(x:60,y:y,width:280,height:owner.tokenErrorHeight),radius:9,fill:c.danger.withAlphaComponent(NativeColors.dark ? 0.08:0.06),border:c.danger.withAlphaComponent(0.3))
                 let circle=NSBezierPath(ovalIn:NSRect(x:72.6,y:y+11.6,width:11.8,height:11.8));circle.lineWidth=1.2;c.danger.setStroke();circle.stroke()
                 let line=NSBezierPath();line.move(to:NSPoint(x:78.5,y:y+14.7));line.line(to:NSPoint(x:78.5,y:y+18));line.lineWidth=1.2;line.lineCapStyle = .round;line.stroke()
@@ -366,7 +367,7 @@ final class NativeCheckboxCell: NSButtonCell {
     override func hitTest(for event: NSEvent, in cellFrame: NSRect, of controlView: NSView) -> NSCell.HitResult {
         let point = controlView.convert(event.locationInWindow, from: nil)
         let hit: NSRect
-        if let button=controlView as? NativeButton,["claude","codex","grok"].contains(button.key) {hit=NSRect(x:273,y:22,width:44,height:24)} else {hit=cellFrame}
+        if let button=controlView as? NativeButton,["claude","codex","grok","antigravity"].contains(button.key) {hit=NSRect(x:273,y:22,width:44,height:24)} else {hit=cellFrame}
         return hit.contains(point) ? [.contentArea,.trackableArea]:[]
     }
 }
@@ -388,7 +389,7 @@ final class NativeButton: NSButton {
     var keyboardFocus = false
     var failed = false
     var animateEffects: Bool {owner?.dither.frozen != true && window?.isVisible == true && window?.isMiniaturized == false && !NSApp.isHidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion}
-    var bridgeButton: Bool {["claude","codex","grok"].contains(key)}
+    var bridgeButton: Bool {["claude","codex","grok","antigravity"].contains(key)}
     func transitionFrame() {
         let now=CACurrentMediaTime()
         let hoverProgress=min(1,(now-hoverStart)/0.2)
@@ -478,7 +479,7 @@ final class NativeButton: NSButton {
         let fg = c.text
         let font = NSFont.systemFont(ofSize: 14, weight: .semibold)
         switch key {
-        case "claude", "codex", "grok":
+        case "claude", "codex", "grok", "antigravity":
             rounded(bounds, radius: 12, fill: c.panel, border: c.border)
             nativeText(title,in:NSRect(x:63,y:18,width:180,height:15),font:.systemFont(ofSize:12),color:c.muted)
             let on = state == .on
@@ -583,7 +584,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     var statusPlaceholder: NSMenuItem?
     var closeToTray = true
     var desktopTimer: Timer?
-    var dither = DitherView(frame:NSRect(x:32,y:448,width:336,height:82))
+    var dither = DitherView(frame:NSRect(x:32,y:528,width:336,height:82))
     var controls: [String: NSView] = [:]
     var groups: [String: [NSView]] = [:]
     var currentView = "starting"
@@ -736,8 +737,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         menu.delegate = self
         for (field, title, artwork, action) in [
             ("claudeEnabled", "Claude", "claude", #selector(toggleClaude)),
-            ("codexEnabled", "Codex", "codex", #selector(toggleCodex)),
-            ("grokEnabled", "Grok", "grok", #selector(toggleGrok))
+            ("codexEnabled", "Codex", "codex-menu", #selector(toggleCodex)),
+            ("grokEnabled", "Grok", "grok", #selector(toggleGrok)),
+            ("antigravityEnabled", "Antigravity", "antigravity", #selector(toggleAntigravity))
         ] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
@@ -854,7 +856,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     @discardableResult func createWindow() -> Bool {
         if let url=Bundle.main.url(forResource:"native-messages",withExtension:"json"),
            let data=try? Data(contentsOf:url),let messages=try? JSONSerialization.jsonObject(with:data) as? [String:String] {launchMessages=messages}
-        for name in ["github","claude","codex","grok","theme-sun","theme-moon"] {
+        for name in ["github","claude","codex","grok","antigravity","theme-sun","theme-moon"] {
             guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
                   let image = NSImage(contentsOf: url) else {
                 showError("The app is missing its \(name) artwork.")
@@ -862,30 +864,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             }
             artwork[name] = image
         }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 576),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 656),
                           styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
         window.title = "Kobashi"
         window.delegate = self
         window.isReleasedWhenClosed = false
-        let content = FlippedView(frame: NSRect(x: 0, y: 0, width: 400, height: 576))
+        let content = FlippedView(frame: NSRect(x: 0, y: 0, width: 400, height: 656))
         content.owner = self
         window.contentView = content
         for kind in ["connected","device"] {
             let decoration=DecorationView();decoration.owner=self;decoration.kind=kind
-            add(decoration,key:kind+"Decoration",group:kind,y:0,height:576,x:0,width:400)
+            add(decoration,key:kind+"Decoration",group:kind,y:0,height:656,x:0,width:400)
         }
         window.center()
         let title = GradientField(labelWithString: "Kobashi")
         title.font = .systemFont(ofSize: 20, weight: .bold)
         add(title,key:"title",group:"all",y:22.5,height:23,x:62,width:75.546875)
         button("Toggle light/dark mode",key:"theme",group:"all",y:19,action:#selector(toggleTheme),x:336,width:32,height:32)
-        label("Route Claude Code, Codex and Grok Build\nthrough your GitHub Copilot subscription",key:"subtitle",group:"all",y:60,height:34,size:14)
-        label("Starting Kobashi…",key:"startingTitle",group:"starting",y:267,height:20,size:14)
+        label("Connect your AI apps through\nyour GitHub Copilot subscription",key:"subtitle",group:"all",y:60,height:34,size:14)
+        label("Starting Kobashi…",key:"startingTitle",group:"starting",y:307,height:20,size:14)
         (controls["startingTitle"] as? NativeLabel)?.alignment = .center
-        label("Restoring your saved connection.",key:"startingDetail",group:"starting",y:295,height:18,size:12)
+        label("Restoring your saved connection.",key:"startingDetail",group:"starting",y:335,height:18,size:12)
         (controls["startingDetail"] as? NativeLabel)?.alignment = .center
-        button("Connect with GitHub",key:"connect",group:"sign-in",y:250.5,action:#selector(connect),x:93.828125,width:212.34375,height:42)
+        button("Connect with GitHub",key:"connect",group:"sign-in",y:290.5,action:#selector(connect),x:93.828125,width:212.34375,height:42)
         let hint = "Have an access token?"
         let link = "Paste it instead"
         let hintFont = NSFont.systemFont(ofSize: 12)
@@ -893,8 +895,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         let linkWidth=(link as NSString).size(withAttributes:[.font:hintFont]).width
         let space=(" " as NSString).size(withAttributes:[.font:hintFont]).width
         let hintX=(400-hintWidth-space-linkWidth)/2
-        label(hint,key:"tokenTeaser",group:"idle",y:310.5,height:15,x:hintX,width:hintWidth+1,size:12)
-        button(link,key:"tokenView",group:"idle",y:310.5,action:#selector(tokenView),x:hintX+hintWidth+space,width:linkWidth+1,height:15)
+        label(hint,key:"tokenTeaser",group:"idle",y:350.5,height:15,x:hintX,width:hintWidth+1,size:12)
+        button(link,key:"tokenView",group:"idle",y:350.5,action:#selector(tokenView),x:hintX+hintWidth+space,width:linkWidth+1,height:15)
         let token = NSSecureTextField()
         token.placeholderString = "Paste your access token"
         token.setAccessibilityLabel("Access token")
@@ -903,16 +905,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         token.focusRingType = .none
         token.font = NSFont(name:"Menlo-Regular",size:13) ?? .monospacedSystemFont(ofSize:13,weight:.regular)
         token.delegate = self
-        add(token,key:"token",group:"token",y:281,height:19,x:72,width:256)
-        button("Connect",key:"login",group:"token",y:320,action:#selector(login),x:60,width:280,height:41)
-        label("Enter this code at GitHub",key:"deviceLabel",group:"device",y:211,height:15,x:53,width:294,size:12)
+        add(token,key:"token",group:"token",y:321,height:19,x:72,width:256)
+        button("Connect",key:"login",group:"token",y:360,action:#selector(login),x:60,width:280,height:41)
+        label("Enter this code at GitHub",key:"deviceLabel",group:"device",y:251,height:15,x:53,width:294,size:12)
         (controls["deviceLabel"] as? NativeLabel)?.alignment = .center
-        button("https://github.com/login/device",key:"browser",group:"device",y:237,action:#selector(openGitHub),x:53,width:294,height:16)
+        button("https://github.com/login/device",key:"browser",group:"device",y:277,action:#selector(openGitHub),x:53,width:294,height:16)
         let code = GradientField(labelWithString: "")
         code.font = NSFont(name:"Menlo-Bold",size:32) ?? .monospacedSystemFont(ofSize:32,weight:.heavy)
         code.centered = true
-        add(code,key:"code",group:"device",y:266,height:38,x:53,width:294)
-        button("Copy",key:"copy",group:"device",y:314,action:#selector(copyCode),x:165.4375,width:69.109375,height:23)
+        add(code,key:"code",group:"device",y:306,height:38,x:53,width:294)
+        button("Copy",key:"copy",group:"device",y:354,action:#selector(copyCode),x:165.4375,width:69.109375,height:23)
         label("",key:"account",group:"connected",y:134.5,height:16,x:78,width:140,size:13)
         button("Disconnect",key:"disconnect",group:"connected",y:128,action:#selector(disconnect),x:252.375,width:96.625,height:29)
         label("AI credits this cycle",key:"usageLabel",group:"connected",y:170,height:14,x:51,width:170,size:11)
@@ -921,7 +923,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         checkbox("Claude Bridge",key:"claude",group:"connected",y:213,height:68,action:#selector(toggleClaude))
         checkbox("Codex Bridge",key:"codex",group:"connected",y:293,height:68,action:#selector(toggleCodex))
         checkbox("Grok Bridge",key:"grok",group:"connected",y:373,height:68,action:#selector(toggleGrok))
-        for (name,y,action) in [("claude",CGFloat(231),#selector(openClaude)),("codex",CGFloat(311),#selector(openCodex)),("grok",CGFloat(391),#selector(openGrok))] {
+        checkbox("Antigravity Bridge",key:"antigravity",group:"connected",y:453,height:68,action:#selector(toggleAntigravity))
+        for (name,y,action) in [("claude",CGFloat(231),#selector(openClaude)),("codex",CGFloat(311),#selector(openCodex)),("grok",CGFloat(391),#selector(openGrok)),("antigravity",CGFloat(471),#selector(openAntigravity))] {
             button("Open \(name.capitalized)",key:name+"Launch",group:"connected",y:y,action:action,x:51,width:32,height:32)
         }
         label("Settings", key: "settingsTitle", group: "settings", y: 70, height: 32, width: 260, size: 18)
@@ -938,7 +941,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         button("Version",key:"project",group:"all",y:548,action:#selector(openProject),x:32,width:336,height:12)
         window.contentView?.addSubview(dither)
         dither.frameTick = { [weak self] in
-            guard let self else{return};for name in ["claude","codex","grok","deviceDecoration"] {self.controls[name]?.needsDisplay=true}
+            guard let self else{return};for name in ["claude","codex","grok","antigravity","deviceDecoration"] {self.controls[name]?.needsDisplay=true}
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(syncAnimation), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         render()
@@ -951,11 +954,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
 
     func startServer() {
         guard let resources = Bundle.main.resourceURL else { showError("The app bundle has no resources."); return }
-        #if arch(arm64)
         let binary = "kobashi-arm64"
-        #else
-        let binary = "kobashi-x64"
-        #endif
         let process = Process()
         process.executableURL = resources.appendingPathComponent("bin/\(binary)")
         process.arguments = ["--no-open"]
@@ -1020,7 +1019,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                 } catch { message = error.localizedDescription }
                 if let response = response as? HTTPURLResponse, response.statusCode != 200 {
                     let code = result?["error"] as? String ?? "Native bridge error \(response.statusCode)."
-                    let names = ["/api/claude/open":"Claude","/api/codex/open":"Codex","/api/grok/open":"Grok"]
+                    let names = ["/api/claude/open":"Claude","/api/codex/open":"Codex","/api/grok/open":"Grok","/api/antigravity/open":"Antigravity"]
                     if let name=names[path] {message=(self.launchMessages[code] ?? self.launchMessages["launch_failed"] ?? "Could not open {app}.").replacingOccurrences(of:"{app}",with:name)} else {message=code}
                 }
             }
@@ -1100,7 +1099,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         busy = true
         activePath=path
         if path == "/api/token-login" {tokenInvalid=false}
-        let launchKey=["/api/claude/open":"claudeLaunch","/api/codex/open":"codexLaunch","/api/grok/open":"grokLaunch"][path]
+        let launchKey=["/api/claude/open":"claudeLaunch","/api/codex/open":"codexLaunch","/api/grok/open":"grokLaunch","/api/antigravity/open":"antigravityLaunch"][path]
         if let launchKey {(controls[launchKey] as? NativeButton)?.failed=false}
         stateRevision &+= 1
         noticeRevision = UUID()
@@ -1110,7 +1109,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             ($0 as? NSTextField)?.currentEditor() === window.firstResponder
         }) { actionFocus = field }
         notice = "Working..."
-        if let name=["/api/claude/open":"Claude","/api/codex/open":"Codex","/api/grok/open":"Grok"][path] {notice="Opening \(name)…"}
+        if let name=["/api/claude/open":"Claude","/api/codex/open":"Codex","/api/grok/open":"Grok","/api/antigravity/open":"Antigravity"][path] {notice="Opening \(name)…"}
         render()
         request(path, body: body) { [weak self] value, error in
             guard let self else { return }
@@ -1161,12 +1160,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                     self.settings = value
                     self.closeToTray = value["closeToTray"] as? Bool ?? self.closeToTray
                     self.notice = "Settings saved."
-                case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok":
-                    for field in ["codexEnabled", "claudeEnabled", "grokEnabled"] {
+                case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity":
+                    for field in ["codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled"] {
                         if let enabled = value[field] as? Bool { self.status[field] = enabled }
                     }
-                case "/api/codex/open", "/api/claude/open", "/api/grok/open":
-                    self.notice = (["/api/claude/open":"Claude","/api/codex/open":"Codex","/api/grok/open":"Grok"][path] ?? "App") + (value["state"] as? String == "already_running" ? " is already running." : " opened.")
+                case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open":
+                    self.notice = (["/api/claude/open":"Claude","/api/codex/open":"Codex","/api/grok/open":"Grok","/api/antigravity/open":"Antigravity"][path] ?? "App") + (value["state"] as? String == "already_running" ? " is already running." : " opened.")
                     DispatchQueue.main.asyncAfter(deadline:.now()+6) { [weak self] in
                         guard let self, self.noticeRevision==revision else{return}; self.notice="";self.render()
                     }
@@ -1178,6 +1177,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                     self.refresh()
                 case "/api/appearance": self.status["appearance"] = value["appearance"]
                 default: self.refresh()
+                }
+                if value["restartRequired"] as? Bool == true {
+                    self.notice = self.launchMessages["antigravity_restart_required"] ?? "Quit and reopen the Kobashi Antigravity profile to refresh its models. Your personal Antigravity window is separate."
+                    DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
+                        guard let self, self.noticeRevision==revision else{return}; self.notice="";self.render()
+                    }
                 }
             }
             self.render()
@@ -1245,16 +1250,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         let appearance = status["appearance"] as? String ?? "system"
         NSApp.appearance = appearance == "dark" ? NSAppearance(named: .darkAqua) : appearance == "light" ? NSAppearance(named: .aqua) : nil
         let colors = NativeColors.current
-        controls["connect"]?.frame.origin.y = currentView == "token" ? 215-tokenShift:250.5
-        controls["token"]?.frame.origin.y=281-tokenShift
-        controls["login"]?.frame.origin.y=320-tokenShift
+        controls["connect"]?.frame.origin.y = currentView == "token" ? 255-tokenShift:290.5
+        controls["token"]?.frame.origin.y=321-tokenShift
+        controls["login"]?.frame.origin.y=360-tokenShift
         let usageOffset:CGFloat=usageValues == nil ? 0:5
-        for (index,name) in ["claude","codex","grok"].enumerated() {
+        for (index,name) in ["claude","codex","grok","antigravity"].enumerated() {
             let top=213+CGFloat(index)*80+usageOffset
             controls[name]?.frame.origin.y=top
             controls[name+"Launch"]?.frame.origin.y=top+18
         }
-        let footerTop:CGFloat=currentView == "connected" ? 525+usageOffset:530
+        let footerTop:CGFloat=currentView == "connected" ? 605+usageOffset:610
         controls["project"]?.frame.origin.y=footerTop+18
         let hostHeight:CGFloat=currentView == "connected" ? 84:82
         dither.padding=currentView == "connected" ? 20:18
@@ -1262,20 +1267,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         if let button=controls["copy"] as? NSButton {
             button.title=copied ? "Copied!":"Copy"
             let width:CGFloat=copied ? ("Copied!" as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:11)]).width+42:69.109375
-            button.frame=NSRect(x:(400-width)/2,y:314,width:width,height:23)
+            button.frame=NSRect(x:(400-width)/2,y:354,width:width,height:23)
         }
         let noticeFrame: NSRect
         switch currentView {
-        case "starting": noticeFrame=NSRect(x:32,y:335,width:336,height:60)
+        case "starting": noticeFrame=NSRect(x:32,y:375,width:336,height:60)
         case "bridge-error": noticeFrame=NSRect(x:32,y:252,width:336,height:90)
         case "connected":
             let text=notice.isEmpty ? status["error"] as? String ?? "":notice
             let height=min(34,textHeight(text,width:336,line:16))
             noticeFrame=NSRect(x:32,y:60+(34-height)/2,width:336,height:height)
         case "settings": noticeFrame = NSRect(x: 32, y: 320, width: 336, height: 36)
-        case "token": noticeFrame=tokenErrorHeight>0 ? NSRect(x:92,y:381-tokenShift,width:236,height:tokenErrorHeight-20):NSRect(x:60,y:371,width:280,height:54)
-        case "device": noticeFrame = NSRect(x:54,y:384,width:314,height:16)
-        default: noticeFrame = NSRect(x: 32, y: 334, width: 336, height: 70)
+        case "token": noticeFrame=tokenErrorHeight>0 ? NSRect(x:92,y:421-tokenShift,width:236,height:tokenErrorHeight-20):NSRect(x:60,y:411,width:280,height:54)
+        case "device": noticeFrame = NSRect(x:54,y:424,width:314,height:16)
+        default: noticeFrame = NSRect(x: 32, y: 374, width: 336, height: 70)
         }
         controls["notice"]?.frame = noticeFrame
         (controls["notice"] as? NativeLabel)?.fixedLineHeight=currentView=="connected" ? 16:currentView=="token" ? 18:nil
@@ -1296,13 +1301,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         (controls["login"] as? NSButton)?.isEnabled = !busy && !(token?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         (controls["login"] as? NSButton)?.title = busy && currentView=="token" ? "Verifying…" : "Connect"
         controls["login"]?.alphaValue=(controls["login"] as? NSButton)?.isEnabled == true ? 1:0.45
-        for (key, field) in [("codex", "codexEnabled"), ("claude", "claudeEnabled"), ("grok", "grokEnabled")] {
+        for (key, field) in [("codex", "codexEnabled"), ("claude", "claudeEnabled"), ("grok", "grokEnabled"), ("antigravity", "antigravityEnabled")] {
             (controls[key] as? NativeButton)?.confirmState(status[field] as? Bool == true,animated:!changedView)
         }
-        for (name, supported) in [("codex", "desktopLaunchSupported"), ("claude", "claudeDesktopLaunchSupported"), ("grok", "grokDesktopLaunchSupported")] {
+        for (name, supported) in [("codex", "desktopLaunchSupported"), ("claude", "claudeDesktopLaunchSupported"), ("grok", "grokDesktopLaunchSupported"), ("antigravity", "antigravityDesktopLaunchSupported")] {
             let button = controls[name + "Launch"] as? NativeButton
             button?.isEnabled = !busy && status["connected"] as? Bool == true && status[supported] as? Bool == true &&
-                (name != "grok" || status["grokEnabled"] as? Bool == true)
+                (name != "grok" || status["grokEnabled"] as? Bool == true) &&
+                (name != "antigravity" || status["antigravityEnabled"] as? Bool == true)
             button?.alphaValue=busy && activePath=="/api/\(name)/open" ? 0.65:1
             if button?.isEnabled != true {button?.setHover(false);button?.failed=false}
         }
@@ -1334,6 +1340,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         setLabel("notice", message)
         controls["subtitle"]?.isHidden = currentView == "settings" || (currentView == "connected" && !message.isEmpty)
         if !message.isEmpty, !["Working...", "Settings saved.", "Code copied."].contains(message),
+           message != launchMessages["antigravity_restart_required"],
            !message.hasPrefix("Opening "), !message.hasSuffix(" opened."), !message.hasSuffix(" is already running."),
            currentView != "device", currentView != "starting", !terminating, message != "Changes are saved automatically." {
             (controls["notice"] as? NativeLabel)?.textColor = colors.danger
@@ -1345,7 +1352,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         window.defaultButtonCell = (controls[currentView == "token" ? "login" : "connect"] as? NSButton)?.cell as? NSButtonCell
         if !["idle", "token"].contains(currentView) { window.defaultButtonCell = nil }
         window.contentView?.needsDisplay = true
-        dither.active = startupState == .ready && !terminating && ["codexEnabled", "claudeEnabled", "grokEnabled"].contains { status[$0] as? Bool == true }
+        dither.active = startupState == .ready && !terminating && ["codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled"].contains { status[$0] as? Bool == true }
         dither.spinner=currentView == "device"
         dither.isHidden = currentView == "settings"
         dither.sync()
@@ -1376,9 +1383,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     @objc func toggleCodex() { action("/api/toggle-codex") }
     @objc func toggleClaude() { action("/api/toggle-claude") }
     @objc func toggleGrok() { action("/api/toggle-grok") }
+    @objc func toggleAntigravity() { action("/api/toggle-antigravity") }
     @objc func openClaude() { action("/api/claude/open") }
     @objc func openCodex() { action("/api/codex/open") }
     @objc func openGrok() { action("/api/grok/open") }
+    @objc func openAntigravity() { action("/api/antigravity/open") }
     @objc func disconnect() { action("/api/disconnect") }
     @objc func settingsView() { currentView = "settings"; notice = ""; render(); window.makeFirstResponder(controls["startup"]) }
     @objc func saveStartup() { action("/api/settings", ["startAtLogin": (controls["startup"] as? NSButton)?.state == .on]) }

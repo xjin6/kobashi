@@ -207,7 +207,7 @@ func (a *App) injectCodex() error {
 			source = []byte(restoreConfig(string(source), "", a.path("codex-model-catalog.json")))
 		}
 	}
-	args := []string{"--image-mcp", "--home", a.options.Home, "--port-offset", fmt.Sprint(a.options.Ports.Codex - 18921)}
+	args := []string{"--image-mcp", "--home", a.options.Home, "--port-offset", fmt.Sprint(a.options.Ports.Codex - 18921), "--bridge-pid", fmt.Sprint(os.Getpid())}
 	if err = writeAtomic(configPath, []byte(injectConfigOptions(string(source), a.options.Ports.Codex, a.path("codex-model-catalog.json"), nativeAuth, a.options.Executable, args))); err != nil {
 		return err
 	}

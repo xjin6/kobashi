@@ -1,0 +1,370 @@
+//go:build windows
+
+package desktop
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/png"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/xjin6/kobashi/internal/bridge"
+)
+
+func isolatedPaintWindow(t testing.TB, dpi int) *Window {
+	t.Helper()
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	if active != nil {
+		t.Fatal("another UI owns this process")
+	}
+	if f := user.NewProc("SetThreadDpiAwarenessContext"); f.Find() == nil {
+		previous, _, _ := f.Call(^uintptr(3))
+		t.Cleanup(func() { f.Call(previous) })
+	}
+	// The packaged EXE opts into common-controls v6. Go test binaries do not
+	// have that manifest, so activate the same native control implementation.
+	manifest := filepath.Join(t.TempDir(), "controls.manifest")
+	if err := os.WriteFile(manifest, []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<assemblyIdentity type="win32" name="Kobashi.Isolated.UI" version="1.0.0.0"/>
+<dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="amd64" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>
+</assembly>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var activation struct {
+		Size, Flags                  uint32
+		Source                       *uint16
+		Architecture, Language       uint16
+		Directory, Resource, AppName *uint16
+		Module                       uintptr
+	}
+	activation.Size = uint32(unsafe.Sizeof(activation))
+	activation.Source = wide(manifest)
+	ctx, _, err := kernel.NewProc("CreateActCtxW").Call(uintptr(unsafe.Pointer(&activation)))
+	if ctx == ^uintptr(0) {
+		t.Fatal("create native v6 context", err)
+	}
+	t.Cleanup(func() { kernel.NewProc("ReleaseActCtx").Call(ctx) })
+	var cookie uintptr
+	if ok, _, err := kernel.NewProc("ActivateActCtx").Call(ctx, uintptr(unsafe.Pointer(&cookie))); ok == 0 {
+		t.Fatal("activate native v6 controls", err)
+	}
+	t.Cleanup(func() { kernel.NewProc("DeactivateActCtx").Call(0, cookie) })
+	w := &Window{dpi: dpi, view: "connected", noTransitions: true, phase: 1.25, events: make(chan event, 32),
+		status: map[string]any{"ready": true, "connected": true, "appearance": "dark", "version": "3.1.0", "username": "example", "claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false,
+			"desktopLaunchSupported": true, "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": false, "antigravityDesktopLaunchSupported": true, "usage": map[string]any{"creditsUsed": 120.5, "entitlement": 1000.0}},
+		settings: map[string]any{"startAtLogin": false, "closeToTray": true}}
+	if err := w.loadArtwork(); err != nil {
+		t.Fatal(err)
+	}
+	active = w
+	t.Cleanup(func() { active = nil })
+	w.fonts()
+	w.updateIcons()
+	class := windowClass{Procedure: syscall.NewCallback(windowProc), Icon: w.icon, SmallIcon: w.smallIcon, Cursor: proc("LoadCursorW", 0, 32512), Name: wide("KobashiIsolatedPaintTest")}
+	class.Size = uint32(unsafe.Sizeof(class))
+	if proc("RegisterClassExW", uintptr(unsafe.Pointer(&class))) == 0 {
+		t.Fatal("register isolated class")
+	}
+	t.Cleanup(func() { proc("UnregisterClassW", uintptr(unsafe.Pointer(class.Name)), 0) })
+	w.Handle = proc("CreateWindowExW", 0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(wide("Kobashi · isolated Windows preview"))), 0x02ca0000, 80, 80, 400, dashboardHeight, 0, 0, 0, 0)
+	if w.Handle == 0 {
+		t.Fatal("create isolated window")
+	}
+	t.Cleanup(func() {
+		proc("DestroyWindow", w.Handle)
+		if w.icon != 0 {
+			proc("DestroyIcon", w.icon)
+		}
+		if w.smallIcon != 0 {
+			proc("DestroyIcon", w.smallIcon)
+		}
+		var msg message
+		for proc("PeekMessageW", uintptr(unsafe.Pointer(&msg)), 0, 0x12, 0x12, 1) != 0 {
+		}
+	})
+	w.fixedSize(80, 0)
+	if err := w.build(); err != nil {
+		t.Fatal(err)
+	}
+	w.render()
+	proc("ShowWindow", w.Handle, 4)
+	flushNativePaint(w)
+	return w
+}
+
+func flushNativePaint(w *Window) {
+	proc("RedrawWindow", w.Handle, 0, 0, 0x181) // invalidate + all children + update now
+	var msg message
+	for proc("PeekMessageW", uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1) != 0 {
+		if msg.Message == 0x12 {
+			continue
+		}
+		proc("TranslateMessage", uintptr(unsafe.Pointer(&msg)))
+		proc("DispatchMessageW", uintptr(unsafe.Pointer(&msg)))
+	}
+	gdi.NewProc("GdiFlush").Call()
+}
+
+func TestWindowsLiveHeaderAndNativeStateRepaints(t *testing.T) {
+	w := isolatedPaintWindow(t, 144)
+	for _, theme := range []string{"dark", "light", "dark", "light"} {
+		w.status["appearance"] = theme
+		w.render()
+		flushNativePaint(w)
+		if proc("IsWindowVisible", w.control(12)) != 0 {
+			t.Fatal("empty header feedback covers route description")
+		}
+		var bounds rect
+		proc("GetWindowRect", w.control(13), uintptr(unsafe.Pointer(&bounds)))
+		header := captureWindowPixels(t, w.control(13), int(bounds.Right-bounds.Left), int(bounds.Bottom-bounds.Top), false)
+		want := captureClient(t, w.control(13), header.Rect.Dx(), header.Rect.Dy())
+		if !bytes.Equal(header.Pix, want.Pix) {
+			t.Fatalf("%s live description differs from its unobscured paint", theme)
+		}
+		for _, id := range []int{idTheme, idDisconnect, idClaude} {
+			h := w.control(id)
+			proc("GetWindowRect", h, uintptr(unsafe.Pointer(&bounds)))
+			width, height := int(bounds.Right-bounds.Left), int(bounds.Bottom-bounds.Top)
+			before := captureWindowPixels(t, h, width, height, false)
+			wanted := captureClient(t, h, width, height)
+			if !bytes.Equal(before.Pix, wanted.Pix) {
+				t.Errorf("%s control %d live pixels differ from custom paint", theme, id)
+			}
+			// These messages repaint native controls without sending WM_PAINT.
+			// No system button text/background may appear between our frames.
+			for _, m := range []struct {
+				msg   uint32
+				value uintptr
+			}{{0xf3, 1}, {0xf3, 0}, {0x31a, 0}} {
+				proc("SendMessageW", h, uintptr(m.msg), m.value, 0)
+				after := captureWindowPixels(t, h, width, height, false)
+				if !bytes.Equal(before.Pix, after.Pix) {
+					t.Errorf("%s control %d leaked default drawing after %#x", theme, id, m.msg)
+				}
+			}
+			flushNativePaint(w)
+		}
+		if dir := os.Getenv("KOBASHI_UI_CAPTURE_DIR"); dir != "" {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Create(filepath.Join(dir, theme+"-connected-live-144.png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, captureWindowPixels(t, w.Handle, 600, dashboardHeight*144/96, false))
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestWindowsTrayBridgeMenuStates(t *testing.T) {
+	w := isolatedPaintWindow(t, 144)
+	for _, state := range []struct {
+		view            string
+		connected, busy bool
+	}{{"starting", false, false}, {"idle", false, false}, {"connected", true, false}, {"connected", true, true}, {"quitting", true, false}} {
+		w.view, w.status["connected"], w.busy = state.view, state.connected, state.busy
+		menu := w.createTrayMenu()
+		if menu == 0 {
+			t.Fatal("create tray menu")
+		}
+		for _, row := range trayBridges {
+			info := menuItemInfo{Mask: 0x1 | 0x2 | 0x40}
+			name := make([]uint16, 32)
+			info.Text = &name[0]
+			info.Length = uint32(len(name))
+			info.Size = uint32(unsafe.Sizeof(info))
+			if proc("GetMenuItemInfoW", menu, uintptr(row.id), 0, uintptr(unsafe.Pointer(&info))) == 0 {
+				t.Fatal("missing bridge row", row.title)
+			}
+			if syscall.UTF16ToString(name) != row.title {
+				t.Fatal("lost native menu label", row.title, syscall.UTF16ToString(name))
+			}
+			actionable := w.trayConnected() && !w.busy
+			if (info.State&3 == 0) != actionable {
+				t.Fatal("incorrect menu action state", state, row.title)
+			}
+			if (info.State&8 != 0) != (w.trayConnected() && w.status[row.field] == true) {
+				t.Fatal("incorrect checked state", row.title)
+			}
+		}
+		proc("DestroyMenu", menu)
+	}
+}
+
+func BenchmarkWindowsThemeSwitch(b *testing.B) {
+	w := isolatedPaintWindow(b, 144)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		w.status["appearance"] = []string{"light", "dark"}[i%2]
+		w.render()
+		flushNativePaint(w)
+	}
+}
+
+type previewTransport func(*http.Request) (*http.Response, error)
+
+func (f previewTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestWindowsAppearanceRespondsBeforePersistenceAndRollsBackFailure(t *testing.T) {
+	w := isolatedPaintWindow(t, 144)
+	root := t.TempDir()
+	a, err := bridge.New(bridge.Options{Home: root, CodexHome: filepath.Join(root, ".codex")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	defer a.Stop()
+	release := make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	w.client = &http.Client{Transport: previewTransport(func(r *http.Request) (*http.Response, error) {
+		<-release
+		return nil, errors.New("synthetic save failure")
+	})}
+	previousRevision := w.stateRevision
+	w.post("/api/appearance", map[string]any{"appearance": "light"})
+	if w.dark || w.busy || !w.appearancePending {
+		t.Fatal("theme waits for persistence or disables unrelated controls")
+	}
+	if proc("IsWindowVisible", w.control(13)) == 0 || proc("IsWindowVisible", w.control(12)) != 0 {
+		t.Fatal("theme change replaced the description with Working")
+	}
+	w.accept(event{path: "refresh", revision: previousRevision, value: map[string]any{"appearance": "dark"}})
+	if w.dark {
+		t.Fatal("old status rolled back immediate appearance")
+	}
+	once.Do(func() { close(release) })
+	select {
+	case e := <-w.events:
+		w.accept(e)
+		if !w.dark || w.appearancePending || !strings.Contains(w.notice, "synthetic save failure") {
+			t.Fatal("failed persistence did not restore theme")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("appearance request did not finish")
+	}
+}
+
+func TestWindowsTrayActionsUseExistingToggleAPI(t *testing.T) {
+	w := isolatedPaintWindow(t, 144)
+	root := t.TempDir()
+	a, err := bridge.New(bridge.Options{Home: root, CodexHome: filepath.Join(root, ".codex")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	defer a.Stop()
+	calls := make(chan string, 3)
+	w.client = &http.Client{Transport: previewTransport(func(r *http.Request) (*http.Response, error) {
+		calls <- r.URL.Path
+		field := strings.TrimPrefix(r.URL.Path, "/api/toggle-") + "Enabled"
+		value := field == "grokEnabled" || field == "antigravityEnabled"
+		data, _ := json.Marshal(map[string]any{field: value})
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	})}
+	proc("ShowWindow", w.Handle, 0)
+	for _, row := range trayBridges {
+		w.activateTrayItem(uintptr(row.id))
+		select {
+		case e := <-w.events:
+			w.accept(e)
+		case <-time.After(5 * time.Second):
+			t.Fatal("tray toggle did not complete", row.title)
+		}
+		if path := <-calls; path != "/api/toggle-"+strings.ToLower(row.title) {
+			t.Fatal("wrong route", path)
+		}
+		if proc("IsWindowVisible", w.Handle) != 0 {
+			t.Fatal("tray action unexpectedly opened dashboard")
+		}
+		if w.status[row.field] != (row.field == "grokEnabled" || row.field == "antigravityEnabled") {
+			t.Fatal("confirmed state not reflected", row.title)
+		}
+	}
+	w.status["connected"] = false
+	w.activateTrayItem(idClaude)
+	select {
+	case path := <-calls:
+		t.Fatal("disconnected menu called gateway", path)
+	default:
+	}
+}
+
+// Opt-in interactive harness: real production Win32 controls with synthetic
+// state and a fake transport. It never binds live ports or writes client config.
+func TestWindowsInteractivePreview(t *testing.T) {
+	if os.Getenv("KOBASHI_UI_PREVIEW") != "1" {
+		t.Skip("opt-in native preview")
+	}
+	w := isolatedPaintWindow(t, 144)
+	w.noTransitions = false
+	root := t.TempDir()
+	a, err := bridge.New(bridge.Options{Home: root, CodexHome: filepath.Join(root, ".codex"), Version: "3.1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	defer a.Stop()
+	w.client = &http.Client{}
+	var mu sync.Mutex
+	toggles := map[string]bool{"claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false}
+	w.client.Transport = previewTransport(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		out := map[string]any{"ok": true}
+		if strings.HasPrefix(r.URL.Path, "/api/toggle-") {
+			field := strings.TrimPrefix(r.URL.Path, "/api/toggle-") + "Enabled"
+			toggles[field] = !toggles[field]
+			out = map[string]any{field: toggles[field]}
+		} else if r.URL.Path == "/api/appearance" {
+			_ = json.NewDecoder(r.Body).Decode(&out)
+		}
+		data, _ := json.Marshal(out)
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	})
+	if err := w.addTray(); err != nil {
+		t.Fatal(err)
+	}
+	proc("SetWindowTextW", w.Handle, uintptr(unsafe.Pointer(wide("Kobashi · isolated Windows preview"))))
+	w.render()
+	deadline := time.Now().Add(5 * time.Minute)
+	fmt.Println("Isolated Windows preview ready; auto-closes in five minutes.")
+	for time.Now().Before(deadline) && proc("IsWindow", w.Handle) != 0 {
+		var msg message
+		if proc("PeekMessageW", uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1) != 0 {
+			if msg.Message == 0x12 {
+				break
+			}
+			if msg.Message == 0x100 && msg.WParam == 0x77 {
+				w.trayMenu() // F8 opens the actual tray popup in this test only.
+				continue
+			}
+			if proc("IsDialogMessageW", w.Handle, uintptr(unsafe.Pointer(&msg))) == 0 {
+				proc("TranslateMessage", uintptr(unsafe.Pointer(&msg)))
+				proc("DispatchMessageW", uintptr(unsafe.Pointer(&msg)))
+			}
+		} else {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}

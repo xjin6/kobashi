@@ -18,6 +18,10 @@ import (
 )
 
 func captureClient(t *testing.T, hwnd uintptr, width, height int) *image.NRGBA {
+	return captureWindowPixels(t, hwnd, width, height, true)
+}
+
+func captureWindowPixels(t *testing.T, hwnd uintptr, width, height int, print bool) *image.NRGBA {
 	t.Helper()
 	dc := proc("GetDC", hwnd)
 	defer proc("ReleaseDC", hwnd, dc)
@@ -39,7 +43,11 @@ func captureClient(t *testing.T, hwnd uintptr, width, height int) *image.NRGBA {
 	defer gdi.NewProc("DeleteObject").Call(bitmap)
 	old, _, _ := gdi.NewProc("SelectObject").Call(mem, bitmap)
 	defer gdi.NewProc("SelectObject").Call(mem, old)
-	proc("SendMessageW", hwnd, 0x317, mem, 0x14)
+	if print {
+		proc("SendMessageW", hwnd, 0x317, mem, 0x14)
+	} else {
+		gdi.NewProc("BitBlt").Call(mem, 0, 0, uintptr(width), uintptr(height), dc, 0, 0, 0xcc0020)
+	}
 	gdi.NewProc("GdiFlush").Call()
 	im := image.NewNRGBA(image.Rect(0, 0, width, height))
 	kernel.NewProc("RtlMoveMemory").Call(uintptr(unsafe.Pointer(&im.Pix[0])), pixels, uintptr(len(im.Pix)))
@@ -77,7 +85,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	}
 	defer proc("UnregisterClassW", uintptr(unsafe.Pointer(class.Name)), 0)
 	w.Handle = proc("CreateWindowExW", 0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(wide("Isolated UI test"))),
-		0x82000000, 0, 0, 400, 576, 0, 0, 0, 0)
+		0x82000000, 0, 0, 400, dashboardHeight, 0, 0, 0, 0)
 	if w.Handle == 0 {
 		t.Fatal("could not create isolated native UI")
 	}
@@ -204,11 +212,13 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 				w.busy = false
 				w.render()
 			}
-			screenshot := captureClient(t, w.Handle, 400, 576)
-			want := themePalette(theme == "dark", w.highContrast)
+			screenshot := captureClient(t, w.Handle, 400, dashboardHeight)
 			background := screenshot.NRGBAAt(5, 5)
-			if background != (color.NRGBA{R: byte(want.background >> 16), G: byte(want.background >> 8), B: byte(want.background), A: 255}) {
-				t.Fatalf("%s/%s has an incorrect plain background: %v", theme, view, background)
+			// The retained UI has position-dependent radial layers, not a
+			// flat palette swatch (the old assertion was never run on Windows).
+			want := dashboardBackground(theme == "dark").NRGBAAt(5, 5)
+			if background != want {
+				t.Fatalf("%s/%s has an incorrect composited background: %v, want %v", theme, view, background, want)
 			}
 			if dir := os.Getenv("KOBASHI_UI_CAPTURE_DIR"); dir != "" {
 				if err := os.MkdirAll(dir, 0700); err != nil {
@@ -229,7 +239,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	}
 	for id, want := range map[int]rect{
 		idTheme:  {336, 19, 368, 51},
-		idClaude: {305, 240, 349, 264}, idCodex: {305, 320, 349, 344}, idGrok: {305, 400, 349, 424},
+		idClaude: {305, 240, 349, 264}, idCodex: {305, 320, 349, 344}, idGrok: {305, 400, 349, 424}, idAntigravity: {305, 480, 349, 504},
 		idStartup: {32, 118, 368, 206}, idTray: {32, 218, 368, 306},
 		idDone: {32, 372, 368, 410}, idQuit: {144, 418, 256, 442},
 	} {
@@ -240,7 +250,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 			t.Fatal("control does not match old UI geometry", id, got, want)
 		}
 	}
-	for _, id := range []int{idClaude, idCodex, idGrok, idStartup, idTray} {
+	for _, id := range []int{idClaude, idCodex, idGrok, idAntigravity, idStartup, idTray} {
 		if proc("GetWindowLongW", w.control(id), ^uintptr(15))&0xf != 3 {
 			t.Fatal("custom appearance discarded native checkbox semantics", id)
 		}
@@ -257,7 +267,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 			assertStatus(idConnect, "Connect with GitHub", w.palette.text)
 			var client rect
 			proc("GetClientRect", w.Handle, uintptr(unsafe.Pointer(&client)))
-			if int(client.Right) != 400*dpi/96 || int(client.Bottom) != 576*dpi/96 {
+			if int(client.Right) != 400*dpi/96 || int(client.Bottom) != dashboardHeight*dpi/96 {
 				t.Fatalf("%s/%d DPI changed the fixed logical content size: %v", theme, dpi, client)
 			}
 			var hint, link control
@@ -302,7 +312,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = png.Encode(f, captureClient(t, w.Handle, 400*dpi/96, 576*dpi/96))
+				err = png.Encode(f, captureClient(t, w.Handle, 400*dpi/96, dashboardHeight*dpi/96))
 				closeErr := f.Close()
 				if err != nil || closeErr != nil {
 					t.Fatal(err, closeErr)
@@ -353,7 +363,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = png.Encode(f, captureClient(t, w.Handle, 400*dpi/96, 576*dpi/96))
+				err = png.Encode(f, captureClient(t, w.Handle, 400*dpi/96, dashboardHeight*dpi/96))
 				closeErr := f.Close()
 				if err != nil || closeErr != nil {
 					t.Fatal(err, closeErr)
@@ -439,7 +449,7 @@ func TestNativeUsageHidesUnavailableValuesAndFormatsCredits(t *testing.T) {
 	}
 }
 
-func TestNativeConnectionStatusContrast(t *testing.T) {
+func TestNativeConnectionStatusRestingContrast(t *testing.T) {
 	luminance := func(rgb uint32) float64 {
 		channels := [3]float64{}
 		for i, shift := range []uint{16, 8, 0} {
@@ -456,7 +466,9 @@ func TestNativeConnectionStatusContrast(t *testing.T) {
 		colors := themePalette(dark, false)
 		for _, pair := range [][2]uint32{
 			{colors.text, colors.button}, {colors.text, colors.hover},
-			{colors.danger, colors.panel}, {colors.danger, colors.hover},
+			// Danger labels rest on the panel or page. They never use the
+			// neutral button-hover swatch (Disconnect has a separate red tint).
+			{colors.danger, colors.panel}, {colors.danger, colors.background},
 		} {
 			a, b := luminance(pair[0]), luminance(pair[1])
 			if ratio := (max(a, b) + 0.05) / (min(a, b) + 0.05); ratio < 4.5 {

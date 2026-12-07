@@ -4,6 +4,15 @@ The v2.4.3 `assets/ui.html` is the visual specification. Native beta.1 preserved
 the screens and actions but approximated several dimensions, colors and effects;
 it did not establish visual equivalence. Beta.2 corrects those differences.
 
+For the 3.1 Antigravity candidate, the native composition grows to four bridge
+cards and a 400×656 viewport. The retained HTML remains unchanged as the style
+baseline; `visual-reference.swift` composes the fourth card from its existing card
+markup, adds the shared Antigravity artwork and expands the viewport. The native
+renderers retain 68-point cards and 12-point gaps, with centered sign-in/device
+content and the footer shifted for the additional height. Historical beta.2
+image-error measurements below describe the former 400×576 composition, not the
+new four-card screen. This Mac comparison must be rerun on a macOS host.
+
 ## Reproducible evidence
 
 ```bash
@@ -18,7 +27,7 @@ Cocoa renderer exercises the production views with a synthetic delegate. Neither
 starts the bridge, reads credentials, or changes client settings. WebKit, Node and
 Pillow are development tools here and are not packaged in the native app.
 
-Use the same 400×576 viewport, 800×1152 raster, synthetic account/usage/bridge
+Use the same 400×656 viewport, 800×1312 raster, synthetic account/usage/bridge
 state, build label, theme and animation time for each pair. PNG ICC profiles must
 be converted to sRGB before comparison: AppKit can capture in the monitor's color
 space while WebKit captures sRGB. Comparing the encoded RGB samples without that
@@ -68,8 +77,8 @@ the old native square stretch was a bug, not a platform-dependent style choice.
 ## Size comparisons
 
 Compare the same scope: a compressed ZIP is a download, an extracted `.app` is a
-bundle, and a Windows EXE is already an executable. The Universal Mac app contains
-both ARM64 and Intel cores. A single-architecture Mac app includes one core and
-its matching Cocoa launcher without removing any bridge features. Each build
-records architecture, compressed/file bytes, extracted bytes and which runtime
-self-tests were actually executed.
+bundle, and a Windows EXE is already an executable. The current Apple Silicon Mac
+app includes one arm64 core and its matching Cocoa launcher without removing any
+bridge features. Historical Universal/Intel measurements remain historical.
+Each build records architecture, compressed/file bytes, extracted bytes and
+which runtime self-tests were actually executed.

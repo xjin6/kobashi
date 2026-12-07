@@ -4,13 +4,13 @@ The native implementation targets the behavior of **Kobashi v2.4.3**, source
 baseline `52b60cc`. The existing JavaScript implementation remains a development
 reference during migration; it is not part of the native application's runtime.
 
-The current native version is **3.0.0**. Release status and artifact verification
-are recorded in the feature ledger.
-Go 1.26 requires macOS 12 or newer; both ARM64 and Intel native targets use this
-minimum. This replaces the old Swift wrapper's macOS 11/10.15 deployment targets.
-Windows remains Windows 10/11 x64. Older macOS systems can continue using the
-released Node-based v2.4.3; native feature parity does not imply identical minimum
-operating-system support.
+The current native source is the **3.1.0 release target**; the latest public
+release remains **3.0.0** until the tag build completes. Release status and
+artifact verification are recorded in the feature ledger.
+Go 1.26 requires macOS 12 or newer on Apple Silicon. Windows remains Windows
+10/11 x64. Kobashi 3.0.0 is the final Intel-compatible release. Older macOS
+systems can continue using the released Node-based v2.4.3; native feature parity
+does not imply identical minimum operating-system support.
 
 ## Architecture
 
@@ -18,16 +18,18 @@ operating-system support.
   Codex/Claude/Grok protocols, model capabilities and configuration ownership.
 - `internal/imagemcp`: standalone stdio image tool, using only the loopback image
   gateway. It neither reads account credentials nor starts the desktop bridge.
-- `macos`: Cocoa controls rendered by Swift, with a Go service child owned by its
+- `macos`: Apple Silicon Cocoa controls rendered by Swift, with a Go service child owned by its
   parent input pipe. No WebKit or JavaScript runtime.
 - `internal/desktop`: Win32 controls and Windows lifecycle, linked into the Go
   executable. No browser or WebView dependency.
 - `cmd/build`: staged, reproducible-source packaging of macOS and Windows
   artifacts. Build intermediates remain outside the source and cloud folders.
 
-All shared UI changes are implemented for both platforms in the same change.
-The intended appearance, navigation, bridge controls and product semantics come
-from the current UI. Platform controls may draw fonts and focus rings differently.
+The cross-target change policy lives in [AGENTS.md](../AGENTS.md): UI and core
+functionality are maintained together for Windows x64 and macOS Apple Silicon,
+even when artifacts must be built on different hosts. The intended appearance,
+navigation, bridge controls and product semantics come from the current UI;
+native system fonts and focus rings may render differently.
 
 The beta.1 UI approximated several original CSS values and therefore did not meet
 visual parity. Beta.2 uses an isolated WebKit renderer of the retained HTML as the
@@ -44,9 +46,8 @@ path so AppKit cannot overlay a selectable field editor on custom text. Requeste
 Quit completes without modal child-exit alerts; unexpected exits remain visible
 inside the window and detailed cleanup failures remain in the native log.
 
-Mac packaging uses separate `-arch arm64` and `-arch amd64` apps. The default
-Darwin command creates both; the Universal package described below is historical.
-This changes which CPU machine code is included, not the shared features.
+Mac packaging produces one Apple Silicon app and `Kobashi-macOS.zip`. Intel and
+Universal packages described below are historical.
 Dock icon generation preserves the source's 804×1024 proportions, thumbnailing to
 518×660 inside the original 1024 composition instead of stretching it to a square.
 
@@ -80,16 +81,17 @@ modules, never a running bridge or a real upstream account.
 | KB-006 | Copilot-hosted WebSearch and result citations |
 | KB-007 | Grok gateway, persisted toggle/revision and isolated profile |
 | KB-008 | Three desktop launch actions, window reuse and constrained local control |
-| KB-009 | Three cards, 400×576 content, theme, usage, icon hover and footer |
+| KB-009 | Four cards, 400×656 content, theme, usage, icon hover and footer |
 | KB-010 | Native windows, close/reopen, graceful quit, isolated builds and package checks |
 | KB-011 | Verified exact Fast sibling routes, hidden Fast endpoints and response aliases |
 | KB-012 | Image discovery/gateway, local MCP, cancellation, limits and original bytes |
+| KB-014 | Antigravity Enterprise Gateway, Copilot Gemini models, native login preservation, GenAI/Chat compatibility, hosted Web Search and client tools |
 
 ## Validation boundaries
 
 Use temporary homes, unused loopback ports, synthetic credentials and mock upstreams
 for automated checks. `--home` isolates client configuration and user-environment
-changes; `--port-offset` gives the four listeners separate ports. A normal native
+changes; `--port-offset` gives the five listeners separate ports. A normal native
 launch uses the production ports and must only be performed after the user quits
 the currently installed application.
 
@@ -98,13 +100,47 @@ and Windows execution separately. Cross-compilation proves that the Windows prog
 builds; it does not demonstrate its on-screen behavior. No installation or public
 release is implied by an experimental branch or a successful build.
 
-The current source passed the full Go race suite, `go vet`, all three oracle
+The initial migration passed the full Go race suite, `go vet`, all three oracle
 sets, isolated Cocoa interaction/lifecycle checks, and an installed-Codex probe
 using a temporary account home and mock upstream. The latter also verifies that
-the compiled Go image MCP starts and reaches `ready`. Windows platform tests
-compile for amd64; actual Windows UI and launcher execution remains pending.
+the compiled Go image MCP starts and reaches `ready`. The original v3.0.0 Windows
+release was cross-built and statically checked only.
+
+The 2026-12-07 Windows follow-up was built on Windows amd64 and passed the full Go
+race suite, `go vet`, native package self-test, and isolated Win32 drawing, DPI,
+window/tray lifecycle and bridge-menu tests. Drawing regressions also activate
+the same Common Controls v6 manifest as the packaged EXE. Interactive synthetic
+state checks cover theme changes, gray-but-clickable bridge menu items, dashboard
+state synchronization and Quit. Real-account client/launcher end-to-end acceptance
+remains separate. Cocoa/WebKit comparison was not rerun on the Windows host, and
+the Mac packages were not rebuilt. See the feature ledger for the local candidate,
+source entry points, benchmark scope and artifact checksum; it is not a new public
+release.
 
 ## Candidate artifacts
+
+The Antigravity source addition implements the shared bridge and both supported
+native UIs. Windows native checks and an
+official agy 1.5.25 CLI in an isolated home cover model discovery, streaming and
+real file/image tool round trips against mock Copilot responses. Native Google
+credentials and the installed personal profile are untouched. Kobashi launches a
+second Electron `--user-data-dir` with a separate HOME and `.gemini` for Enterprise
+Gateway; both Desktop profiles were run together on Windows. The previous
+conversation-API and CLI checks did not verify an answer from Desktop's main
+composer. On Windows, Desktop 2.38.0 using the beta.4 gateway receives a
+visible assistant reply from real Copilot Gemini 4 Neon Medium with all 18
+built-in tools declared. A missing root `properties` map on the zero-argument
+tool had caused HTTP 400. See the latest KB-014 entry for the controlled
+comparison, platform validation and artifact.
+Beta.5 makes GenAI the managed-profile default and adapts the `googleSearch`
+utility request issued by Antigravity's client-side `search_web` through a
+Copilot Responses hosted-search route. The selected Neon model still performs
+the main turn and final answer; only its separate search utility uses the helper.
+The Windows Desktop acceptance shows the native `Explored` search step, a
+clickable `go.dev` source and the cited Neon answer.
+Mac Go compile-only checks do not replace Cocoa execution or Mac packaging. See
+the latest KB-014 ledger entry for the current candidate artifact and remaining
+host-specific validation. The measurements below are historical migration builds.
 
 The beta.3 packages share an identical 117-file native source manifest:
 

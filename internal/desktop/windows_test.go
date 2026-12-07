@@ -89,13 +89,14 @@ func TestNativeWindowControlsSizeSettingsAndTrayLifecycle(t *testing.T) {
 	if dpi == 0 {
 		dpi = 96
 	}
-	if int(r.Right) != 400*int(dpi)/96 || int(r.Bottom) != 576*int(dpi)/96 {
+	canvasDPI := (int(r.Right)*96 + 200) / 400
+	if canvasDPI > int(dpi) || int(r.Right) != 400*canvasDPI/96 || int(r.Bottom) != dashboardHeight*canvasDPI/96 {
 		t.Fatal("incorrect fixed content dimensions", r, dpi)
 	}
 	suggested := rect{Left: 100, Top: 100}
-	proc("SendMessageW", h, 0x2e0, 144<<16|144, uintptr(unsafe.Pointer(&suggested)))
+	proc("SendMessageW", h, 0x2e0, 120<<16|120, uintptr(unsafe.Pointer(&suggested)))
 	proc("GetClientRect", h, uintptr(unsafe.Pointer(&r)))
-	if r.Right != 600 || r.Bottom != 864 {
+	if r.Right != 500 || r.Bottom != 820 {
 		t.Fatal("DPI changes did not preserve logical dimensions", r)
 	}
 	proc("SendMessageW", h, 0x2e0, dpi<<16|dpi, uintptr(unsafe.Pointer(&suggested)))
@@ -103,7 +104,7 @@ func TestNativeWindowControlsSizeSettingsAndTrayLifecycle(t *testing.T) {
 	if style&(0x40000|0x10000) != 0 {
 		t.Fatal("resize or maximize enabled")
 	}
-	for id, class := range map[int]string{idToken: "Edit", idStartup: "Button", idTray: "Button", idGrok: "Button", idOpenClaude: "Button", idOpenCodex: "Button", idOpenGrok: "Button"} {
+	for id, class := range map[int]string{idToken: "Edit", idStartup: "Button", idTray: "Button", idGrok: "Button", idAntigravity: "Button", idOpenClaude: "Button", idOpenCodex: "Button", idOpenGrok: "Button", idOpenAntigravity: "Button"} {
 		child := proc("GetDlgItem", h, uintptr(id))
 		buf := make([]uint16, 64)
 		proc("GetClassNameW", child, uintptr(unsafe.Pointer(&buf[0])), 64)

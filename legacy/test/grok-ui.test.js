@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
 
-const html = fs.readFileSync(path.join(__dirname, "../assets/ui.html"), "utf8");
+const html = fs.readFileSync(path.join(__dirname, "../../assets/ui.html"), "utf8");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const response = (data, ok = true) => ({ ok, json: async () => data });

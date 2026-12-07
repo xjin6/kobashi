@@ -1,12 +1,12 @@
 // Development oracle only: the release never executes or packages JavaScript.
 // Run from the repository root; stdout is the reproducible v2.4.3 fixture corpus.
-const {buildClaudeRoutes,resolveClaudeRoute,listClaudeModels}=require('../../../lib/claude-routes');
-const {translateRequest}=require('../../../lib/claude-input');
-const {translateResponse,createStreamTranslator}=require('../../../lib/claude-output');
-const {planWebSearch,webSearchEvents}=require('../../../lib/claude-web-search');
-const {webSearchBlocks}=require('../../../lib/claude-web-search-result');
-const {listGrokModels}=require('../../../lib/grok-gateway');
-const {desktopProviders,profileConfig}=require('../../../lib/grok-desktop');
+const {buildClaudeRoutes,resolveClaudeRoute,listClaudeModels}=require('../../../legacy/lib/claude-routes');
+const {translateRequest}=require('../../../legacy/lib/claude-input');
+const {translateResponse,createStreamTranslator}=require('../../../legacy/lib/claude-output');
+const {planWebSearch,webSearchEvents}=require('../../../legacy/lib/claude-web-search');
+const {webSearchBlocks}=require('../../../legacy/lib/claude-web-search-result');
+const {listGrokModels}=require('../../../legacy/lib/grok-gateway');
+const {desktopProviders,profileConfig}=require('../../../legacy/lib/grok-desktop');
 const model=(id,vendor='OpenAI',paths=['/responses'],effort=['low','medium','high','xhigh','max'])=>({id,vendor,name:id,model_picker_enabled:true,supported_endpoints:paths,capabilities:{type:'chat',supports:{streaming:true,tool_calls:true,vision:true,reasoning_effort:effort},limits:{max_context_window_tokens:128000,max_output_tokens:16384}},policy:{state:'enabled'}});
 const openai=model('gpt-6-astra'),claude=model('claude-sonnet-4.6','Anthropic',['/v1/messages']),gemini=model('gemini-3.1-pro','Google',['/chat/completions']),grok=model('grok-4.3','xAI',['/chat/completions','/responses']);
 const raw=[openai,claude,gemini,grok,model('gpt-5.6-sol'),model('claude-opus-4.7-1m','Anthropic',['/v1/messages']),{...model('disabled'),policy:{state:'disabled'}},{...model('hidden'),model_picker_enabled:false},{...model('internal'),name:'Internal only'},{...model('no-tools'),capabilities:{type:'chat',supports:{streaming:true,tool_calls:false}}},{...model('ws'),supported_endpoints:['/responses/ws']}];

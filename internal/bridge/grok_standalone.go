@@ -13,8 +13,11 @@ import (
 )
 
 // LoadGrokSession consumes only the desktop-owned session. Standalone execution
-// never injects or restores Codex/Claude configuration or rewrites that session.
+// never injects/restores other client configuration or rewrites that session.
 func (a *App) LoadGrokSession() error {
+	a.mu.Lock()
+	a.passiveSession = true
+	a.mu.Unlock()
 	data, err := os.ReadFile(a.path("session.json"))
 	var saved session
 	var fields object
@@ -36,6 +39,7 @@ func (a *App) LoadGrokSession() error {
 	}
 	saved.Codex = false
 	saved.Claude = false
+	saved.Antigravity = false
 	a.mu.Lock()
 	if a.state.Token != saved.Token || a.state.Grok != saved.Grok || a.state.GrokRevision != saved.GrokRevision {
 		if a.state.Token != saved.Token {
@@ -56,6 +60,9 @@ func (a *App) LoadGrokSession() error {
 }
 
 func (a *App) StartGrokOnly() error {
+	a.mu.Lock()
+	a.passiveSession = true
+	a.mu.Unlock()
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", a.options.Ports.Grok))
 	if err != nil {
 		return fmt.Errorf("Grok port is already in use; reuse the running bridge: %w", err)

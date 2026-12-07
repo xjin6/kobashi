@@ -102,16 +102,12 @@ func verifyMac(workspace string, env []string, app, version string, selected []s
 	}{}
 	expected := map[macho.Cpu]bool{}
 	for _, spec := range specs {
-		cpu := macho.CpuArm64
-		if spec.goArch == "amd64" {
-			cpu = macho.CpuAmd64
-		}
 		executables = append(executables, struct {
 			path   string
 			cpu    macho.Cpu
 			goArch string
-		}{filepath.Join(app, "Contents", "Resources", "bin", spec.binary), cpu, spec.goArch})
-		expected[cpu] = true
+		}{filepath.Join(app, "Contents", "Resources", "bin", spec.binary), macho.CpuArm64, spec.goArch})
+		expected[macho.CpuArm64] = true
 	}
 	launcher := filepath.Join(app, "Contents", "MacOS", "kobashi")
 	architectures, err := machoArchitectures(launcher)

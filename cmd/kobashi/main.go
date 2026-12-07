@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/xjin6/kobashi/assets"
 	"github.com/xjin6/kobashi/internal/bridge"
@@ -27,16 +28,22 @@ var BuildDate = ""
 func main() {
 	headless := flag.Bool("no-open", false, "Run the native bridge without a window")
 	imageMCP := flag.Bool("image-mcp", false, "Serve the local image tool over stdio")
+	bridgePID := flag.Int("bridge-pid", 0, "Exit image MCP when this Kobashi bridge process exits")
 	selfTest := flag.Bool("self-test", false, "Report native runtime and embedded assets without starting services")
+	licenses := flag.Bool("licenses", false, "Print bundled third-party notices without starting services")
 	grokOnly := flag.Bool("grok-only", false, "Run only the Grok gateway using the desktop-owned session")
 	grokPrepare := flag.Bool("grok-prepare", false, "Prepare the managed Grok desktop profile")
 	startup := flag.Bool("startup", false, "Launch using the login-startup window preference")
 	home := flag.String("home", "", "Use an isolated home directory")
-	offset := flag.Int("port-offset", 0, "Offset all four loopback ports for isolated testing")
+	offset := flag.Int("port-offset", 0, "Offset all five loopback ports for isolated testing")
 	noStartup := flag.Bool("no-startup-registration", false, "Do not change OS login-startup registration")
 	flag.Parse()
+	if *licenses {
+		fmt.Print(string(assets.ThirdPartyNotices))
+		return
+	}
 	if *selfTest {
-		checks := map[string]bool{"icon": len(assets.Icon) > 0, "artwork": len(assets.Artwork) > 0, "github": len(assets.GitHub) > 0, "claude": len(assets.Claude) > 0, "codex": len(assets.Codex) > 0}
+		checks := map[string]bool{"icon": len(assets.Icon) > 0, "artwork": len(assets.Artwork) > 0, "github": len(assets.GitHub) > 0, "claude": len(assets.Claude) > 0, "codex": len(assets.Codex) > 0, "codexMenu": len(assets.CodexMenu) > 0, "grok": len(assets.Grok) > 0, "antigravity": len(assets.Antigravity) > 0, "licenses": len(assets.ThirdPartyNotices) > 0}
 		ok := true
 		for _, available := range checks {
 			ok = ok && available
@@ -53,7 +60,9 @@ func main() {
 		os.Exit(1)
 	}
 	if *imageMCP {
-		if err := imagemcp.Run(context.Background(), os.Stdin, os.Stdout, imagemcp.Options{Home: *home, Gateway: fmt.Sprintf("http://127.0.0.1:%d/v1", 18921+*offset), Version: Version}); err != nil {
+		mcpCtx, stop := bridgeLifetime(context.Background(), *bridgePID, 500*time.Millisecond, bridgeProcessAlive)
+		defer stop()
+		if err := imagemcp.Run(mcpCtx, os.Stdin, os.Stdout, imagemcp.Options{Home: *home, Gateway: fmt.Sprintf("http://127.0.0.1:%d/v1", 18921+*offset), Version: Version}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -87,7 +96,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer logFile.Close()
-	log.SetOutput(io.MultiWriter(os.Stderr, logFile))
+	log.SetOutput(logWriter(logFile, os.Stderr))
 	if Version == "dev" {
 		if data, err := os.ReadFile("package.json"); err == nil {
 			var pkg struct{ Version string }
@@ -102,7 +111,7 @@ func main() {
 		os.Exit(1)
 	}
 	options := bridge.Options{Home: *home, Executable: executable, AppPath: os.Getenv("KOBASHI_APP_PATH"), Version: Version, ReleaseDate: BuildDate, ControlToken: os.Getenv("KOBASHI_CONTROL_TOKEN"),
-		Ports: bridge.Ports{Codex: 18921 + *offset, Control: 18922 + *offset, Claude: 18923 + *offset, Grok: 18924 + *offset}, Desktop: !*headless || os.Getenv("KOBASHI_APP_PATH") != ""}
+		Ports: bridge.Ports{Codex: 18921 + *offset, Control: 18922 + *offset, Claude: 18923 + *offset, Grok: 18924 + *offset, Antigravity: 18925 + *offset}, Desktop: !*headless || os.Getenv("KOBASHI_APP_PATH") != ""}
 	if *noStartup {
 		options.Startup = func(bool) error { return nil }
 	}
@@ -196,4 +205,44 @@ func main() {
 		log.Print(err)
 		os.Exit(1)
 	}
+}
+
+func bridgeLifetime(parent context.Context, pid int, interval time.Duration, alive func(int) bool) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	if pid <= 0 {
+		return ctx, cancel
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			if !alive(pid) {
+				cancel()
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return ctx, cancel
+}
+
+type primaryLogWriter struct{ primary, optional io.Writer }
+
+func logWriter(primary, optional io.Writer) io.Writer {
+	return primaryLogWriter{primary: primary, optional: optional}
+}
+
+func (w primaryLogWriter) Write(data []byte) (int, error) {
+	n, err := w.primary.Write(data)
+	if err != nil || n != len(data) {
+		return n, err
+	}
+	// Windows GUI executables often have no valid stderr. Diagnostics must
+	// still reach the private log file; console output is strictly best effort.
+	_, _ = w.optional.Write(data)
+	return n, nil
 }

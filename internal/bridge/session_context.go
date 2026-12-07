@@ -16,6 +16,11 @@ func (a *App) resetServiceLocked(kind string) {
 			a.grokCancel()
 		}
 		a.grokCtx, a.grokCancel = context.WithCancel(a.ctx)
+	case "antigravity":
+		if a.antigravityCancel != nil {
+			a.antigravityCancel()
+		}
+		a.antigravityCtx, a.antigravityCancel = context.WithCancel(a.ctx)
 	}
 }
 
@@ -27,6 +32,8 @@ func (a *App) bindSession(parent context.Context, kind string) (context.Context,
 		epoch = a.claudeCtx
 	case "grok":
 		epoch = a.grokCtx
+	case "antigravity":
+		epoch = a.antigravityCtx
 	case "image":
 		epoch = a.imageCtx
 	}
