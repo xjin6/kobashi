@@ -291,7 +291,7 @@ check(subject.dither.frame==NSRect(x:32,y:526,width:336,height:84) && subject.di
 subject.currentView="token";subject.tokenInvalid=true;subject.notice="That token isn't valid. Check you copied the whole thing."
 subject.render()
 check(subject.tokenErrorHeight==56 && subject.tokenShift==33,"The original token error panel recenters the whole form")
-check(subject.controls["connect"]?.frame.minY==182 && subject.controls["login"]?.frame.minY==287,"Token error preserves original form geometry")
+check(subject.controls["connect"]?.frame.minY==222 && subject.controls["login"]?.frame.minY==327,"Token error preserves the four-card form geometry")
 subject.tokenInvalid=false;subject.notice=""
 
 if let directory = ProcessInfo.processInfo.environment["KOBASHI_UI_SNAPSHOT_DIR"] {
