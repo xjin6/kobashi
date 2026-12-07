@@ -421,13 +421,27 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Antigravity 使用现有 `assets/antigravity.png`，hover、失败边框、独立启动动作和开关
   语义不变。Windows 已有明确 `idOpenAntigravity` artwork 分支，属于平台特有缺陷，
   经检查不需要空改。
-- **实现与验证：** `macos/main.swift` 及 Cocoa lifecycle/绘制回归；同时运行共享 Go
-  race/vet、Windows 交叉编译/静态检查，确认双目标源代码能力未回退。具体已执行检查、
-  Mac 产物大小/摘要和 Release 资产状态在完成构建与上传后补记。
+- **实现与验证：** 修复提交 `9e32af8` 修改 `macos/main.swift`，并以 Cocoa 离屏绘制
+  回归确认 `antigravityLaunch` 调用 bundled artwork，清空按钮 title 前后 PNG 字节
+  完全一致，证明通用文字路径没有参与。`go run ./cmd/build -test-mac`、
+  `go test -race ./... -count=1`、`go vet ./...`、Windows 全项目交叉编译及 Windows
+  desktop vet 通过；18 组隔离视觉对照生成/比较成功，连接页 light/dark MAE 分别为
+  0.663/0.514（0～255）。Windows 源码检查确认其既有 `idOpenAntigravity` 明确调用
+  `p.artwork("antigravity", ...)`，因此无需形式性改动，也未重建 Windows 包。
 - **版本与发布约束：** 应用户要求保持版本号和 Release tag 为 `v3.1.0`，只替换
   `Kobashi-macOS.zip`，并同步替换包含新 Mac 摘要及原 Windows 摘要的
-  `SHA256SUMS.txt`；`Kobashi.exe` 不替换。新包将从本条源码修复提交构建，tag 不移动，
-  ledger 明确记录这一同版本资产刷新；尚未完成前不称已发布。
+  `SHA256SUMS.txt`；`Kobashi.exe` 未替换。新 Mac 包从 post-tag 修复提交 `9e32af8`
+  staged 构建，重新解压后复验 arm64 launcher/core、mode 755、完整 bundle 签名、
+  `--self-test`、版本/构建日及随包 Antigravity PNG 摘要。新包为 3,695,573 bytes，
+  SHA-256 `25e9f6372d0ea32af86d15f38213650f91ffdda76513525f2213749faef7a531`；
+  GitHub asset ID 为 `846502760`。新 `SHA256SUMS.txt` 为 162 bytes，SHA-256
+  `26132489db89c3c7bf8f439e70cde6f683b139978a03e98013dbc398d8cdede7`，asset ID
+  `846502765`；远端重新下载后两项逐字节匹配并通过校验。
+- **未变范围与发布状态：** Windows asset ID `845370510`、大小 9,318,912 bytes、
+  SHA-256 `0594643ba8626f262e4cc5320f4c49e08ad20be6952ba701a7f86541679e7e61`
+  均保持不变。Release ID `472238423`、正式/latest 状态、标题/body/发布时间不变，
+  annotated tag `v3.1.0` 仍 peel 到 `308bba1`，没有重写 tag 或创建新版本。用户正在
+  运行的 Kobashi 未被停止、重启或替换；安装新包仍由用户手动 Quit、替换和重开。
 - **TokenX 对齐：** 检查新增 provider 时所有平台的 launcher artwork dispatch 是否
   由同一 provider 列表覆盖；不能只创建资源或按钮而遗漏 renderer 的具体分支。
 
