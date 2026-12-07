@@ -4,9 +4,8 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-07**。源码版本为 **3.1.0 release target**，最新公开正式版
-仍为 **3.0.0**，直到 tag build 完成；原生迁移以已发布 **v2.4.3** 的行为为基准。
-各构建与发布状态见更新记录。这里的
+基线核对日期：**2026-12-07**。源码版本与最新公开正式版为 **3.1.0**；原生迁移以
+已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
 本文没有检查 TokenX 当前源码，因此不预设它缺少哪些能力。
@@ -178,7 +177,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：3.1.0 release target 已实现，tag 发布待完成。** 四模块面板为 **400×656**，替代三模块时的
+- **状态：已随 v3.1.0 正式发布。** 四模块面板为 **400×656**，替代三模块时的
   **400×576**；macOS 使用 Cocoa 控件，
   Windows 使用 Win32/GDI。**原生包替代原有 WebKit/浏览器界面，不再提供浏览器
   fallback。** Windows 保持正常 DPI 下逻辑尺寸；工作区不足时缩放画布，确保
@@ -357,7 +356,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-014 · Antigravity 原生登录保留与 Copilot Gemini 网关
 
-- **状态：3.1.0 release target 已实现，tag 发布待完成。** 独立的 loopback
+- **状态：已随 v3.1.0 正式发布。** 独立的 loopback
   `18925` 支持原生 Chat Completions 和 GenAI 网关，升级旧 session 或首次 GitHub 登录时默认关闭。
   Antigravity 本身把个人 Google 认证与 Enterprise Gateway 设为互斥模式，同一窗口
   无法做到 Codex 式共存。3.1 beta.2 因此不再改用户默认 profile：Kobashi 在
@@ -408,7 +407,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ## 更新记录
 
-### 2026-12-07 · v3.1.0 release target：Antigravity 与双目标发布
+### 2026-12-07 · v3.1.0：Antigravity 正式版与双目标发布
 
 - **涉及 KB-009、KB-010、KB-013、KB-014。** 3.1 系列结束 beta 命名并正式定为
   3.1.0，核心新增能力是 Antigravity / Gemini 4 Neon 原生桥接、独立托管 profile、
@@ -427,11 +426,19 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `legacy/`，并增加说明文件；它们继续作为原生迁移 oracle，但不进入安装包。
   能力 ledger 移至 `docs/FEATURE_UPDATES.md`，所有脚本、fixture provenance 和文档
   链接同步更新。根目录只保留规则、README、法律声明、版本源和标准 Go/平台目录。
-- **构建与发布设计。** GitHub Actions 从同一 tag revision 在 Windows runner 与
+- **构建与发布。** GitHub Actions 从同一 tag revision 在 Windows runner 与
   Apple Silicon `macos-26` runner 执行 race、vet、Cocoa 生命周期/视觉检查和 staged
   原生构建；最终 release job 重新生成同时覆盖两个安装包的 `SHA256SUMS.txt`。
-  正式 Release 将只包含 `Kobashi-macOS.zip`、`Kobashi.exe` 和校验清单；
-  当前仍需 main CI、tag CI 与 Release asset 验证后才能记为已发布。
+  正式 Release 仅包含 `Kobashi-macOS.zip`、`Kobashi.exe` 和校验清单。
+  main 与 tag CI 的两端 race/vet、Cocoa 生命周期/视觉检查、Windows 原生 UI 检查、
+  staged 构建和成品 self-test 全部通过；tag commit 为 `308bba1`。
+  `Kobashi-macOS.zip` 为 3,667,997 bytes，SHA-256
+  `f3f46fa3539caf8860accf6c716cf660bb655036b640ffa475f8dbc3c8f4283a`；
+  `Kobashi.exe` 为 9,318,912 bytes，SHA-256
+  `0594643ba8626f262e4cc5320f4c49e08ad20be6952ba701a7f86541679e7e61`。
+  Mac ZIP 内 Cocoa launcher 与 Go core 均为 arm64 Mach-O、mode 755。统一
+  `SHA256SUMS.txt` 读回复核；GitHub Release
+  [v3.1.0](https://github.com/xjin6/kobashi/releases/tag/v3.1.0) 已正式发布。
 - **TokenX 对齐。** 以 3.1.0 的 Antigravity 搜索/工具 contract、双目标发布边界、
   菜单光学图标和 legacy 归档布局为准；历史 Intel 产物不是后续功能同步目标。
 

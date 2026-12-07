@@ -5,8 +5,7 @@ subscription.
 
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
-the local configuration needed to use them. The current public release is
-**3.0.0**; this branch is the reviewed **3.1.0 release target**.
+the local configuration needed to use them. The current public release is **3.1.0**.
 
 Kobashi 3.1 uses a native Go core with Cocoa on macOS and Win32 on Windows.
 Its packages contain no Node.js runtime, browser engine, or Web UI.
@@ -15,9 +14,10 @@ Its packages contain no Node.js runtime, browser engine, or Web UI.
 
 | Platform | Download |
 | --- | --- |
-| **macOS — Apple Silicon** | **[Kobashi-macOS-arm64.zip (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi-macOS-arm64.zip)** |
-| **macOS — Intel (final compatible release)** | **[Kobashi-macOS-x64.zip (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi-macOS-x64.zip)** |
-| **Windows x64** | **[Kobashi.exe (v3.0.0)](https://github.com/xjin6/kobashi/releases/download/v3.0.0/Kobashi.exe)** |
+| **macOS — Apple Silicon** | **[Kobashi-macOS.zip (v3.1.0)](https://github.com/xjin6/kobashi/releases/download/v3.1.0/Kobashi-macOS.zip)** |
+| **Windows x64** | **[Kobashi.exe (v3.1.0)](https://github.com/xjin6/kobashi/releases/download/v3.1.0/Kobashi.exe)** |
+
+Kobashi 3.0.0 remains the final Intel-compatible Mac release.
 
 Kobashi is self-contained and needs no additional runtime.
 
