@@ -10,6 +10,7 @@ let application = NSApplication.shared
 application.setActivationPolicy(.regular)
 final class IsolatedDelegate: AppDelegate {
     var requests: [String] = []
+    var artworkDraws: [String] = []
     override func request(_ path: String, body: [String: Any]? = nil, completion: @escaping ([String: Any]?, String?) -> Void) {
         requests.append(path)
         if path.hasPrefix("/api/toggle-") {
@@ -18,6 +19,10 @@ final class IsolatedDelegate: AppDelegate {
         } else { completion(["ok": true], nil) }
     }
     override func refresh() {}
+    override func drawArtwork(_ key: String, in rect: NSRect, tint: NSColor? = nil) {
+        artworkDraws.append(key)
+        super.drawArtwork(key, in: rect, tint: tint)
+    }
 }
 let subject = IsolatedDelegate()
 subject.setUpMainMenu()
@@ -266,6 +271,29 @@ subject.status = ["connected": true, "username": "example", "version": "3.1.0", 
                   "codexEnabled": true, "grokEnabled": true, "antigravityEnabled": true, "desktopLaunchSupported": true,
                   "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": true, "antigravityDesktopLaunchSupported": true]
 subject.render()
+func launcherPixels(_ button: NativeButton) -> Data? {
+    button.needsDisplay = true
+    guard let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds) else { return nil }
+    button.cacheDisplay(in: button.bounds, to: bitmap)
+    return bitmap.representation(using: .png, properties: [:])
+}
+if let antigravity = subject.controls["antigravityLaunch"] as? NativeButton {
+    check(antigravity.launcherArtworkName == "antigravity",
+          "Antigravity is classified by the shared launcher artwork convention")
+    subject.artworkDraws = []
+    let titledPixels = launcherPixels(antigravity)
+    check(subject.artworkDraws.contains("antigravity") && titledPixels != nil,
+          "The Antigravity launcher draws its bundled artwork")
+    let originalTitle = antigravity.title
+    antigravity.title = ""
+    subject.artworkDraws = []
+    let untitledPixels = launcherPixels(antigravity)
+    antigravity.title = originalTitle
+    check(subject.artworkDraws.contains("antigravity") && untitledPixels == titledPixels,
+          "The Antigravity launcher cannot fall through to generic title drawing")
+} else {
+    check(false, "The Antigravity launcher exists for artwork regression coverage")
+}
 for name in ["claude", "codex", "grok", "antigravity"] {
     let button = subject.controls[name + "Launch"] as! NSButton
     check(button.isEnabled && button.accessibilityRole() == .button, "\(name) has an independent accessible launcher")

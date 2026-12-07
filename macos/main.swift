@@ -390,6 +390,12 @@ final class NativeButton: NSButton {
     var failed = false
     var animateEffects: Bool {owner?.dither.frozen != true && window?.isVisible == true && window?.isMiniaturized == false && !NSApp.isHidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion}
     var bridgeButton: Bool {["claude","codex","grok","antigravity"].contains(key)}
+    var launcherArtworkName: String? {
+        let suffix = "Launch"
+        guard key.hasSuffix(suffix) else { return nil }
+        let name = String(key.dropLast(suffix.count))
+        return name.isEmpty ? nil : name
+    }
     func transitionFrame() {
         let now=CACurrentMediaTime()
         let hoverProgress=min(1,(now-hoverStart)/0.2)
@@ -498,12 +504,13 @@ final class NativeButton: NSButton {
             withShadow(.black.withAlphaComponent(0.3),blur:3,y:1) {let knob=NSBezierPath(ovalIn:NSRect(x:276+20*progress,y:25,width:18,height:18));NSColor.white.setFill();knob.fill()}
             NSGraphicsContext.current?.cgContext.endTransparencyLayer()
             NSGraphicsContext.restoreGraphicsState()
-        case "claudeLaunch", "codexLaunch", "grokLaunch":
-            rounded(bounds,radius:8,fill:c.tile,border:failed ? c.danger:c.tileBorder.blended(withFraction:isEnabled ? hoverAmount:0,of:c.hoverBorder)!)
-            let name = String(key.dropLast(6))
-            let size: CGFloat = name == "codex" ? 24 : 20
-            owner?.drawArtwork(name, in: NSRect(x: (32-size)/2, y: (32-size)/2, width: size, height: size),
-                               tint: name == "claude" ? NativeColors.rgb(0xd97757) : name == "grok" ? c.text : nil)
+        case _ where launcherArtworkName != nil:
+            if let name = launcherArtworkName {
+                rounded(bounds,radius:8,fill:c.tile,border:failed ? c.danger:c.tileBorder.blended(withFraction:isEnabled ? hoverAmount:0,of:c.hoverBorder)!)
+                let size: CGFloat = name == "codex" ? 24 : 20
+                owner?.drawArtwork(name, in: NSRect(x: (32-size)/2, y: (32-size)/2, width: size, height: size),
+                                   tint: name == "claude" ? NativeColors.rgb(0xd97757) : name == "grok" ? c.text : nil)
+            }
         case "startup", "tray":
             rounded(bounds, radius: 12, fill: c.panel, border: c.border)
             nativeText(title, in: NSRect(x: 16, y: 14, width: 256, height: 24), font: font, color: fg)

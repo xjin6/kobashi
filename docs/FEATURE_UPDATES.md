@@ -191,6 +191,10 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   或禁用其他控件。无变化状态轮询不重画整窗。
 - macOS 使用系统 About panel，但传入完整 Kobashi 语义版本并清空重复的 build 版本行；
   只有运行 core 与 bundle 版本确实不同时，才单列 `Core <version>`。
+- **macOS v3.1.0 Release 资源修复：** Antigravity 的独立启动按钮与其他 provider
+  一样从 `assets/antigravity.png` 绘制；不再因 Cocoa launcher 分支遗漏而落入普通
+  按钮文字绘制。Windows 3.1.0 的 `idOpenAntigravity` 原本已走 `p.artwork`，本次经
+  源码与回归检查确认无需修改 Windows renderer。
 - **beta.2 校准：** 以原 HTML 的 WebKit DOM/截图为基准，恢复背景合成、93/88
   账户卡、68 点桥接卡、原 SVG 图标、独立控件颜色、额度字重和日期 footer；
   恢复脉冲、hover、开关/页面/按压反馈、错误面板、Copy 两秒反馈及切回系统色后
@@ -406,6 +410,26 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   本身不证明 GenAI→Copilot 转换已经验证；不能只复制配置键或新增一个开关。
 
 ## 更新记录
+
+### 2026-12-08 · v3.1.0 macOS 安装包资源替换：修复 Antigravity 启动图标
+
+- **涉及 KB-009、KB-010、KB-014；触发。** 用户在已安装的 v3.1.0 macOS 原生面板
+  发现 Antigravity 的 32×32 启动格显示了截断字符，而非随包提供的彩色 logo。
+- **根因与更新后行为。** Cocoa `NativeButton.draw` 的 launcher artwork 分支只列出
+  Claude、Codex、Grok，遗漏 `antigravityLaunch`；该按钮因此落入通用文字按钮分支，
+  把 “Open Antigravity” 挤入图标格。修复后统一按 launcher key 解析 provider artwork，
+  Antigravity 使用现有 `assets/antigravity.png`，hover、失败边框、独立启动动作和开关
+  语义不变。Windows 已有明确 `idOpenAntigravity` artwork 分支，属于平台特有缺陷，
+  经检查不需要空改。
+- **实现与验证：** `macos/main.swift` 及 Cocoa lifecycle/绘制回归；同时运行共享 Go
+  race/vet、Windows 交叉编译/静态检查，确认双目标源代码能力未回退。具体已执行检查、
+  Mac 产物大小/摘要和 Release 资产状态在完成构建与上传后补记。
+- **版本与发布约束：** 应用户要求保持版本号和 Release tag 为 `v3.1.0`，只替换
+  `Kobashi-macOS.zip`，并同步替换包含新 Mac 摘要及原 Windows 摘要的
+  `SHA256SUMS.txt`；`Kobashi.exe` 不替换。新包将从本条源码修复提交构建，tag 不移动，
+  ledger 明确记录这一同版本资产刷新；尚未完成前不称已发布。
+- **TokenX 对齐：** 检查新增 provider 时所有平台的 launcher artwork dispatch 是否
+  由同一 provider 列表覆盖；不能只创建资源或按钮而遗漏 renderer 的具体分支。
 
 ### 2026-12-07 · v3.1.0：Antigravity 正式版与双目标发布
 
