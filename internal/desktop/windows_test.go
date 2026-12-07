@@ -96,8 +96,9 @@ func TestNativeWindowControlsSizeSettingsAndTrayLifecycle(t *testing.T) {
 	suggested := rect{Left: 100, Top: 100}
 	proc("SendMessageW", h, 0x2e0, 120<<16|120, uintptr(unsafe.Pointer(&suggested)))
 	proc("GetClientRect", h, uintptr(unsafe.Pointer(&r)))
-	if r.Right != 500 || r.Bottom != 820 {
-		t.Fatal("DPI changes did not preserve logical dimensions", r)
+	scaledDPI := active.dpi
+	if scaledDPI > 120 || r.Right != int32(400*scaledDPI/96) || r.Bottom != int32(dashboardHeight*scaledDPI/96) {
+		t.Fatal("DPI changes did not preserve logical dimensions", r, scaledDPI)
 	}
 	proc("SendMessageW", h, 0x2e0, dpi<<16|dpi, uintptr(unsafe.Pointer(&suggested)))
 	style := proc("GetWindowLongW", h, ^uintptr(15))

@@ -262,8 +262,8 @@ check((subject.controls["project"] as? NSButton)?.title == "xjin6 · v2.1.6" &&
 check((subject.controls["account"] as? NativeLabel)?.stringValue == "@xjin6",
       "Removing author attribution preserves the signed-in username")
 
-subject.status = ["connected": true, "username": "example", "version": "3.0.0-beta.1", "claudeEnabled": true,
-                  "codexEnabled": true, "grokEnabled": true, "desktopLaunchSupported": true,
+subject.status = ["connected": true, "username": "example", "version": "3.1.0", "claudeEnabled": true,
+                  "codexEnabled": true, "grokEnabled": true, "antigravityEnabled": true, "desktopLaunchSupported": true,
                   "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": true, "antigravityDesktopLaunchSupported": true]
 subject.render()
 for name in ["claude", "codex", "grok", "antigravity"] {
