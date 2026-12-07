@@ -287,7 +287,7 @@ check(abs(cssPulse(1.25)-0.5645808)<0.00001,"Pulse uses the CSS ease-in-out curv
 subject.status["usage"]=["creditsUsed":1200.5,"entitlement":1000000]
 subject.render()
 check(subject.controls["claude"]?.frame.minY==218 && subject.controls["grok"]?.frame.minY==378,"Usage expands the account to 93 points and shifts every card by five")
-check(subject.dither.frame==NSRect(x:32,y:446,width:336,height:84) && subject.dither.padding==20,"Connected dither includes the original host padding")
+check(subject.dither.frame==NSRect(x:32,y:526,width:336,height:84) && subject.dither.padding==20,"Connected dither follows the four-card footer and keeps the original host padding")
 subject.currentView="token";subject.tokenInvalid=true;subject.notice="That token isn't valid. Check you copied the whole thing."
 subject.render()
 check(subject.tokenErrorHeight==56 && subject.tokenShift==33,"The original token error panel recenters the whole form")
