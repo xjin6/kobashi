@@ -439,9 +439,14 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `846502765`；远端重新下载后两项逐字节匹配并通过校验。
 - **未变范围与发布状态：** Windows asset ID `845370510`、大小 9,318,912 bytes、
   SHA-256 `0594643ba8626f262e4cc5320f4c49e08ad20be6952ba701a7f86541679e7e61`
-  均保持不变。Release ID `472238423`、正式/latest 状态、标题/body/发布时间不变，
-  annotated tag `v3.1.0` 仍 peel 到 `308bba1`，没有重写 tag 或创建新版本。用户正在
-  运行的 Kobashi 未被停止、重启或替换；安装新包仍由用户手动 Quit、替换和重开。
+  均保持不变。Release ID `472238423`、正式/latest 状态、标题和发布时间不变，
+  安装包在 source-alignment 步骤中不再重建。用户随后要求消除 tag 与刷新后 Mac 包
+  的源码差异，因此 annotated tag `v3.1.0` 从原 tag object `43f7a8c`（peel 到
+  `308bba1`）重新标注并强制更新到本条最终 release-record commit；该 commit 与构建
+  Mac 包的 `9e32af8` 之间只有本 ledger 和发布说明，`cmd/internal/macos/assets/package`
+  运行时 source snapshot 完全相同。Release 正文同步加入 macOS asset refresh 说明，
+  未创建新版本。用户正在运行的 Kobashi 未被停止、重启或替换；安装新包仍由用户
+  手动 Quit、替换和重开。
 - **TokenX 对齐：** 检查新增 provider 时所有平台的 launcher artwork dispatch 是否
   由同一 provider 列表覆盖；不能只创建资源或按钮而遗漏 renderer 的具体分支。
 
