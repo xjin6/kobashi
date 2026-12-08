@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -282,14 +283,14 @@ func (l *desktopLauncher) openWorkBuddy(ctx context.Context) (object, error) {
 	var selected candidate
 	for _, item := range []candidate{
 		{"/Applications/WorkBuddy AI.app", "com.workbuddy.workbuddy-ai"},
-		{filepath.Join(l.Home, "Applications", "WorkBuddy AI.app"), "com.workbuddy.workbuddy-ai"},
+		{pathpkg.Join(l.Home, "Applications", "WorkBuddy AI.app"), "com.workbuddy.workbuddy-ai"},
 	} {
-		if !l.Exists(filepath.Join(item.app, "Contents", "Info.plist")) {
+		if !l.Exists(pathpkg.Join(item.app, "Contents", "Info.plist")) {
 			continue
 		}
 		info, err := l.readPlist(ctx, item.app)
 		name := str(info["CFBundleExecutable"])
-		if err == nil && info["CFBundleIdentifier"] == item.bundle && name != "" && filepath.Base(name) == name && l.Exists(filepath.Join(item.app, "Contents", "MacOS", name)) {
+		if err == nil && info["CFBundleIdentifier"] == item.bundle && name != "" && pathpkg.Base(name) == name && l.Exists(pathpkg.Join(item.app, "Contents", "MacOS", name)) {
 			selected = item
 			break
 		}

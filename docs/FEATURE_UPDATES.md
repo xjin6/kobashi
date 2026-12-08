@@ -520,15 +520,22 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   vet；Windows 检查为 macOS 主机交叉验证，不是 Windows 原生 UI/运行实测。
 - **同快照本地 3.1.1 候选。** staged 构建器从相同 **165** 项 source map 生成两目标，
   规范 source-map 摘要均为
-  `87daf9324831ba6909c42f71d0361081cd997372918747b59cb76a828dcda547`，且两份 provenance
+  `9a06fc59d01f130d586bc6872b8ac5c03ea8acfb63bf1efc96b8175d6a5174a8`，且两份 provenance
   均为 `sourceUnchangedDuringBuild=true`、`released=false`。Apple Silicon ZIP 为
-  **3,877,295 bytes**，SHA-256
-  `fd8e718b2124ed50ee1506bcebf842fbeb5a34ea81a9a4983ac32884b9607e2c`；解包 app
+  **3,878,101 bytes**，SHA-256
+  `1dc56e3b54c0911d262ade1879aa607aa798772d94671d5ef6452ef43c2f83f6`；解包 app
   **9,092,667 bytes**，包内 arm64 runtime self-test 已执行。Windows x64 EXE 为
-  **9,596,928 bytes**，SHA-256
-  `878dcc316509446fb61af5e00e9aa119e00033e216998bf9bbb5954a9216a7ed`；因在 darwin/arm64
+  **9,598,464 bytes**，SHA-256
+  `c797c9ef0ab13821ec8aba2af67f10c924454d4b941e41e22aff13770b2a69d1`；因在 darwin/arm64
   交叉构建，provenance 如实为 `runtimeSelfTest=false`。这些是本地候选，不冒充 CI 正式
   发布资产；main CI、tag workflow 与 GitHub Release 仍待随后完成，先前 3.1.0 候选已作废。
+- **首轮 main CI 反馈。** GitHub Actions run `48131017824` 的 macOS 26 完整 race/vet、
+  Cocoa 与打包全部通过；Windows runner 首轮在共享 race 阶段暴露
+  `TestWorkBuddyMacLauncherUsesVerifiedInternationalBundleIdentity` 使用宿主 `filepath`
+  分隔符构造合成 Darwin 路径，因而把 `/Applications/...` 变成 Windows 路径并误报
+  `desktop_not_found`。生产 macOS 行为未失败，但该跨宿主测试差距已修为显式 POSIX
+  `path` 拼接；WorkBuddy launcher 定向 race、Windows amd64 compile/vet 与全量
+  race/vet 随后均重新通过，并据此重建上述同快照候选。最终 main/tag CI 状态见发布结果。
 - **TokenX 对齐。** 应以完整出站 JSON 字节而非图片张数猜测上游边界，按最旧优先只消解
   当前临时请求，并验证工具结果图片、reasoning 与同一 chat 的下一轮；同时对照 KB-015 的
   WorkBuddy 同 profile 所有权、Responses 保真与双目标 UI，不能只提高本地读取上限。
