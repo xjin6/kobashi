@@ -528,7 +528,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   **9,598,464 bytes**，SHA-256
   `c797c9ef0ab13821ec8aba2af67f10c924454d4b941e41e22aff13770b2a69d1`；因在 darwin/arm64
   交叉构建，provenance 如实为 `runtimeSelfTest=false`。这些是本地候选，不冒充 CI 正式
-  发布资产；main CI、tag workflow 与 GitHub Release 仍待随后完成，先前 3.1.0 候选已作废。
+  发布资产；先前 3.1.0 候选已作废，正式 CI 与发布结果见下文。
 - **首轮 main CI 反馈。** GitHub Actions run `48131017824` 的 macOS 26 完整 race/vet、
   Cocoa 与打包全部通过；Windows runner 首轮在共享 race 阶段暴露
   `TestWorkBuddyMacLauncherUsesVerifiedInternationalBundleIdentity` 使用宿主 `filepath`
@@ -536,6 +536,18 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `desktop_not_found`。生产 macOS 行为未失败，但该跨宿主测试差距已修为显式 POSIX
   `path` 拼接；WorkBuddy launcher 定向 race、Windows amd64 compile/vet 与全量
   race/vet 随后均重新通过，并据此重建上述同快照候选。最终 main/tag CI 状态见发布结果。
+- **正式发布。** 修复提交 `f4e328f97ccd45316ea706271cbc39b2d2cffef6` 的 main workflow
+  `48132411556` 在 Windows 与 macOS runner 全部通过；annotated `v3.1.1` 精确 peel 到该
+  提交，tag workflow `48133350009` 再次独立完成两目标 race/vet、Cocoa、原生打包和三资产
+  白名单后，于 **2026-12-09** 发布为 non-draft、non-prerelease、latest Release。公开
+  `Kobashi-macOS.zip` 为 **3,846,930 bytes**，SHA-256
+  `743888e047d056bb6ab665a93be2db15faddbb58eb184094fe0a92015dd2bd98`；公开
+  `Kobashi.exe` 为 **9,615,872 bytes**，SHA-256
+  `257713bc22b2b25b584e719ae1f52610eb745c0d6f5e21437510e2ca9ae0da93`。第三项资产仅为
+  `SHA256SUMS.txt`；三项以外无发布附件。重新下载的两份公开安装包均通过该公开 manifest，
+  README 两个平台链接均返回 HTTP 200。CI 构建摘要与本地候选不同是独立 runner 构建的
+  正常结果；正式发布摘要以上述公开资产为准。整个流程没有停止、重启或替换用户正在运行
+  的 Kobashi、Codex 或 WorkBuddy。
 - **TokenX 对齐。** 应以完整出站 JSON 字节而非图片张数猜测上游边界，按最旧优先只消解
   当前临时请求，并验证工具结果图片、reasoning 与同一 chat 的下一轮；同时对照 KB-015 的
   WorkBuddy 同 profile 所有权、Responses 保真与双目标 UI，不能只提高本地读取上限。
