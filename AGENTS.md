@@ -10,7 +10,7 @@ rule files. Other documents may explain architecture, specifications and
 validation history, but must link here for working conventions.
 
 Kobashi is a native local bridge that proxies inference for Codex, Claude Desktop,
-Grok and Antigravity. The shared core is Go; macOS uses Cocoa/Swift and Windows uses Win32/Go.
+Grok, Antigravity and WorkBuddy AI. The shared core is Go; macOS uses Cocoa/Swift and Windows uses Win32/Go.
 Native packages contain no Node.js runtime, browser engine or HTML interface.
 JavaScript files retained under `legacy/` are development references for the v2.4.3 migration
 baseline. Use the current [feature ledger](docs/FEATURE_UPDATES.md) and that retained
@@ -97,6 +97,7 @@ finished Windows artifact, and relaunches. Do not perform that restart for them.
 - `18923` — Claude gateway (`~/.claude/settings.json`, Claude Desktop managed config)
 - `18924` — Grok gateway (managed profile, local gateway key)
 - `18925` — Antigravity Enterprise Gateway (Chat Completions and GenAI, local key)
+- `18926` — WorkBuddy AI Responses gateway (local key)
 - `18922` — authenticated native window control API
 
 Client configuration is written at startup and restored on exit. A busy port is
@@ -160,6 +161,62 @@ For search acceptance, also verify the visible native search step and a clickabl
 source link in the final answer.
 Keep real-account acceptance separate from automated tests and within the
 user-authorized request budget.
+
+WorkBuddy AI owns its personal login, official models, conversations, workspaces,
+plugins, MCP configuration, Remote Host state and Electron data. Kobashi must not
+read, copy, replace or delete those stores. The WorkBuddy bridge is an additive
+custom-model overlay in the existing personal profile: it writes only owned model
+entries to `models.json` (normally `~/.workbuddy-ai/models.json`) and uses the
+client's native `openai-responses` contract so instructions, input, tool calls and
+results, images, encrypted reasoning and SSE events remain on WorkBuddy's harness.
+Do not create a second profile or replace WorkBuddy's official endpoint/authentication.
+Only a random loopback gateway key belongs in WorkBuddy configuration; GitHub and
+Copilot credentials remain in Kobashi.
+
+Keep the WorkBuddy-facing wire native Responses even when a permitted Google
+Gemini/Neon model is Chat-only upstream. The internal Responses↔Chat façade must
+preserve instructions, tools/results, images, reasoning opaque data and Gemini
+thought signatures; use the account/epoch-scoped bounded history only to restore
+metadata that WorkBuddy cannot replay. Do not expose a bare Chat custom model or
+silently broaden this exception to unverified Chat-only vendors. A truncated Chat
+stream must not synthesize `response.completed`. At the final WorkBuddy boundary,
+remove only a non-numeric Copilot `cache_write_tokens_details` extension that the
+client's strict usage schema rejects, retain standard usage totals/cache reads,
+and supply missing `output_text.annotations: []`. Preserve the real upstream
+vendor in model metadata; Kobashi ownership comes from the name suffix and semantic
+owner field, not by replacing vendor identity. MAI/Microsoft uses an exact,
+version-pinned HTTPS icon URL with recorded provenance; never use a mutable
+`@latest` asset or attach account credentials to that request.
+WorkBuddy's Responses adapter emits legal EasyInputMessage shorthand with no
+top-level `type`; accept it only when `content` exists with string/array shape and
+role is system/developer/user/assistant. Do not treat arbitrary untyped objects as
+messages. The WorkBuddy color launcher occupies `(1,1,30,30)` inside the existing
+32×32 tile so its one-pixel border, shared hover interpolation and blue glow remain
+visible on Cocoa and Win32; the menu continues to use the separate template asset.
+WorkBuddy renders custom labels as `name:id` and has no supported hide-ID field.
+Owned entries therefore use the same stable friendly string for both client `id`
+and `name`; the real Copilot ID lives in Kobashi's semantic model field and v2
+ownership journal route map. Keep the display alias colon-free, deterministic and
+collision-safe, keep `relatedModels` on that alias, and map to the real ID only at
+the gateway boundary. Responses/Chat response model fields must be mapped back to
+the exact client ID used by the request. Continue accepting the prior raw IDs for
+old conversations, while keeping reasoning envelopes/signature history bound to
+the real upstream ID. A v1→v2 migration must inherit WorkBuddy's encrypted key,
+update only managed non-empty allow-list IDs and preserve external edits.
+
+Coordinate `models.json` updates with WorkBuddy's
+`.models.json.workbuddy.lock`, retain array/object shape, unrelated models and
+unknown fields, and never create an `availableModels` allow-list when it is absent
+or empty. A pre-existing non-empty allow-list may gain or lose only exact
+Kobashi-owned IDs. WorkBuddy may encrypt `apiKey` in place; ownership checks must
+tolerate that field's envelope while treating changes to other applied fields as
+an external-edit conflict. On conflict, preserve the entry and ownership journal
+instead of overwriting or deleting it. Enterprise custom-model policy remains a
+WorkBuddy entitlement and must not be bypassed. The model file is hot-loaded;
+Kobashi never stops or restarts WorkBuddy to apply it.
+The verified client is the international WorkBuddy AI Responses product. Do not
+silently target the older Tencent WorkBuddy `~/.workbuddy` Chat-only profile;
+its reasoning/signature behavior is a separate compatibility scope.
 
 ## Build and validation
 

@@ -11,6 +11,7 @@ application.setActivationPolicy(.regular)
 final class IsolatedDelegate: AppDelegate {
     var requests: [String] = []
     var artworkDraws: [String] = []
+    var artworkRects: [String: NSRect] = [:]
     override func request(_ path: String, body: [String: Any]? = nil, completion: @escaping ([String: Any]?, String?) -> Void) {
         requests.append(path)
         if path.hasPrefix("/api/toggle-") {
@@ -21,6 +22,7 @@ final class IsolatedDelegate: AppDelegate {
     override func refresh() {}
     override func drawArtwork(_ key: String, in rect: NSRect, tint: NSColor? = nil) {
         artworkDraws.append(key)
+        artworkRects[key] = rect
         super.drawArtwork(key, in: rect, tint: tint)
     }
 }
@@ -62,26 +64,28 @@ check(subject.currentView=="starting" && subject.controls["connect"]?.isHidden==
 subject.startupState = .ready
 subject.currentView="idle"
 subject.render()
-check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 656),
-      "The compact window has a fixed 400 by 656 content area")
+check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 736),
+      "The compact window has a fixed 400 by 736 content area")
 check(!subject.window.styleMask.contains(.resizable), "The window cannot be resized")
 check(subject.statusItem?.button?.title.isEmpty == true &&
       subject.statusItem?.button?.image?.isTemplate == true,
       "The menu bar uses the adaptive Kobashi mark instead of a letter")
 check(subject.statusItem?.button?.accessibilityLabel() == "Kobashi",
       "The Kobashi status item keeps its accessible name")
-subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":false,"grokEnabled":true]
+subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":false,"grokEnabled":true,"antigravityEnabled":false,"workbuddyEnabled":true]
 subject.render()
 check(subject.statusBridgeItems.values.allSatisfy {!$0.isHidden && $0.isEnabled} &&
       subject.statusBridgeItems["claudeEnabled"]?.title == "Claude" &&
       subject.statusBridgeItems["codexEnabled"]?.title == "Codex" &&
       subject.statusBridgeItems["grokEnabled"]?.title == "Grok" &&
-      subject.statusBridgeItems["antigravityEnabled"]?.title == "Antigravity",
-      "The status menu always lists the four actionable providers without a Bridge suffix")
+      subject.statusBridgeItems["antigravityEnabled"]?.title == "Antigravity" &&
+      subject.statusBridgeItems["workbuddyEnabled"]?.title == "WorkBuddy",
+      "The status menu always lists the five actionable providers without a Bridge suffix")
 check(subject.statusBridgeItems["claudeEnabled"]?.image != nil &&
       subject.statusBridgeItems["codexEnabled"]?.image != nil &&
       subject.statusBridgeItems["grokEnabled"]?.image != nil &&
-      subject.statusBridgeItems["antigravityEnabled"]?.image != nil,
+      subject.statusBridgeItems["antigravityEnabled"]?.image != nil &&
+      subject.statusBridgeItems["workbuddyEnabled"]?.image != nil,
       "Every bridge status row includes its logo")
 check(subject.statusBridgeArtwork.values.allSatisfy {$0.active.isTemplate && $0.inactive.isTemplate},
       "Active and paused bridge logos remain adaptive templates in either menu appearance")
@@ -97,7 +101,7 @@ check(subject.statusBridgeArtwork.values.allSatisfy {
           let ratio=alphaMass($0.inactive)/max(alphaMass($0.active),0.001)
           return ratio > 0.45 && ratio < 0.6
       }, "Paused bridge icons use a reduced template mask instead of a fixed dark tint")
-let standardMenuFields = ["claudeEnabled", "codexEnabled", "antigravityEnabled"]
+let standardMenuFields = ["claudeEnabled", "codexEnabled", "antigravityEnabled", "workbuddyEnabled"]
 check(standardMenuFields.allSatisfy { subject.statusBridgeArtwork[$0]?.active.size == NSSize(width:16,height:16) } &&
       subject.statusBridgeArtwork["grokEnabled"]?.active.size == NSSize(width:18,height:18),
       "Grok receives a small optical enlargement while other menu logos remain 16 points")
@@ -105,7 +109,7 @@ let activeBounds = subject.statusBridgeArtwork.values.compactMap { images -> (NS
     guard let bounds=visibleArtworkBounds(images.active) else{return nil}
     return (images.active.size,bounds)
 }
-check(activeBounds.count == 4 && activeBounds.allSatisfy {
+check(activeBounds.count == 5 && activeBounds.allSatisfy {
           abs($0.1.midX - $0.0.width/2) <= 1 && abs($0.1.midY - $0.0.height/2) <= 1
       }, "Transparent asset padding is cropped and every menu logo remains optically centered")
 if let codex=subject.statusBridgeArtwork["codexEnabled"]?.active,
@@ -131,12 +135,12 @@ check(subject.statusPlaceholder?.isHidden == true &&
       subject.statusItem?.menu?.items.contains(where: {$0.title=="Show Kobashi"}) == true &&
       subject.statusItem?.menu?.items.contains(where: {$0.title=="Quit Kobashi"}) == true,
       "Active rows keep the Show and Quit actions")
-subject.status = ["connected":true,"claudeEnabled":false,"codexEnabled":false,"grokEnabled":false]
+subject.status = ["connected":true,"claudeEnabled":false,"codexEnabled":false,"grokEnabled":false,"antigravityEnabled":false,"workbuddyEnabled":false]
 subject.render()
 check(subject.statusBridgeItems.values.allSatisfy {!$0.isHidden && $0.isEnabled && $0.image?.isTemplate == true} &&
       subject.statusPlaceholder?.isHidden == true,
       "An all-paused account remains a gray, clickable provider list without a redundant row")
-subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":true,"grokEnabled":true]
+subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":true,"grokEnabled":true,"antigravityEnabled":true,"workbuddyEnabled":true]
 subject.startupState = .failed
 subject.backendExited = true
 subject.render()
@@ -213,8 +217,9 @@ for (key, title, action) in [
 check(subject.controls["claude"]?.frame == NSRect(x:32,y:213,width:336,height:68) &&
       subject.controls["codex"]?.frame == NSRect(x:32,y:293,width:336,height:68) &&
       subject.controls["grok"]?.frame == NSRect(x:32,y:373,width:336,height:68) &&
-      subject.controls["antigravity"]?.frame == NSRect(x:32,y:453,width:336,height:68),
-      "The fourth bridge preserves the existing card layout and order")
+      subject.controls["antigravity"]?.frame == NSRect(x:32,y:453,width:336,height:68) &&
+      subject.controls["workbuddy"]?.frame == NSRect(x:32,y:533,width:336,height:68),
+      "The fifth bridge preserves the existing card layout and order")
 check(subject.controls["startup"]?.frame == NSRect(x: 32, y: 118, width: 336, height: 88) &&
       subject.controls["tray"]?.frame == NSRect(x: 32, y: 218, width: 336, height: 88),
       "Settings uses consistently padded cards")
@@ -255,7 +260,7 @@ check(subject.controls["usageLabel"]?.isHidden == true && subject.controls["usag
 for appearance in ["light", "dark"] {
     subject.status["appearance"] = appearance
     subject.render()
-    check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 656),
+    check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 736),
           "The \(appearance) appearance keeps the original fixed dimensions")
 }
 subject.status["username"] = "xjin6"
@@ -268,8 +273,9 @@ check((subject.controls["account"] as? NativeLabel)?.stringValue == "@xjin6",
       "Removing author attribution preserves the signed-in username")
 
 subject.status = ["connected": true, "username": "example", "version": "3.1.0", "claudeEnabled": true,
-                  "codexEnabled": true, "grokEnabled": true, "antigravityEnabled": true, "desktopLaunchSupported": true,
-                  "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": true, "antigravityDesktopLaunchSupported": true]
+                  "codexEnabled": true, "grokEnabled": true, "antigravityEnabled": true, "workbuddyEnabled": true, "desktopLaunchSupported": true,
+                  "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": true, "antigravityDesktopLaunchSupported": true,
+                  "workbuddyDesktopLaunchSupported": true]
 subject.render()
 func launcherPixels(_ button: NativeButton) -> Data? {
     button.needsDisplay = true
@@ -294,7 +300,33 @@ if let antigravity = subject.controls["antigravityLaunch"] as? NativeButton {
 } else {
     check(false, "The Antigravity launcher exists for artwork regression coverage")
 }
-for name in ["claude", "codex", "grok", "antigravity"] {
+if let workbuddy = subject.controls["workbuddyLaunch"] as? NativeButton {
+    check(workbuddy.launcherArtworkName == "workbuddy",
+          "WorkBuddy is classified by the shared launcher artwork convention")
+    subject.artworkDraws = []
+    let titledPixels = launcherPixels(workbuddy)
+    check(subject.artworkDraws.contains("workbuddy") && titledPixels != nil,
+          "The WorkBuddy launcher draws the pinned full-bleed color artwork")
+    check(subject.artworkRects["workbuddy"] == NSRect(x:1,y:1,width:30,height:30),
+          "The WorkBuddy color artwork fills the launcher inside its one-point border")
+    workbuddy.setHover(true)
+    workbuddy.stopTransitions()
+    let hoverPixels = launcherPixels(workbuddy)
+    check((workbuddy.layer?.shadowOpacity ?? 0) >= 0.15 && hoverPixels != titledPixels,
+          "The WorkBuddy launcher keeps the shared hover border and blue glow")
+    workbuddy.setHover(false)
+    workbuddy.stopTransitions()
+    let originalTitle = workbuddy.title
+    workbuddy.title = ""
+    subject.artworkDraws = []
+    let untitledPixels = launcherPixels(workbuddy)
+    workbuddy.title = originalTitle
+    check(subject.artworkDraws.contains("workbuddy") && untitledPixels == titledPixels,
+          "The WorkBuddy launcher cannot fall through to generic title drawing")
+} else {
+    check(false, "The WorkBuddy launcher exists for artwork regression coverage")
+}
+for name in ["claude", "codex", "grok", "antigravity", "workbuddy"] {
     let button = subject.controls[name + "Launch"] as! NSButton
     check(button.isEnabled && button.accessibilityRole() == .button, "\(name) has an independent accessible launcher")
     let before = (subject.controls[name] as! NSButton).state
@@ -306,20 +338,23 @@ for name in ["claude", "codex", "grok", "antigravity"] {
 subject.status["grokEnabled"] = false
 subject.render()
 check((subject.controls["grokLaunch"] as? NSButton)?.isEnabled == false, "Grok launch waits for its bridge")
+subject.status["workbuddyEnabled"] = false
+subject.render()
+check((subject.controls["workbuddyLaunch"] as? NSButton)?.isEnabled == false, "WorkBuddy launch waits for its bridge")
 subject.toggleGrok()
 check(subject.status["grokEnabled"] as? Bool == true && subject.status["codexEnabled"] as? Bool == true && subject.status["claudeEnabled"] as? Bool == true, "One toggle response preserves the other bridge states")
-for field in ["claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled"] { subject.status[field] = false }
+for field in ["claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"] { subject.status[field] = false }
 subject.render()
 check(subject.dither.timer == nil && !subject.dither.active, "All paused bridges freeze and dim the footer")
 check(abs(cssPulse(1.25)-0.5645808)<0.00001,"Pulse uses the CSS ease-in-out curve, not a cosine approximation")
 subject.status["usage"]=["creditsUsed":1200.5,"entitlement":1000000]
 subject.render()
-check(subject.controls["claude"]?.frame.minY==218 && subject.controls["grok"]?.frame.minY==378,"Usage expands the account to 93 points and shifts every card by five")
-check(subject.dither.frame==NSRect(x:32,y:526,width:336,height:84) && subject.dither.padding==20,"Connected dither follows the four-card footer and keeps the original host padding")
+check(subject.controls["claude"]?.frame.minY==218 && subject.controls["grok"]?.frame.minY==378 && subject.controls["workbuddy"]?.frame.minY==538,"Usage expands the account to 93 points and shifts every card by five")
+check(subject.dither.frame==NSRect(x:32,y:606,width:336,height:84) && subject.dither.padding==20,"Connected dither follows the five-card footer and keeps the original host padding")
 subject.currentView="token";subject.tokenInvalid=true;subject.notice="That token isn't valid. Check you copied the whole thing."
 subject.render()
 check(subject.tokenErrorHeight==56 && subject.tokenShift==33,"The original token error panel recenters the whole form")
-check(subject.controls["connect"]?.frame.minY==222 && subject.controls["login"]?.frame.minY==327,"Token error preserves the four-card form geometry")
+check(subject.controls["connect"]?.frame.minY==262 && subject.controls["login"]?.frame.minY==367,"Token error preserves the five-card form geometry")
 subject.tokenInvalid=false;subject.notice=""
 
 if let directory = ProcessInfo.processInfo.environment["KOBASHI_UI_SNAPSHOT_DIR"] {
@@ -332,6 +367,7 @@ if let directory = ProcessInfo.processInfo.environment["KOBASHI_UI_SNAPSHOT_DIR"
             subject.status["claudeEnabled"] = true
             subject.status["codexEnabled"] = true
             subject.status["grokEnabled"] = false
+            subject.status["workbuddyEnabled"] = false
             subject.verificationURL = "https://github.com/login/device"
             subject.setLabel("code", "ABCD-1234")
             subject.render()

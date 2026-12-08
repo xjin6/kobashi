@@ -35,7 +35,7 @@ func main() {
 	grokPrepare := flag.Bool("grok-prepare", false, "Prepare the managed Grok desktop profile")
 	startup := flag.Bool("startup", false, "Launch using the login-startup window preference")
 	home := flag.String("home", "", "Use an isolated home directory")
-	offset := flag.Int("port-offset", 0, "Offset all five loopback ports for isolated testing")
+	offset := flag.Int("port-offset", 0, "Offset all six loopback ports for isolated testing")
 	noStartup := flag.Bool("no-startup-registration", false, "Do not change OS login-startup registration")
 	flag.Parse()
 	if *licenses {
@@ -43,7 +43,7 @@ func main() {
 		return
 	}
 	if *selfTest {
-		checks := map[string]bool{"icon": len(assets.Icon) > 0, "artwork": len(assets.Artwork) > 0, "github": len(assets.GitHub) > 0, "claude": len(assets.Claude) > 0, "codex": len(assets.Codex) > 0, "codexMenu": len(assets.CodexMenu) > 0, "grok": len(assets.Grok) > 0, "antigravity": len(assets.Antigravity) > 0, "licenses": len(assets.ThirdPartyNotices) > 0}
+		checks := map[string]bool{"icon": len(assets.Icon) > 0, "artwork": len(assets.Artwork) > 0, "github": len(assets.GitHub) > 0, "claude": len(assets.Claude) > 0, "codex": len(assets.Codex) > 0, "codexMenu": len(assets.CodexMenu) > 0, "grok": len(assets.Grok) > 0, "antigravity": len(assets.Antigravity) > 0, "workbuddy": len(assets.WorkBuddy) > 0, "workbuddyMenu": len(assets.WorkBuddyMenu) > 0, "licenses": len(assets.ThirdPartyNotices) > 0}
 		ok := true
 		for _, available := range checks {
 			ok = ok && available
@@ -111,12 +111,13 @@ func main() {
 		os.Exit(1)
 	}
 	options := bridge.Options{Home: *home, Executable: executable, AppPath: os.Getenv("KOBASHI_APP_PATH"), Version: Version, ReleaseDate: BuildDate, ControlToken: os.Getenv("KOBASHI_CONTROL_TOKEN"),
-		Ports: bridge.Ports{Codex: 18921 + *offset, Control: 18922 + *offset, Claude: 18923 + *offset, Grok: 18924 + *offset, Antigravity: 18925 + *offset}, Desktop: !*headless || os.Getenv("KOBASHI_APP_PATH") != ""}
+		Ports: bridge.Ports{Codex: 18921 + *offset, Control: 18922 + *offset, Claude: 18923 + *offset, Grok: 18924 + *offset, Antigravity: 18925 + *offset, WorkBuddy: 18926 + *offset}, Desktop: !*headless || os.Getenv("KOBASHI_APP_PATH") != ""}
 	if *noStartup {
 		options.Startup = func(bool) error { return nil }
 	}
 	if isolated {
 		options.CodexHome = filepath.Join(*home, ".codex")
+		options.WorkBuddyHome = filepath.Join(*home, ".workbuddy-ai")
 		options.Startup = func(bool) error { return nil }
 		var mu sync.Mutex
 		env := map[string]string{}

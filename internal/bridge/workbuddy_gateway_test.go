@@ -1,0 +1,401 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func workbuddyTestApp(t *testing.T, transport roundTripFunc) *App {
+	t.Helper()
+	a := testApp(t, transport)
+	a.state = session{Token: "synthetic-github-account", WorkBuddy: true}
+	a.bearer = "synthetic-copilot-token"
+	a.expiry = float64(time.Now().Add(time.Hour).Unix())
+	a.rawModels = []object{workbuddyTestModel()}
+	a.rawAt = time.Now()
+	return a
+}
+
+func workbuddyCall(t *testing.T, a *App, body object, mutate func(*http.Request)) *httptest.ResponseRecorder {
+	t.Helper()
+	key, err := a.WorkBuddyGatewayKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(jsonBytes(body)))
+	r.Header.Set("Authorization", "Bearer "+key)
+	r.Header.Set("Cookie", "personal-workbuddy-cookie-must-not-leak")
+	r.Header.Set("X-WorkBuddy-Account", "personal-account-must-not-leak")
+	if mutate != nil {
+		mutate(r)
+	}
+	w := httptest.NewRecorder()
+	a.workbuddyGateway(w, r)
+	return w
+}
+
+func TestWorkBuddyGatewayPreservesNativeResponsesHarnessAndCredentialBoundary(t *testing.T) {
+	request := object{
+		"model": "gpt-6.2-sol", "stream": false, "store": false,
+		"instructions": "official WorkBuddy harness instructions",
+		"include":      []any{"reasoning.encrypted_content"},
+		"reasoning":    object{"effort": "high", "summary": "auto"},
+		"input": []any{
+			object{"role": "user", "content": []any{object{"type": "input_text", "text": "inspect"}, object{"type": "input_image", "image_url": "data:image/png;base64,cG5n"}}},
+			object{"type": "reasoning", "id": "rs_1", "encrypted_content": "opaque-reasoning"},
+			object{"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "Read", "arguments": `{"path":"a"}`},
+			object{"type": "function_call_output", "call_id": "call_1", "output": []any{object{"type": "input_text", "text": "result"}, object{"type": "input_image", "image_url": "data:image/png;base64,b3V0"}}},
+		},
+		"tools":       []any{object{"type": "function", "name": "Read", "description": "native tool", "parameters": object{"type": "object", "properties": object{"path": object{"type": "string"}}, "required": []any{"path"}}, "strict": true}},
+		"tool_choice": object{"type": "function", "name": "Read"},
+		"metadata":    object{"workbuddy": "keep", "large": json.Number("9007199254740993")},
+	}
+	original := jsonBytes(request)
+	var upstream []byte
+	a := workbuddyTestApp(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "api.githubcopilot.com" || r.URL.Path != "/responses" {
+			t.Errorf("unexpected upstream route: %s", r.URL)
+		}
+		if r.Header.Get("Authorization") != "Bearer synthetic-copilot-token" {
+			t.Errorf("local key was forwarded or Copilot token missing: %q", r.Header.Get("Authorization"))
+		}
+		if r.Header.Get("Cookie") != "" || r.Header.Get("X-WorkBuddy-Account") != "" {
+			t.Errorf("personal WorkBuddy credentials leaked upstream: %#v", r.Header)
+		}
+		upstream, _ = io.ReadAll(r.Body)
+		return response(200, object{
+			"id": "resp_1", "object": "response", "model": "gpt-6.2-sol", "status": "completed",
+			"output": []any{object{"type": "message", "id": "msg_1", "role": "assistant", "phase": "final_answer", "content": []any{object{"type": "output_text", "text": "done"}}}},
+			"usage":  object{"input_tokens": 9, "output_tokens": 2},
+		}), nil
+	})
+	w := workbuddyCall(t, a, request, nil)
+	if w.Code != 200 {
+		t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+	}
+	if !bytes.Equal(upstream, original) {
+		t.Fatalf("native Responses request changed\nwant: %s\n got: %s", original, upstream)
+	}
+	var reply object
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || nested(reply, "output") == nil || nested(reply, "usage", "input_tokens") != float64(9) {
+		t.Fatalf("native response changed: %s, %v", w.Body.String(), err)
+	}
+}
+
+func TestWorkBuddyFriendlyClientIDMapsToAndFromNativeUpstreamModel(t *testing.T) {
+	const clientID = "GPT-6.2 Sol · Kobashi"
+	a := workbuddyTestApp(t, func(r *http.Request) (*http.Response, error) {
+		data, _ := io.ReadAll(r.Body)
+		body, _ := decodeObject(data)
+		if body["model"] != "gpt-6.2-sol" {
+			t.Fatalf("friendly client ID reached Copilot: %#v", body["model"])
+		}
+		return response(200, object{"id": "resp", "object": "response", "status": "completed", "model": "gpt-6.2-sol", "output": []any{}}), nil
+	})
+	w := workbuddyCall(t, a, object{"model": clientID, "input": "hi"}, nil)
+	if w.Code != 200 {
+		t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+	}
+	var got object
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	if got["model"] != clientID {
+		t.Fatalf("upstream model was not restored to the friendly client ID: %#v", got)
+	}
+}
+
+func TestWorkBuddyModelsEndpointPublishesOnlyFriendlyClientIDs(t *testing.T) {
+	a := workbuddyTestApp(t, nil)
+	key, err := a.WorkBuddyGatewayKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	r.Header.Set("Authorization", "Bearer "+key)
+	w := httptest.NewRecorder()
+	a.workbuddyGateway(w, r)
+	if w.Code != 200 {
+		t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+	}
+	var got object
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	rows := arr(got["data"])
+	if len(rows) != 1 || obj(rows[0])["id"] != "GPT-6.2 Sol · Kobashi" || obj(rows[0])["display_name"] != "GPT-6.2 Sol · Kobashi" || strings.Contains(str(obj(rows[0])["id"]), ":") {
+		t.Fatalf("models endpoint leaked the raw model ID: %#v", rows)
+	}
+}
+
+func TestWorkBuddyGatewayKeepsNeonOnResponsesFacadeWhileRoutingCopilotChat(t *testing.T) {
+	neon := clone(workbuddyTestModel())
+	neon["id"], neon["name"], neon["vendor"] = "gemini-4-neon", "Gemini 4 Neon", "Google"
+	neon["supported_endpoints"] = []any{"/chat/completions"}
+	var upstream object
+	a := workbuddyTestApp(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/chat/completions" {
+			t.Fatalf("Neon did not route to Copilot Chat: %s", r.URL.Path)
+		}
+		data, _ := io.ReadAll(r.Body)
+		upstream, _ = decodeObject(data)
+		return response(200, object{
+			"id": "chatcmpl-neon", "created": 11, "model": "gemini-4-neon",
+			"choices": []any{object{"index": 0, "finish_reason": "stop", "message": object{"role": "assistant", "reasoning_text": "checked", "reasoning_opaque": "opaque", "content": "Neon answer"}}},
+			"usage":   object{"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+		}), nil
+	})
+	a.rawModels = []object{neon}
+	w := workbuddyCall(t, a, object{
+		"model": "Gemini 4 Neon · Kobashi", "stream": false, "instructions": "official WorkBuddy harness",
+		"reasoning": object{"effort": "medium", "summary": "auto"},
+		"input":     []any{object{"role": "user", "content": []any{object{"type": "input_text", "text": "hello"}}}},
+	}, nil)
+	if w.Code != 200 {
+		t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+	}
+	if upstream["model"] != "gemini-4-neon" || upstream["reasoning_effort"] != "medium" || obj(arr(upstream["messages"])[0])["role"] != "system" {
+		t.Fatalf("Responses harness was not translated to Chat: %#v", upstream)
+	}
+	var got object
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["object"] != "response" || got["status"] != "completed" || got["model"] != "Gemini 4 Neon · Kobashi" || nested(got, "usage", "input_tokens") != float64(9) {
+		t.Fatalf("Chat response was not restored to Responses: %#v", got)
+	}
+	output := arr(got["output"])
+	if len(output) != 2 || obj(output[0])["type"] != "reasoning" || nested(arr(obj(output[1])["content"])[0], "text") != "Neon answer" || nested(arr(obj(output[1])["content"])[0], "annotations") == nil {
+		t.Fatalf("Neon reasoning/text lifecycle was not preserved: %#v", output)
+	}
+}
+
+func TestWorkBuddyResponsesToolAliasesAndSchemaRepairsRoundTrip(t *testing.T) {
+	name := "$mcp(chrome_devtools/evaluate_script)"
+	body := object{
+		"model": "custom-local:gpt-6.2-sol", "stream": true,
+		"input":       []any{object{"type": "function_call", "id": "old", "call_id": "call", "name": name, "arguments": `{}`}},
+		"tools":       []any{object{"type": "function", "name": name, "parameters": object{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema"}}},
+		"tool_choice": object{"type": "function", "name": name},
+	}
+	route := workbuddyModels([]object{workbuddyTestModel()})[0]
+	wire, names, err := prepareWorkBuddyRequest(jsonBytes(body), body, route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := names.wire(name)
+	if alias == name || !copilotToolName.MatchString(alias) {
+		t.Fatalf("invalid tool was not mapped safely: %q", alias)
+	}
+	var prepared object
+	if err := json.Unmarshal(wire, &prepared); err != nil {
+		t.Fatal(err)
+	}
+	tool := obj(arr(prepared["tools"])[0])
+	if prepared["model"] != route.ID || tool["name"] != alias || nested(tool, "parameters", "$schema") != nil || nested(tool, "parameters", "properties") == nil ||
+		obj(arr(prepared["input"])[0])["name"] != alias || nested(prepared, "tool_choice", "name") != alias {
+		t.Fatalf("tool request mapping incomplete: %#v", prepared)
+	}
+	aliases := map[string]string{alias: name}
+	responseBytes, err := workbuddyResponse(jsonBytes(object{"output": []any{object{"type": "function_call", "id": "item", "call_id": "call", "name": alias, "arguments": `{}`}}}), aliases, modelAlias{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored object
+	_ = json.Unmarshal(responseBytes, &restored)
+	if obj(arr(restored["output"])[0])["name"] != name {
+		t.Fatalf("non-streaming tool name was not restored: %s", responseBytes)
+	}
+
+	events := "event: response.created\ndata: " + string(jsonBytes(object{"type": "response.created", "response": object{"id": "resp", "output": []any{}}})) + "\n\n" +
+		"event: response.output_item.added\ndata: " + string(jsonBytes(object{"type": "response.output_item.added", "response_id": "resp", "output_index": 0, "item": object{"type": "function_call", "id": "item-one", "call_id": "call-one", "name": alias, "arguments": ""}})) + "\n\n" +
+		"event: response.output_item.done\ndata: " + string(jsonBytes(object{"type": "response.output_item.done", "response_id": "wrong", "output_index": 0, "item": object{"type": "function_call", "id": "item-two", "call_id": "call-two", "name": alias, "arguments": `{}`}})) + "\n\n"
+	var output bytes.Buffer
+	if err := workbuddyStream(strings.NewReader(events), &output, aliases, modelAlias{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	text := output.String()
+	if strings.Contains(text, alias) || strings.Count(text, name) != 2 || strings.Contains(text, `"response_id":"wrong"`) || strings.Contains(text, `"id":"item-two"`) || strings.Contains(text, `"call_id":"call-two"`) {
+		t.Fatalf("stream aliases/IDs were not normalized: %s", text)
+	}
+}
+
+func TestWorkBuddyResponseNormalizesStrictCompletionUsageAndAnnotations(t *testing.T) {
+	completion := object{
+		"type": "response.completed",
+		"response": object{
+			"status": "completed",
+			"output": []any{object{"type": "message", "content": []any{
+				object{"type": "output_text", "text": "done"},
+			}}},
+			"usage": object{
+				"input_tokens": 9,
+				"input_tokens_details": object{
+					"cached_tokens":              4,
+					"cache_write_tokens_details": object{"ephemeral_5m_input_tokens": 2},
+				},
+				"request_usage_entries": []any{object{
+					"input_tokens_details": object{
+						"cached_tokens":              1,
+						"cache_write_tokens_details": object{"ephemeral_5m_input_tokens": 1},
+					},
+				}},
+			},
+		},
+	}
+	data, err := workbuddyResponse(jsonBytes(completion), nil, modelAlias{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got object
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if nested(got, "response", "usage", "input_tokens_details", "cache_write_tokens_details") != nil ||
+		nested(arr(nested(got, "response", "usage", "request_usage_entries"))[0], "input_tokens_details", "cache_write_tokens_details") != nil {
+		t.Fatalf("WorkBuddy-incompatible cache write details survived: %s", data)
+	}
+	if nested(got, "response", "usage", "input_tokens_details", "cached_tokens") != float64(4) ||
+		nested(arr(nested(got, "response", "output"))[0], "content") == nil {
+		t.Fatalf("standard usage/output fields changed: %s", data)
+	}
+	part := obj(arr(nested(arr(nested(got, "response", "output"))[0], "content"))[0])
+	if annotations, exists := part["annotations"]; !exists || len(arr(annotations)) != 0 {
+		t.Fatalf("strict output_text annotations were not supplied: %#v", part)
+	}
+
+	// An already numeric extension is valid for WorkBuddy and remains intact.
+	nested(completion, "response", "usage", "input_tokens_details").(object)["cache_write_tokens_details"] = 2
+	data, err = workbuddyResponse(jsonBytes(completion), nil, modelAlias{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(data, &got)
+	if nested(got, "response", "usage", "input_tokens_details", "cache_write_tokens_details") != float64(2) {
+		t.Fatalf("numeric cache write detail was removed: %s", data)
+	}
+}
+
+func TestWorkBuddyStreamNormalizesCompletionAfterTextWasDelivered(t *testing.T) {
+	events := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"done\"}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.2-sol\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}],\"usage\":{\"input_tokens\":9,\"input_tokens_details\":{\"cached_tokens\":4,\"cache_write_tokens_details\":{\"ephemeral_5m_input_tokens\":2}}}}}\n\n"
+	var output bytes.Buffer
+	if err := workbuddyStream(strings.NewReader(events), &output, nil, modelAlias{From: "gpt-6.2-sol", To: "GPT-6.2 Sol · Kobashi"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	text := output.String()
+	if !strings.Contains(text, `"delta":"done"`) || strings.Contains(text, "cache_write_tokens_details") || !strings.Contains(text, `"annotations":[]`) || !strings.Contains(text, `"model":"GPT-6.2 Sol · Kobashi"`) || !strings.Contains(text, "response.completed") {
+		t.Fatalf("stream completion was not made WorkBuddy-safe: %s", text)
+	}
+}
+
+func TestWorkBuddyGatewayRejectsLocalAuthAndPermissionFailuresBeforeInference(t *testing.T) {
+	var calls atomic.Int32
+	a := workbuddyTestApp(t, func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("network must not be used")
+	})
+	w := workbuddyCall(t, a, object{"model": "gpt-6.2-sol", "input": "hi"}, func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer wrong")
+	})
+	if w.Code != 401 || calls.Load() != 0 {
+		t.Fatalf("invalid local key reached upstream: HTTP %d calls %d", w.Code, calls.Load())
+	}
+
+	a.rawModels, a.rawAt = nil, time.Time{}
+	a.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if r.URL.Path == "/models" {
+			return response(503, object{"error": object{"message": "catalog unavailable"}}), nil
+		}
+		return nil, errors.New("inference must not run after permission refresh failed")
+	})
+	w = workbuddyCall(t, a, object{"model": "gpt-6.2-sol", "input": "hi"}, nil)
+	if w.Code != 503 || calls.Load() != 1 {
+		t.Fatalf("permission failure used stale catalog or inferred: HTTP %d calls %d body %s", w.Code, calls.Load(), w.Body.String())
+	}
+}
+
+func TestWorkBuddyGatewayRefreshesCopilotTokenOnceWithoutForwardingGitHubToken(t *testing.T) {
+	var inference, refresh atomic.Int32
+	a := workbuddyTestApp(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "api.githubcopilot.com":
+			n := inference.Add(1)
+			if n == 1 {
+				if r.Header.Get("Authorization") != "Bearer synthetic-copilot-token" {
+					t.Errorf("first Copilot token: %q", r.Header.Get("Authorization"))
+				}
+				return response(401, object{"error": object{"message": "token expired"}}), nil
+			}
+			if r.Header.Get("Authorization") != "Bearer refreshed-copilot-token" || strings.Contains(r.Header.Get("Authorization"), "synthetic-github-account") {
+				t.Errorf("GitHub account token leaked to inference: %q", r.Header.Get("Authorization"))
+			}
+			return response(200, object{"id": "resp", "output": []any{}}), nil
+		case "api.github.com":
+			refresh.Add(1)
+			if r.URL.Path != "/copilot_internal/v2/token" || r.Header.Get("Authorization") != "token synthetic-github-account" {
+				t.Errorf("unexpected token refresh request: %s %#v", r.URL, r.Header)
+			}
+			return response(200, object{"token": "refreshed-copilot-token", "expires_at": time.Now().Add(time.Hour).Unix()}), nil
+		default:
+			return nil, errors.New("unexpected host")
+		}
+	})
+	w := workbuddyCall(t, a, object{"model": "gpt-6.2-sol", "input": "hi"}, nil)
+	if w.Code != 200 || inference.Load() != 2 || refresh.Load() != 1 {
+		t.Fatalf("bounded auth retry failed: HTTP %d inference %d refresh %d body %s", w.Code, inference.Load(), refresh.Load(), w.Body.String())
+	}
+}
+
+func TestWorkBuddyEpochCancelsOnlyWorkBuddyRequests(t *testing.T) {
+	a := testApp(t, nil)
+	workbuddy, cancelWorkBuddy, staleWorkBuddy := a.bindSession(context.Background(), "workbuddy")
+	defer cancelWorkBuddy()
+	claude, cancelClaude, staleClaude := a.bindSession(context.Background(), "claude")
+	defer cancelClaude()
+	a.mu.Lock()
+	a.resetServiceLocked("workbuddy")
+	a.mu.Unlock()
+	select {
+	case <-workbuddy.Done():
+	case <-time.After(time.Second):
+		t.Fatal("WorkBuddy off/on did not cancel its old request")
+	}
+	if !staleWorkBuddy() || staleClaude() || claude.Err() != nil {
+		t.Fatal("WorkBuddy cancellation crossed into Claude")
+	}
+}
+
+func TestWorkBuddyGatewayRequestStopsWhenBridgeIsDisabled(t *testing.T) {
+	entered := make(chan struct{})
+	a := workbuddyTestApp(t, func(r *http.Request) (*http.Response, error) {
+		close(entered)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- workbuddyCall(t, a, object{"model": "gpt-6.2-sol", "input": "hi"}, nil) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("request never reached synthetic upstream")
+	}
+	a.mu.Lock()
+	a.state.WorkBuddy = false
+	a.resetServiceLocked("workbuddy")
+	a.mu.Unlock()
+	select {
+	case w := <-done:
+		if w.Code != 401 {
+			t.Fatalf("cancelled session returned HTTP %d: %s", w.Code, w.Body.String())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("disabled WorkBuddy request did not stop")
+	}
+}

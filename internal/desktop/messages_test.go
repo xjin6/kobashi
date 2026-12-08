@@ -6,7 +6,7 @@ import (
 )
 
 func TestNativeLaunchErrorsUseSharedUserMessages(t *testing.T) {
-	for _, path := range []string{"/api/claude/open", "/api/codex/open", "/api/grok/open"} {
+	for _, path := range []string{"/api/claude/open", "/api/codex/open", "/api/grok/open", "/api/workbuddy/open"} {
 		message := launchError(path, "desktop_not_found")
 		if !strings.Contains(message, launchName(path)) || !strings.Contains(message, "Install") {
 			t.Fatal(message)

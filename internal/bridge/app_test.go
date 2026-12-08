@@ -111,7 +111,7 @@ func TestStartupReadyPublishesLocalSessionBeforeSlowConfiguration(t *testing.T) 
 			return nil, r.Context().Err()
 		}
 	})
-	a.options.Ports = Ports{} // Bind four unused ephemeral listeners, never live bridge ports.
+	a.options.Ports = Ports{} // Bind unused ephemeral listeners, never live bridge ports.
 	a.options.Desktop = true
 	a.settings.StartAtLogin = true
 	a.options.Startup = func(bool) error {

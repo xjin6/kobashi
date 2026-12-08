@@ -347,7 +347,7 @@ func buildMac(workspace, output string, env []string, version, buildDate string,
 	if err := os.MkdirAll(filepath.Join(app, "MacOS"), 0700); err != nil {
 		return err
 	}
-	for _, name := range []string{"github.png", "claude.png", "codex.png", "codex-menu.png", "grok.png", "antigravity.png", "theme-sun.png", "theme-moon.png", "native-messages.json"} {
+	for _, name := range []string{"github.png", "claude.png", "codex.png", "codex-menu.png", "grok.png", "antigravity.png", "workbuddy.png", "workbuddy-menu.png", "theme-sun.png", "theme-moon.png", "native-messages.json"} {
 		if err := copyFile(filepath.Join(workspace, "assets", name), filepath.Join(app, "Resources", name)); err != nil {
 			return err
 		}

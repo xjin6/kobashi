@@ -12,6 +12,7 @@ var trayBridges = []struct {
 	{idCodex, "Codex", "codexEnabled", "codex-menu"},
 	{idGrok, "Grok", "grokEnabled", "menu-grok"},
 	{idAntigravity, "Antigravity", "antigravityEnabled", "menu-antigravity"},
+	{idWorkBuddy, "WorkBuddy", "workbuddyEnabled", "workbuddy-menu"},
 }
 
 type menuItemInfo struct {
@@ -161,7 +162,7 @@ func (w *Window) activateTrayItem(selected uintptr) {
 		w.Show()
 	case 2:
 		w.quit()
-	case idClaude, idCodex, idGrok, idAntigravity:
+	case idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy:
 		if w.trayConnected() && !w.busy {
 			w.command(int(selected))
 		}

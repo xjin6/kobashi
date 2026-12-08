@@ -1,11 +1,11 @@
 # Kobashi
 
-Route Claude Code, OpenAI Codex, Grok Build, and Antigravity through your GitHub Copilot
-subscription.
+Route Claude Code, OpenAI Codex, Grok Build, Antigravity, and WorkBuddy AI through
+your GitHub Copilot subscription.
 
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
-the local configuration needed to use them. The current public release is **3.1.0**.
+the local configuration needed to use them. The current public release is **3.1.1**.
 
 Kobashi 3.1 uses a native Go core with Cocoa on macOS and Win32 on Windows.
 Its packages contain no Node.js runtime, browser engine, or Web UI.
@@ -14,8 +14,8 @@ Its packages contain no Node.js runtime, browser engine, or Web UI.
 
 | Platform | Download |
 | --- | --- |
-| **macOS — Apple Silicon** | **[Kobashi-macOS.zip (v3.1.0)](https://github.com/xjin6/kobashi/releases/download/v3.1.0/Kobashi-macOS.zip)** |
-| **Windows x64** | **[Kobashi.exe (v3.1.0)](https://github.com/xjin6/kobashi/releases/download/v3.1.0/Kobashi.exe)** |
+| **macOS — Apple Silicon** | **[Kobashi-macOS.zip (v3.1.1)](https://github.com/xjin6/kobashi/releases/download/v3.1.1/Kobashi-macOS.zip)** |
+| **Windows x64** | **[Kobashi.exe (v3.1.1)](https://github.com/xjin6/kobashi/releases/download/v3.1.1/Kobashi.exe)** |
 
 Kobashi 3.0.0 remains the final Intel-compatible Mac release.
 
@@ -44,7 +44,7 @@ installed browser for its interface.
 
 1. Open Kobashi and connect your GitHub account.
 2. Enable the bridges you want to use.
-3. Click the Claude, Codex, Grok, or Antigravity icon to open the corresponding desktop app.
+3. Click the Claude, Codex, Grok, Antigravity, or WorkBuddy icon to open the corresponding desktop app.
 4. Start a new client session and select one of the models available to your
    Copilot account.
 
@@ -62,6 +62,10 @@ After connecting, open a new terminal window before starting the `codex` or
 - Copilot-backed image generation and editing. Kobashi uses Codex's native image
   tool when available and supplies the managed `kobashi_image` MCP fallback when
   the client hides that tool.
+- Long image-heavy chats remain usable when their temporary upstream request
+  approaches Copilot's body limit: Kobashi omits the oldest inline images first,
+  keeps the newest images plus text, tool calls/results and reasoning state, and
+  never rewrites Codex's saved conversation.
 - Native ChatGPT account and workspace login remain available while inference is
   routed through Kobashi.
 
@@ -118,8 +122,6 @@ a version that adds a new MCP tool.
 - A beta.1 global gateway injection is surgically restored on upgrade before the
   managed profile is created. If those fields were edited externally, Kobashi keeps
   its recovery evidence and asks for review instead of overwriting them.
-- The fourth bridge card and desktop launcher are implemented for Windows and
-  Apple Silicon macOS. The dashboard is now 400×656 logical pixels.
 
 The managed profile's built-in tools cover workspace I/O, commands, workflows,
 agent orchestration, scheduling, questions and web search. Optional MCP tools are
@@ -135,6 +137,51 @@ tool names/descriptions, schema property names and credentials are not logged.
 Desktop/MCP function names that Chat Completions cannot accept are represented by
 stable wire aliases and restored before Antigravity sees them. The GenAI adapter
 removes JSON Schema dialect metadata without changing real parameter properties.
+
+### WorkBuddy AI
+
+- An opt-in Responses gateway on `127.0.0.1:18926` publishes the current Copilot
+  account's streaming, tool-capable Responses models and verified Google
+  Gemini/Neon Chat models. WorkBuddy always sees its native Responses contract;
+  Chat-only Neon is converted inside Kobashi with reasoning opaque data, tool
+  images and Gemini thought signatures preserved across turns. Model limits,
+  vision support and reasoning levels come from the live Copilot catalog.
+- Kobashi adds owned custom-model rows to WorkBuddy's existing `models.json`.
+  WorkBuddy keeps running its own prompts, permissions, harness, tools,
+  subagents, skills, plugins, MCP servers, automations and Remote Host tools;
+  Kobashi forwards the native Responses input, tool calls/results, images,
+  encrypted reasoning and SSE events instead of recreating that harness.
+- WorkBuddy's strict completion parser receives standard usage fields and
+  `output_text.annotations`; the nonstandard object-shaped Copilot
+  `cache_write_tokens_details` extension is removed only at this client boundary.
+  Model entries keep their real upstream vendor, and MAI models use a
+  version-pinned Microsoft artwork URL from the MIT LobeHub icon package.
+- Personal WorkBuddy login, official models, conversations, workspaces and
+  Remote settings remain in the same profile. Kobashi does not touch WorkBuddy
+  cookies, account files, `settings.json`, databases or Electron user data.
+  This is additive in one window, unlike Antigravity's mutually exclusive
+  authentication modes.
+- WorkBuddy hot-loads the model file. On disable or Kobashi Quit, only rows with
+  Kobashi's semantic owner marker are removed. A private ownership journal
+  tolerates WorkBuddy's at-rest encryption of the local gateway key but refuses
+  to overwrite other fields edited while Kobashi was running.
+- WorkBuddy normally renders custom models as `name:id`. Kobashi assigns each
+  owned row a stable friendly client ID identical to its display name, so the
+  picker shows `GPT-5.6 Sol · Kobashi` without the appended raw ID; the gateway
+  privately maps that alias back to `gpt-5.6-sol`. Legacy raw IDs remain routable,
+  but WorkBuddy 5.12.3 tasks already opened on the old raw custom ID must select
+  the new friendly model once (or start a new task) because client-side aliases
+  do not bypass its preflight model lookup.
+- The verified desktop contract is WorkBuddy AI 5.12.3, whose default model file
+  is `~/.workbuddy-ai/models.json` on macOS and `%USERPROFILE%\.workbuddy-ai\models.json`
+  on Windows. `WORKBUDDY_CONFIG_DIR` and `CODEBUDDY_CONFIG_DIR` overrides are
+  honored. Enterprise policy may hide local custom models; Kobashi does not
+  bypass that policy.
+- The fifth bridge card and desktop launcher are implemented for Windows and
+  Apple Silicon macOS. The dashboard is now 400×736 logical pixels; the launcher
+  uses the near-full green WorkBuddy artwork inside the shared one-pixel tile
+  border, hover border and blue glow; the status menu uses its separate
+  monochrome template.
 
 ### Shared behavior
 
@@ -158,7 +205,7 @@ client and the signed-in ChatGPT account.
 
 - macOS 12+ on Apple Silicon, or Windows 10/11 x64
 - A GitHub Copilot plan that includes the models or tools you want to use
-- Claude Code, OpenAI Codex, Grok Build, or Antigravity for the corresponding bridge
+- Claude Code, OpenAI Codex, Grok Build, Antigravity, or WorkBuddy AI for the corresponding bridge
 
 Model and tool availability remains account- and organization-policy-specific.
 Image generation is billed separately against GitHub AI credits.
@@ -188,7 +235,7 @@ Do not stop a running Kobashi instance to build or test it. `go run ./cmd/build 
 uses an isolated test app and does not bind the live bridge ports.
 
 For headless development, use `go run ./cmd/kobashi --no-open --home <temporary-home>
---port-offset 10000`. All five loopback ports are offset. `--grok-only` serves the standalone Grok gateway using the
+--port-offset 10000`. All six loopback ports are offset. `--grok-only` serves the standalone Grok gateway using the
 desktop-owned session; `--grok-prepare` prepares the managed desktop profile.
 `--image-mcp` is the bundled stdio image tool and does not launch the app.
 `--licenses` prints the bundled third-party notices without starting services.

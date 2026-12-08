@@ -11,5 +11,7 @@
   "profile_conflict": "An existing Grok profile needs review. Back up and check the managed Grok profile before trying again.",
   "profile_unavailable": "Could not prepare the Grok profile. Check that Kobashi's data directory is writable, then try again.",
   "antigravity_config_unavailable": "Could not prepare Antigravity's gateway. Check model access and its configuration, then try again.",
-  "antigravity_restart_required": "Quit and reopen the Kobashi Antigravity profile to refresh its models. Your personal Antigravity window is separate."
+  "antigravity_restart_required": "Quit and reopen the Kobashi Antigravity profile to refresh its models. Your personal Antigravity window is separate.",
+  "no_workbuddy_models": "This Copilot account has no Responses-compatible WorkBuddy models. Check model access in GitHub Copilot.",
+  "workbuddy_config_unavailable": "Could not update WorkBuddy's custom models. Check models.json or your organization's custom-model policy, then try again."
 }

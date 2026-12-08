@@ -8,7 +8,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 
 class ToggleCheckDelegate: AppDelegate {
     var requests: [String] = []
-    var enabled = ["codexEnabled": true, "claudeEnabled": true, "grokEnabled": true, "antigravityEnabled": true]
+    var enabled = ["codexEnabled": true, "claudeEnabled": true, "grokEnabled": true, "antigravityEnabled": true, "workbuddyEnabled": true]
     var step = 0
     let clicks = [
         ("codex",NSPoint(x:295,y:34),true),
@@ -22,14 +22,17 @@ class ToggleCheckDelegate: AppDelegate {
         ("grok",NSPoint(x:295,y:34),true),
         ("antigravity",NSPoint(x:295,y:34),true),
         ("antigravity",NSPoint(x:168,y:40),false),
-        ("antigravity",NSPoint(x:295,y:34),true)
+        ("antigravity",NSPoint(x:295,y:34),true),
+        ("workbuddy",NSPoint(x:295,y:34),true),
+        ("workbuddy",NSPoint(x:168,y:40),false),
+        ("workbuddy",NSPoint(x:295,y:34),true)
     ]
 
     override func applicationDidFinishLaunching(_ notification: Notification) {
         check(createWindow(), "The isolated toggle window loads")
         startupState = .ready
         currentView = "connected"
-        status = ["connected": true, "codexEnabled": true, "claudeEnabled": true, "grokEnabled": true, "antigravityEnabled": true]
+        status = ["connected": true, "codexEnabled": true, "claudeEnabled": true, "grokEnabled": true, "antigravityEnabled": true, "workbuddyEnabled": true]
         render()
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.clickNext() }

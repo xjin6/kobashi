@@ -132,9 +132,9 @@ func dashboardPanelTop(index int, usage bool) float64 {
 	return y
 }
 func dashboardFooter(view string, usage bool) (host, canvas visualRect) {
-	y, h, pad := 528.0, 82.0, 18.0
+	y, h, pad := 608.0, 82.0, 18.0
 	if view == "connected" {
-		y, h, pad = 521, 84, 20
+		y, h, pad = 601, 84, 20
 		if usage {
 			y += 5
 		}

@@ -1,0 +1,65 @@
+package bridge
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestWorkBuddyMacLauncherUsesVerifiedInternationalBundleIdentity(t *testing.T) {
+	var opened bool
+	launcher := &desktopLauncher{
+		Platform: "darwin",
+		Home:     "/isolated-home",
+		Exists: func(path string) bool {
+			return strings.HasPrefix(path, "/Applications/WorkBuddy AI.app/Contents/")
+		},
+		Wait: func(context.Context) error { return nil },
+		Run: func(_ context.Context, file string, args, _ []string) (string, error) {
+			switch file {
+			case "/usr/bin/plutil":
+				return `{"CFBundleIdentifier":"com.workbuddy.workbuddy-ai","CFBundleExecutable":"Electron"}`, nil
+			case "/usr/bin/lsappinfo":
+				return "ASN:0x0-0x123:", nil
+			case "/usr/bin/open":
+				opened = true
+				if len(args) != 2 || args[0] != "-b" || args[1] != "com.workbuddy.workbuddy-ai" {
+					t.Fatalf("launcher used an unverified bundle: %#v", args)
+				}
+				return "", nil
+			default:
+				return "", errors.New("unexpected command")
+			}
+		},
+	}
+	result, err := launcher.openWorkBuddy(context.Background())
+	if err != nil || result["state"] != "already_running" || !opened {
+		t.Fatalf("macOS WorkBuddy launcher: %#v, %v, opened=%v", result, err, opened)
+	}
+}
+
+func TestWorkBuddyWindowsLauncherUsesBoundedKnownExecutableScript(t *testing.T) {
+	launcher := &desktopLauncher{
+		Platform: "windows",
+		Run: func(_ context.Context, file string, args, _ []string) (string, error) {
+			if file != "powershell.exe" || len(args) < 5 {
+				t.Fatalf("unexpected Windows launcher: %s %#v", file, args)
+			}
+			script := args[len(args)-1]
+			for _, required := range []string{"WorkBuddyAI.exe", "SetForegroundWindow"} {
+				if !strings.Contains(script, required) {
+					t.Fatalf("Windows launcher missing %s", required)
+				}
+			}
+			if strings.Contains(script, "Stop-Process") || strings.Contains(script, "taskkill") {
+				t.Fatal("Windows launcher can stop the user's WorkBuddy")
+			}
+			return "opened", nil
+		},
+	}
+	result, err := launcher.openWorkBuddy(context.Background())
+	if err != nil || result["state"] != "opened" {
+		t.Fatalf("Windows WorkBuddy launcher: %#v, %v", result, err)
+	}
+}

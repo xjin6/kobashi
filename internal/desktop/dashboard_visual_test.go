@@ -43,19 +43,19 @@ func TestVisualGeometryKeepsOriginalUsageHeightAndFooterFlow(t *testing.T) {
 		if usage {
 			offset = 5
 		}
-		for i := 0; i < 4; i++ {
+		for i := 0; i < 5; i++ {
 			if dashboardPanelTop(i, usage) != 213+80*float64(i)+offset {
 				t.Fatal("panel flow changed")
 			}
 		}
 		host, canvas := dashboardFooter("connected", usage)
-		if host != (visualRect{32, 521 + offset, 336, 84}) || canvas != (visualRect{32, 541 + offset, 336, 64}) {
+		if host != (visualRect{32, 601 + offset, 336, 84}) || canvas != (visualRect{32, 621 + offset, 336, 64}) {
 			t.Fatal(host, canvas)
 		}
 	}
 	for _, view := range []string{"idle", "token", "device"} {
 		host, canvas := dashboardFooter(view, false)
-		if host != (visualRect{32, 528, 336, 82}) || canvas != (visualRect{32, 546, 336, 64}) {
+		if host != (visualRect{32, 608, 336, 82}) || canvas != (visualRect{32, 626, 336, 64}) {
 			t.Fatal(view, host, canvas)
 		}
 	}
@@ -99,7 +99,7 @@ func TestDashboardBackgroundAgainstWebKitBaseline(t *testing.T) {
 		}
 		native := dashboardBackground(theme == "dark")
 		factor := baseline.Bounds().Dx() / 400
-		points := [][2]int{{5, 5}, {200, 5}, {394, 5}, {5, 150}, {394, 150}, {5, 400}, {394, 400}, {200, 110}, {200, 180}, {200, 430}, {200, 568}}
+		points := [][2]int{{5, 5}, {200, 5}, {394, 5}, {5, 150}, {394, 150}, {5, 400}, {394, 400}, {200, 110}, {200, 180}, {200, 430}, {200, 648}}
 		for _, p := range points {
 			got := native.NRGBAAt(p[0], p[1])
 			want := color.NRGBAModel.Convert(baseline.At(p[0]*factor, p[1]*factor)).(color.NRGBA)

@@ -26,16 +26,16 @@ final class VisualNative: AppDelegate {
         window.title="Kobashi Native Visual Test — isolated"
         if testingEditor {fixtures=[("dark","connected"),("dark","label-editor")]}
         else if testingFonts {fixtures=fontVariants.map{_ in ("dark","device")}}
-        else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","token-error","connected-launch-error","all-paused"] {fixtures.append((theme,view))}}}
+        else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","all-paused"] {fixtures.append((theme,view))}}}
         nextFixture()
     }
     func nextFixture() {
         guard index<fixtures.count else {NSApp.terminate(nil);return}
         let (theme,view)=fixtures[index]
-        currentView=["no-usage","hover","connected-launch-error","all-paused","label-editor"].contains(view) ? "connected":view=="token-error" ? "token":view
+        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","all-paused","label-editor"].contains(view) ? "connected":view=="token-error" ? "token":view
         status=["connected":true,"username":"example","version":"2.4.3","releaseDate":"2026-11-28","appearance":theme,
-                "claudeEnabled":view != "all-paused","codexEnabled":view != "all-paused","grokEnabled":false,"antigravityEnabled":false,"desktopLaunchSupported":true,
-                "claudeDesktopLaunchSupported":true,"grokDesktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true]
+                "claudeEnabled":view != "all-paused","codexEnabled":view != "all-paused","grokEnabled":false,"antigravityEnabled":false,"workbuddyEnabled":view=="workbuddy-hover","desktopLaunchSupported":true,
+                "claudeDesktopLaunchSupported":true,"grokDesktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true,"workbuddyDesktopLaunchSupported":true]
         if view != "no-usage" {status["usage"]=["creditsUsed":1200.5,"entitlement":1000000,"unlimited":false]}
         notice=""; tokenInvalid=false; busy=false
         (controls["token"] as? NSTextField)?.stringValue=view=="token-error" ? "example":""
@@ -56,7 +56,9 @@ final class VisualNative: AppDelegate {
             }
             for _ in 0..<3 {render()}
         }
-        for key in ["claudeLaunch","codexLaunch","grokLaunch","antigravityLaunch"] {(controls[key] as? NativeButton)?.setHover(view=="hover" && key=="claudeLaunch")}
+        for key in ["claudeLaunch","codexLaunch","grokLaunch","antigravityLaunch","workbuddyLaunch"] {
+            (controls[key] as? NativeButton)?.setHover((view=="hover" && key=="claudeLaunch") || (view=="workbuddy-hover" && key=="workbuddyLaunch"))
+        }
         dither.phase=fixedPhase;dither.timer?.invalidate();dither.timer=nil;dither.needsDisplay=true
         DispatchQueue.main.asyncAfter(deadline:.now()+0.3){
             self.dither.timer?.invalidate();self.dither.timer=nil;self.dither.phase=self.fixedPhase

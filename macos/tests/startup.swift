@@ -52,7 +52,7 @@ check(subject.requested==["/api/status"],"Initializing status does not start dep
 
 subject.requested=[]
 subject.statusReplies=[.value(["ready":true,"initializing":false,"connected":true,"username":"saved-user",
-    "authMethod":"token","codexEnabled":true,"claudeEnabled":true,"grokEnabled":false,
+    "authMethod":"token","codexEnabled":true,"claudeEnabled":true,"grokEnabled":false,"workbuddyEnabled":false,
     "version":"3.0.0-beta.3","appearance":"system"])]
 subject.settingsReply = .failure("Transient settings read")
 subject.refresh()

@@ -52,6 +52,8 @@ const (
 	idOpenGrok
 	idAntigravity
 	idOpenAntigravity
+	idWorkBuddy
+	idOpenWorkBuddy
 )
 
 type point struct{ X, Y int32 }
@@ -159,8 +161,8 @@ type Window struct {
 	tokenInvalid                                                                               bool
 	backdrop, surface                                                                          *image.NRGBA
 	backdropDark                                                                               bool
-	toggleTransitions                                                                          [4]visualTransition
-	lastToggle                                                                                 [4]bool
+	toggleTransitions                                                                          [5]visualTransition
+	lastToggle                                                                                 [5]bool
 	visualInitialized                                                                          bool
 	badgeFont, valueFont, footerFont, smallBold, tinyBold                                      uintptr
 }
@@ -240,16 +242,16 @@ func (w *Window) build() error {
 		{"STATIC", "Kobashi", "all", 1, 28, 20, 170, 28, 0},
 		{"BUTTON", "Toggle light/dark &mode", "all", idTheme, 336, 19, 32, 32, 0x10000},
 		{"STATIC", "Connect your AI apps through\r\nyour GitHub Copilot subscription", "all", 13, 32, 60, 336, 34, 0},
-		{"BUTTON", "Connect with &GitHub", "sign-in", idConnect, 80, 260, 240, 42, 0x10000 | 1},
-		{"STATIC", "Have an access token?", "idle", 3, 99, 319, 119, 24, 0},
-		{"BUTTON", "Paste it instead", "idle", idTokenView, 218, 315, 91, 24, 0x10000},
-		{"STATIC", "Access token", "token", 4, 60, 253, 280, 12, 0},
-		{"EDIT", "", "token", idToken, 74, 283, 252, 16, 0x10000 | 0x80 | 0x20},
-		{"BUTTON", "Connect", "token", idLogin, 60, 320, 280, 41, 0x10000 | 1},
-		{"STATIC", "Enter this code at GitHub", "device", 5, 53, 211, 294, 15, 1},
-		{"BUTTON", "Open GitHub", "device", idBrowser, 53, 236, 294, 18, 0x10000},
-		{"STATIC", "", "device", 6, 53, 266, 294, 38, 1},
-		{"BUTTON", "&Copy", "device", idCopy, 165, 314, 70, 23, 0x10000},
+		{"BUTTON", "Connect with &GitHub", "sign-in", idConnect, 80, 300, 240, 42, 0x10000 | 1},
+		{"STATIC", "Have an access token?", "idle", 3, 99, 359, 119, 24, 0},
+		{"BUTTON", "Paste it instead", "idle", idTokenView, 218, 355, 91, 24, 0x10000},
+		{"STATIC", "Access token", "token", 4, 60, 293, 280, 12, 0},
+		{"EDIT", "", "token", idToken, 74, 323, 252, 16, 0x10000 | 0x80 | 0x20},
+		{"BUTTON", "Connect", "token", idLogin, 60, 360, 280, 41, 0x10000 | 1},
+		{"STATIC", "Enter this code at GitHub", "device", 5, 53, 251, 294, 15, 1},
+		{"BUTTON", "Open GitHub", "device", idBrowser, 53, 276, 294, 18, 0x10000},
+		{"STATIC", "", "device", 6, 53, 306, 294, 38, 1},
+		{"BUTTON", "&Copy", "device", idCopy, 165, 354, 70, 23, 0x10000},
 		{"STATIC", "", "connected", 7, 51, 129, 175, 27, 0},
 		{"BUTTON", "&Disconnect", "connected", idDisconnect, 252, 128, 97, 29, 0x10000},
 		{"STATIC", "", "connected", 8, 51, 171, 298, 12, 0},
@@ -261,6 +263,8 @@ func (w *Window) build() error {
 		{"BUTTON", "Open Grok", "connected", idOpenGrok, 51, 396, 32, 32, 0x10000},
 		{"BUTTON", "Antigravity Bridge", "connected", idAntigravity, 305, 480, 44, 24, 0x10000 | 3},
 		{"BUTTON", "Open Antigravity", "connected", idOpenAntigravity, 51, 476, 32, 32, 0x10000},
+		{"BUTTON", "WorkBuddy Bridge", "connected", idWorkBuddy, 305, 560, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open WorkBuddy", "connected", idOpenWorkBuddy, 51, 556, 32, 32, 0x10000},
 		{"STATIC", "Settings", "settings", 9, 32, 70, 260, 32, 0},
 		{"BUTTON", "&Start at login", "settings", idStartup, 32, 118, 336, 88, 0x10000 | 3},
 		{"STATIC", "Start Kobashi when you sign in to your computer.", "settings", 10, 48, 156, 268, 34, 0x100},
@@ -269,7 +273,7 @@ func (w *Window) build() error {
 		{"STATIC", "", "all", 12, 32, 373, 336, 42, 0},
 		{"BUTTON", "&Done", "settings", idDone, 32, 372, 336, 38, 0x10000},
 		{"BUTTON", "&Quit Kobashi", "settings", idQuit, 144, 418, 112, 24, 0x10000},
-		{"BUTTON", "Version", "all", idProject, 32, 546, 336, 16, 0x10000},
+		{"BUTTON", "Version", "all", idProject, 32, 626, 336, 16, 0x10000},
 	}
 	for _, item := range items {
 		if err := w.add(item.class, item.title, item.view, item.id, item.x, item.y, item.width, item.height, item.style); err != nil {
@@ -402,7 +406,7 @@ func (w *Window) post(path string, value map[string]any) {
 	w.noticeUntil = time.Time{}
 	if name := launchName(path); name != "" {
 		w.launchErrorID = 0
-		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity}[path]
+		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[path]
 		w.notice = "Opening " + name + "…"
 	}
 	w.render()
@@ -451,7 +455,7 @@ func (w *Window) render() {
 			w.pageAt = time.Time{}
 		}
 	}
-	for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled"} {
+	for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
 		on := w.status[field] == true
 		if w.visualInitialized && on != w.lastToggle[i] {
 			from := w.toggleAmount(i, w.lastToggle[i])
@@ -505,8 +509,8 @@ func (w *Window) render() {
 				id    int
 				field string
 				grok  bool
-			}{{idOpenCodex, "desktopLaunchSupported", false}, {idOpenClaude, "claudeDesktopLaunchSupported", false}, {idOpenGrok, "grokDesktopLaunchSupported", true}, {idOpenAntigravity, "antigravityDesktopLaunchSupported", false}} {
-				if c.id == launch.id && (w.status["connected"] != true || w.status[launch.field] != true || (launch.grok && w.status["grokEnabled"] != true) || (c.id == idOpenAntigravity && w.status["antigravityEnabled"] != true)) {
+			}{{idOpenCodex, "desktopLaunchSupported", false}, {idOpenClaude, "claudeDesktopLaunchSupported", false}, {idOpenGrok, "grokDesktopLaunchSupported", true}, {idOpenAntigravity, "antigravityDesktopLaunchSupported", false}, {idOpenWorkBuddy, "workbuddyDesktopLaunchSupported", false}} {
+				if c.id == launch.id && (w.status["connected"] != true || w.status[launch.field] != true || (launch.grok && w.status["grokEnabled"] != true) || (c.id == idOpenAntigravity && w.status["antigravityEnabled"] != true) || (c.id == idOpenWorkBuddy && w.status["workbuddyEnabled"] != true)) {
 					enabled = 0
 				}
 			}
@@ -528,6 +532,7 @@ func (w *Window) render() {
 	check(idClaude, w.status["claudeEnabled"])
 	check(idGrok, w.status["grokEnabled"])
 	check(idAntigravity, w.status["antigravityEnabled"])
+	check(idWorkBuddy, w.status["workbuddyEnabled"])
 	check(idStartup, w.settings["startAtLogin"])
 	check(idTray, w.settings["closeToTray"])
 	w.setText(6, w.code)
@@ -608,7 +613,7 @@ func (w *Window) accept(e event) {
 	if e.err != nil {
 		w.notice = e.err.Error()
 		if launchName(e.path) != "" {
-			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity}[e.path]
+			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[e.path]
 			w.noticeUntil = time.Now().Add(6 * time.Second)
 		}
 		if e.path == "/api/token-login" {
@@ -685,14 +690,14 @@ func (w *Window) accept(e event) {
 		}
 		w.status["connected"] = false
 		w.refresh()
-	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open":
+	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open", "/api/workbuddy/open":
 		w.notice = launchName(e.path) + " opened."
 		if e.value["state"] == "already_running" {
 			w.notice = launchName(e.path) + " is already running."
 		}
 		w.noticeUntil = time.Now().Add(6 * time.Second)
-	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity":
-		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled"} {
+	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity", "/api/toggle-workbuddy":
+		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
 			if enabled, ok := e.value[field].(bool); ok {
 				w.status[field] = enabled
 			}
@@ -764,6 +769,8 @@ func (w *Window) command(id int) {
 		w.post("/api/toggle-grok", map[string]any{})
 	case idAntigravity:
 		w.post("/api/toggle-antigravity", map[string]any{})
+	case idWorkBuddy:
+		w.post("/api/toggle-workbuddy", map[string]any{})
 	case idOpenClaude:
 		w.post("/api/claude/open", map[string]any{})
 	case idOpenCodex:
@@ -772,6 +779,8 @@ func (w *Window) command(id int) {
 		w.post("/api/grok/open", map[string]any{})
 	case idOpenAntigravity:
 		w.post("/api/antigravity/open", map[string]any{})
+	case idOpenWorkBuddy:
+		w.post("/api/workbuddy/open", map[string]any{})
 	case idDisconnect:
 		w.post("/api/disconnect", map[string]any{})
 	case idSettings:
@@ -1013,7 +1022,7 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 							proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
 						}
 					} else if w.view == "device" {
-						r := rect{int32(32 * w.dpi / 96), int32(424 * w.dpi / 96), int32(47 * w.dpi / 96), int32(441 * w.dpi / 96)}
+						r := rect{int32(32 * w.dpi / 96), int32(464 * w.dpi / 96), int32(47 * w.dpi / 96), int32(481 * w.dpi / 96)}
 						proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
 					}
 				}

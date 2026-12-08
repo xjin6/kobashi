@@ -3,6 +3,7 @@ package bridge
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -51,9 +52,11 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 	var requestBody object
 	alias := modelAlias{}
 	token := ""
+	validResponsesRequest := false
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	if r.Method == "POST" && strings.Contains(r.URL.Path, "/responses") && decoder.Decode(&requestBody) == nil && requestBody != nil && decoder.Decode(new(any)) == io.EOF {
+		validResponsesRequest = true
 		if err := a.models.ensureSession(r.Context()); err != nil {
 			log.Printf("Codex capability lookup: %v", err)
 		}
@@ -80,6 +83,24 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 	}
 	authRetried := false
 	for attempt := 0; attempt < 4; attempt++ {
+		// Compact the final request after service-tier routing and compatibility
+		// constraints, and repeat the check before a repaired retry. This keeps
+		// every actual Copilot-bound Responses payload inside the safety budget.
+		if validResponsesRequest {
+			compacted, stats, compactErr := compactCodexResponsesRequest(requestBody, len(body))
+			if compactErr != nil {
+				if errors.Is(compactErr, errCodexResponsesRequestTooLarge) {
+					respond(w, http.StatusRequestEntityTooLarge, codexResponsesRequestTooLargeBody())
+				} else {
+					respond(w, http.StatusBadRequest, object{"error": object{"type": "invalid_request_error", "code": "invalid_request_body", "param": "input", "message": "Unable to prepare the Codex Responses request."}})
+				}
+				return
+			}
+			if compacted != nil {
+				body = compacted
+				log.Printf("Codex image history compaction: images %d -> %d, bytes %d -> %d", stats.ImagesBefore, stats.ImagesKept, stats.InputBytes, stats.OutputBytes)
+			}
+		}
 		response, err := a.copilotWithRetry(r.Context(), r.Method, path, body, &authRetried)
 		if err != nil {
 			respond(w, 502, object{"error": err.Error()})
@@ -93,8 +114,10 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 			}
 			var errorBody object
 			_ = json.Unmarshal(data, &errorBody)
-			a.models.observe(str(requestBody["model"]), token, response.StatusCode, errorBody, nil)
-			if response.StatusCode == 400 && attempt < 3 && requestBody != nil {
+			if validResponsesRequest {
+				a.models.observe(str(requestBody["model"]), token, response.StatusCode, errorBody, nil)
+			}
+			if response.StatusCode == 400 && attempt < 3 && validResponsesRequest {
 				next, rules, changed := repairRequest(requestBody, errorBody)
 				if changed {
 					log.Printf("Codex request compatibility (model %s): %v", str(requestBody["model"]), rules)
@@ -136,7 +159,7 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 					log.Printf("Codex upstream failure (model %s, code %s): %s", str(requestBody["model"]), str(detail["code"]), str(detail["message"]))
 					failureLogged = true
 				}
-				if requestBody == nil {
+				if !validResponsesRequest {
 					return
 				}
 				_, rules, _ := repairRequest(requestBody, event)

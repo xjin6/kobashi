@@ -35,7 +35,7 @@ func isolatedPortOffset(t *testing.T) int {
 	for offset := 20000; offset < 35000; offset += 7 {
 		listeners := []net.Listener{}
 		ok := true
-		for port := 18921 + offset; port <= 18925+offset; port++ {
+		for port := 18921 + offset; port <= 18926+offset; port++ {
 			listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
 				ok = false
@@ -50,7 +50,7 @@ func isolatedPortOffset(t *testing.T) int {
 			return offset
 		}
 	}
-	t.Fatal("could not reserve five isolated ports")
+	t.Fatal("could not reserve six isolated ports")
 	return 0
 }
 
@@ -112,7 +112,7 @@ func TestPackagedHeadlessQuitReleasesPortsAndWritesShutdownLog(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("candidate did not exit after its authenticated Quit request")
 	}
-	for port := 18921 + offset; port <= 18925+offset; port++ {
+	for port := 18921 + offset; port <= 18926+offset; port++ {
 		connection, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
 		if err == nil {
 			connection.Close()

@@ -5,9 +5,9 @@ package desktop
 import "testing"
 
 func TestHighContrastSceneRetainsSystemColors(t *testing.T) {
-	w := &Window{dpi: 96, view: "connected", highContrast: true, noTransitions: true, palette: themePalette(false, true), status: map[string]any{"claudeEnabled": true, "codexEnabled": true, "grokEnabled": true}, settings: map[string]any{}}
+	w := &Window{dpi: 96, view: "connected", highContrast: true, noTransitions: true, palette: themePalette(false, true), status: map[string]any{"claudeEnabled": true, "codexEnabled": true, "grokEnabled": true, "workbuddyEnabled": true}, settings: map[string]any{}}
 	w.rebuildSurface()
-	for _, point := range [][2]int{{200, 50}, {200, 150}, {200, 240}, {200, 320}, {200, 400}, {200, 500}} {
+	for _, point := range [][2]int{{200, 50}, {200, 150}, {200, 240}, {200, 320}, {200, 400}, {200, 500}, {200, 580}} {
 		if got := visualRGB(w.surface.NRGBAAt(point[0], point[1])); got != w.palette.background {
 			t.Errorf("high contrast scene used CSS colors at %v: %06x instead of %06x", point, got, w.palette.background)
 		}

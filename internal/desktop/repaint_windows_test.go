@@ -64,8 +64,8 @@ func isolatedPaintWindow(t testing.TB, dpi int) *Window {
 	}
 	t.Cleanup(func() { kernel.NewProc("DeactivateActCtx").Call(0, cookie) })
 	w := &Window{dpi: dpi, view: "connected", noTransitions: true, phase: 1.25, events: make(chan event, 32),
-		status: map[string]any{"ready": true, "connected": true, "appearance": "dark", "version": "3.1.0", "username": "example", "claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false,
-			"desktopLaunchSupported": true, "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": false, "antigravityDesktopLaunchSupported": true, "usage": map[string]any{"creditsUsed": 120.5, "entitlement": 1000.0}},
+		status: map[string]any{"ready": true, "connected": true, "appearance": "dark", "version": "3.1.0", "username": "example", "claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false, "workbuddyEnabled": false,
+			"desktopLaunchSupported": true, "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": false, "antigravityDesktopLaunchSupported": true, "workbuddyDesktopLaunchSupported": true, "usage": map[string]any{"creditsUsed": 120.5, "entitlement": 1000.0}},
 		settings: map[string]any{"startAtLogin": false, "closeToTray": true}}
 	if err := w.loadArtwork(); err != nil {
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func TestWindowsInteractivePreview(t *testing.T) {
 	defer a.Stop()
 	w.client = &http.Client{}
 	var mu sync.Mutex
-	toggles := map[string]bool{"claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false}
+	toggles := map[string]bool{"claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false, "workbuddyEnabled": false}
 	w.client.Transport = previewTransport(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()

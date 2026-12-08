@@ -40,6 +40,7 @@ func (a *App) LoadGrokSession() error {
 	saved.Codex = false
 	saved.Claude = false
 	saved.Antigravity = false
+	saved.WorkBuddy = false
 	a.mu.Lock()
 	if a.state.Token != saved.Token || a.state.Grok != saved.Grok || a.state.GrokRevision != saved.GrokRevision {
 		if a.state.Token != saved.Token {

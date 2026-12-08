@@ -1,4 +1,4 @@
-// Development-only v2.4.3 reference renderer with the fourth native bridge
+// Development-only v2.4.3 reference renderer with the fourth and fifth native bridges
 // composed from the retained card style. The historical HTML stays unchanged.
 // All network APIs are replaced before page scripts run; no real bridge is used.
 import Cocoa
@@ -13,11 +13,12 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     var fixtures: [(String,String)] = []
     var index = 0
     var antigravityImage = ""
+    var workbuddyImage = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         try! FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","token-error","connected-launch-error","all-paused"] {fixtures.append((theme,view))}}
+        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","all-paused"] {fixtures.append((theme,view))}}
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addUserScript(WKUserScript(source: """
@@ -27,16 +28,17 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           window.cancelAnimationFrame = () => {};
           navigator.sendBeacon = () => true;
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        web = WKWebView(frame: NSRect(x:0,y:0,width:400,height:656),configuration:config)
+        web = WKWebView(frame: NSRect(x:0,y:0,width:400,height:736),configuration:config)
         web.navigationDelegate = self
-        window = NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:656),styleMask:[.titled],backing:.buffered,defer:false)
+        window = NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:736),styleMask:[.titled],backing:.buffered,defer:false)
         window.title="Kobashi Visual Reference — isolated"
         window.contentView=web
         window.orderFront(nil)
         var html = try! String(contentsOf: source.appendingPathComponent("ui.html"),encoding:.utf8)
-        html = html.replacingOccurrences(of:"--dashboard-height:576px",with:"--dashboard-height:656px")
+        html = html.replacingOccurrences(of:"--dashboard-height:576px",with:"--dashboard-height:736px")
         html = html.replacingOccurrences(of:"Route Claude Code, Codex and Grok Build<br>through your GitHub Copilot subscription",with:"Connect your AI apps through<br>your GitHub Copilot subscription")
         antigravityImage = "data:image/png;base64," + (try! Data(contentsOf:source.appendingPathComponent("antigravity.png"))).base64EncodedString()
+        workbuddyImage = "data:image/png;base64," + (try! Data(contentsOf:source.appendingPathComponent("workbuddy.png"))).base64EncodedString()
         let png = try! Data(contentsOf: source.appendingPathComponent("codex.png"))
         html = html.replacingOccurrences(of:"/codex-logo.png",with:"data:image/png;base64,"+png.base64EncodedString())
         html = html.replacingOccurrences(of:"var P=4,D=3,W=0,H=0,t=0,",with:"var P=4,D=3,W=0,H=0,t=\(phase),")
@@ -64,14 +66,25 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           document.getElementById('codex-launch').disabled=false;
           document.getElementById('grok-launch').disabled=true;
           document.getElementById('antigravity-panel')?.remove();
-          const extra=document.getElementById('grok-launch').closest('.panel').cloneNode(true);
-          extra.id='antigravity-panel';
-          extra.querySelectorAll('[id]').forEach(e=>{e.id=e.id.replace('grok','antigravity');e.removeAttribute('onclick');});
-          extra.querySelector('.panel-label').textContent='Antigravity Bridge';
-          extra.querySelector('.panel-value').textContent='Paused';
-          const launcher=extra.querySelector('.bridge-logo');launcher.disabled=false;
-          launcher.innerHTML='<img src="\(antigravityImage)" style="width:20px;height:20px" alt="Antigravity">';
-          document.getElementById('view-connected').appendChild(extra);
+          document.getElementById('workbuddy-panel')?.remove();
+          const appendBridge=(id,label,image,size=20,active=false)=>{
+            const extra=document.getElementById('grok-launch').closest('.panel').cloneNode(true);
+            extra.id=id+'-panel';
+            extra.querySelectorAll('[id]').forEach(e=>{e.id=e.id.replace('grok',id);e.removeAttribute('onclick');});
+            extra.querySelector('.panel-label').textContent=label+' Bridge';
+            extra.querySelector('.panel-value').textContent='Paused';
+            const launcher=extra.querySelector('.bridge-logo');launcher.disabled=false;
+            launcher.innerHTML='<img src="'+image+'" style="width:'+size+'px;height:'+size+'px" alt="'+label+'">';
+            if(active){
+              extra.querySelector('.toggle').classList.add('on');
+              extra.querySelector('.toggle').setAttribute('aria-checked','true');
+              extra.querySelector('.dot').className='dot dot-green dot-pulse';
+              extra.querySelector('.panel-value').textContent='Active';
+            }
+            document.getElementById('view-connected').appendChild(extra);
+          };
+          appendBridge('antigravity','Antigravity','\(antigravityImage)');
+          appendBridge('workbuddy','WorkBuddy','\(workbuddyImage)',30,'\(view)'==='workbuddy-hover');
           document.getElementById('claude-launch').classList.remove('launch-error');
           dashboardNotice('claude-launch-feedback');
           \(view=="token-error" ? "document.getElementById('token-input').value='example';tokenFail('invalid_token');document.getElementById('token-input').setSelectionRange(0,0);document.getElementById('token-input').blur();" : "")
@@ -80,6 +93,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           let style=document.createElement('style');style.id='visual-style';
           style.textContent='*{transition:none!important}';
           \(view == "hover" ? "style.textContent+='button.bridge-logo#claude-launch{border-color:var(--btn-hover-border);box-shadow:0 0 20px rgba(88,166,255,.16)}';" : "")
+          \(view == "workbuddy-hover" ? "style.textContent+='button.bridge-logo#workbuddy-launch{border-color:var(--btn-hover-border);box-shadow:0 0 20px rgba(88,166,255,.16)}';" : "")
           document.head.appendChild(style);
           document.getAnimations().forEach(a=>{a.pause();a.currentTime=\(phase*1000)});
           window.kobashiRepaintAnim();
@@ -99,7 +113,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             let filename="reference-\(view)-\(theme)"
             try! (value as! String).write(to:self.output.appendingPathComponent(filename+".json"),atomically:true,encoding:.utf8)
             DispatchQueue.main.asyncAfter(deadline:.now()+0.12) {
-                let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:656);config.snapshotWidth=400
+                let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:736);config.snapshotWidth=400
                 self.web.takeSnapshot(with:config){ image,error in
                     guard let image,let tiff=image.tiffRepresentation,let bitmap=NSBitmapImageRep(data:tiff),let png=bitmap.representation(using:.png,properties:[:]) else {fputs("Reference snapshot: \(String(describing:error))\n",stderr);exit(1)}
                     try! png.write(to:self.output.appendingPathComponent(filename+".png"))

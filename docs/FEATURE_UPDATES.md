@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-07**。源码版本与最新公开正式版为 **3.1.0**；原生迁移以
+基线核对日期：**2026-12-09**。源码版本与最新公开正式版为 **3.1.1**；原生迁移以
 已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -30,15 +30,16 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 | 能力 | 本分支原生实现入口 |
 | --- | --- |
 | KB-001 | `internal/bridge/app.go`、`network.go`、`usage.go`、`platform_*.go` |
-| KB-002、003、011 | `internal/bridge/models.go`、`lifecycle.go`、`proxy.go`、`compat.go`、`sse.go`、`codex_service_tier.go` |
+| KB-002、003、011 | `internal/bridge/models.go`、`lifecycle.go`、`proxy.go`、`compat.go`、`sse.go`、`codex_service_tier.go`、`codex_images.go` |
 | KB-004 | `internal/bridge/config.go`、`toml.go`；默认保留原生登录，保留显式 legacy preference |
 | KB-005、006 | `internal/bridge/claude_{routes,input,output,gateway,desktop,search}.go` |
 | KB-007 | `internal/bridge/grok_{gateway,profile,standalone}.go`、`session_context.go` |
-| KB-008 | `internal/bridge/desktop_launch.go`、`desktop_launch_scripts.go`、原生 UI 的三个启动动作 |
+| KB-008 | `internal/bridge/desktop_launch.go`、`desktop_launch*_scripts.go`、原生 UI 的五个启动动作 |
 | KB-009 | `macos/main.swift`、`internal/desktop/windows.go`、`appearance_windows.go`、`assets/native-messages.json` |
 | KB-010 | `cmd/build`、`cmd/kobashi`、`macos/tests`、`internal/desktop` |
 | KB-012 | `internal/bridge/images.go`、`internal/imagemcp`、`config.go`、`models.go` |
 | KB-014 | `internal/bridge/antigravity_{catalog,config,input,openai,output,gateway,launch}.go`、两套原生 UI |
+| KB-015 | `internal/bridge/workbuddy_{catalog,config,gateway}.go`、`desktop_launch.go`、两套原生 UI |
 
 ### KB-001 · GitHub 登录、额度与代理连接
 
@@ -75,6 +76,12 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - 对 Responses SSE 的工具调用标识进行一致性处理；中断的上游流会结束/关闭本地
   连接，避免客户端无限等待。历史 agent 密文解密失败仅触发有明确错误证据的降级，
   本地原始会话不被改写。
+- 3.1.1 对长会话的完整 Copilot 出站 Responses JSON 使用 28 MiB 安全预算和最多
+  64 个图片槽位；超过任一限制时从最旧图片开始替换为合法文本占位，优先保留最新
+  图片。普通 message、function/custom tool output 与 image generation result 均按
+  时间顺序处理，文字、工具 ID/结果、reasoning/encrypted content、schema、未知字段
+  和精确数字保留。该处理只作用于本次临时出站请求，不改 Codex rollout/session，
+  因而继续使用原 chat；图片全部消解仍过大时返回标准 Responses 413。
 - **实现：** [legacy/lib/codex-request-compat.js](../legacy/lib/codex-request-compat.js)、
   [legacy/lib/responses-sse-normalizer.js](../legacy/lib/responses-sse-normalizer.js)、[legacy/index.js](../legacy/index.js)。
 - **验证入口：** `legacy/test/codex-request-compat.test.js`、`legacy/test/codex-proxy.test.js`、
@@ -160,12 +167,13 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   desktop_launch_test.go 与 session_context_test.go。TokenX 需同时对齐开关持久化、
   网关鉴权、原生 composer 选项、profile 隔离及窗口复用。
 
-### KB-008 · 四个桌面启动图标
+### KB-008 · 五个桌面启动图标
 
-- **状态：源码已具备；v2.4.0 更新包含此能力。** 保持原有 32×32 图标块，点击
+- **状态：源码已具备；WorkBuddy 第五项纳入 3.1.1。** 保持原有 32×32 图标块，点击
   Claude/Codex/Grok 图标打开或前置相应桌面应用；桥接开关与启动动作独立。
-  3.1.0 新增同规格 Antigravity 图标，允许在 Bridge 关闭时打开原生登录客户端。
-- Claude/Codex/Antigravity 桌面启动支持 macOS 和 Windows；Grok 的受管理 profile 启动见 KB-007。
+  3.1.0 新增同规格 Antigravity 图标；3.1.1 新增 WorkBuddy AI 图标与热加载
+  自定义模型后的原生窗口前置。
+- Claude/Codex/Antigravity/WorkBuddy 桌面启动支持 macOS 和 Windows；Grok 的受管理 profile 启动见 KB-007。
   Codex 的 macOS 启动可为该应用传递当前系统代理环境，Windows 支持 Store 应用身份
   和独立安装。重复点击合并正在进行的启动，不以 CLI 代替 Desktop。
 - 启动失败通过图标简短提示展示，不新增配置面板；本地启动 API 限定 loopback、
@@ -177,12 +185,12 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：已随 v3.1.0 正式发布。** 四模块面板为 **400×656**，替代三模块时的
-  **400×576**；macOS 使用 Cocoa 控件，
+- **状态：v3.1.1 为五模块 400×736；v3.1.0 为四模块 400×656。**
+  该尺寸替代三模块时的 **400×576**；macOS 使用 Cocoa 控件，
   Windows 使用 Win32/GDI。**原生包替代原有 WebKit/浏览器界面，不再提供浏览器
   fallback。** Windows 保持正常 DPI 下逻辑尺寸；工作区不足时缩放画布，确保
   控件可访问。两边分别实现相同设计，并在同次 UI 变更中同步维护。
-- 登录、已连接视图共享布局；四条 Bridge 卡片、账户额度、主题切换和底部动画共同
+- 登录、已连接视图共享布局；五条 Bridge 卡片、账户额度、主题切换和底部动画共同
   适配该尺寸。支持系统明暗主题跟随及手动切换。
 - **Windows 3.1.0 修复：** 空反馈控件不再覆盖两行路由说明；说明与登录
   提示高度按实际 Segoe UI/DPI 测量。保留原生按钮与 checkbox 语义，将其状态消息的
@@ -342,20 +350,20 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **状态：已随 v3.0.0 正式发布。** macOS
   状态栏使用可随菜单栏明暗和选中状态自适应的 Kobashi `<` 品牌标记，不再使用字母 `K`。
 - 下拉菜单固定显示 Claude、Codex、Grok；3.1.0 在 macOS/Windows 同步新增 Antigravity
-  第四项，均去掉 `Bridge` 后缀。启用项使用正常菜单色，
+  第四项，3.1.1 增加 WorkBuddy 第五项，均去掉 `Bridge` 后缀。启用项使用正常菜单色，
   暂停项保持可点击并以灰色显示；点击复用现有 toggle API，状态来自既有刷新与开关响应。
   图标先按 alpha 轮廓裁掉素材内边距；Codex 使用空心轮廓与内部终端符号的菜单专用
   template，Grok 采用略大的光学尺寸。启用时使用纯色 template logo 随浅/深菜单
   显示黑/白，暂停时使用语义灰色。全部暂停、
   未连接和启动检查分别显示明确占位，同时保留 Show Kobashi 与 Quit Kobashi。
 - **Windows 3.1.0 补齐：** 托盘左键或右键打开菜单，双击恢复主窗口。
-  Claude、Codex、Grok、Antigravity 固定四项带等尺寸单色图标；启用项正常文字并勾选，暂停项
+  Claude、Codex、Grok、Antigravity、WorkBuddy 在 main 固定五项带等尺寸单色图标；启用项正常文字并勾选，暂停项
   灰色但仍可点击。菜单复用现有 toggle API，确认后与主窗口同步；未连接、启动及
   停止期间有占位提示，忙碌时不重复操作。保留 Show Kobashi / Quit Kobashi。
   这替代 Windows 原来的仅 Show/Quit 菜单；macOS 保持相同的开关交互并同步第四项。
 - **实现与验证入口：** `macos/main.swift`、`macos/tests/lifecycle.swift`，
   `internal/desktop/{menu,icon}_windows.go`、`repaint_windows_test.go`、`icon_windows_test.go`。
-- **TokenX 对齐：** 若 TokenX 提供状态栏入口，核对品牌 template image、当前四项
+- **TokenX 对齐：** 若 TokenX 提供状态栏入口，核对品牌 template image、当前五项
   状态行、暂停项可点击、Bridge logo、未连接占位和 Show/Quit 生命周期，不能只替换静态字母。
 
 ### KB-014 · Antigravity 原生登录保留与 Copilot Gemini 网关
@@ -409,7 +417,333 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   函数调用与签名/图片往返、登录边界、配置恢复和双目标 UI。CC Switch 的透传适配器
   本身不证明 GenAI→Copilot 转换已经验证；不能只复制配置键或新增一个开关。
 
+### KB-015 · WorkBuddy 原生 Responses 网关与个人账号 / Remote 共存
+
+- **状态：已纳入 3.1.1；正式构建与发布证据见本日 3.1.1 更新记录。** 新增独立 loopback `18926`、
+  默认关闭的 WorkBuddy Bridge、随机本地 gateway key、独立请求 epoch，以及 Cocoa/Win32
+  第五张卡片、launcher 和状态栏/托盘开关。账号切换、off/on、客户端断开和 Kobashi
+  退出只取消 WorkBuddy 自身请求，不借用 Claude/Codex/Antigravity 的 enable 或会话状态。
+- 以本机 WorkBuddy AI 5.12.3 / embedded CLI 2.181.0 的实际 custom-model contract 为准，
+  为当前 Copilot 账号中支持 streaming/tool calls、policy 启用且 token limits 完整的模型
+  生成 `api: "openai-responses"` 条目。原生 `/responses` 优先；已验证的 Google
+  `gemini-*` Chat-only 型号（当前为 Gemini 4 Neon）通过 Kobashi 内部 Responses↔Chat
+  façade 发布，其他未验证 Chat-only vendor 仍拒绝。模型 ID、真实 vendor、输入/输出预算、
+  vision 和 reasoning effort 均来自实时目录；Fast/internal/权限关闭或能力不完整型号不发布。
+  `relatedModels.lite/reasoning` 指回同一受管型号，避免辅助任务静默掉回官方推理。
+- WorkBuddy 继续生成并消费原生 Responses：Kobashi 保留 `instructions`、`input`、
+  `tools`、`tool_choice`、函数调用/结果 ID、用户及工具图片、`reasoning.encrypted_content`、
+  commentary/final phase、usage、未知扩展和 SSE 事件。只对 Copilot 明确约束做窄兼容：
+  非法/超长函数名使用稳定 alias 并双向还原，根 object schema 缺 `properties` 时补空对象，
+  以及依据结构化上游错误有界协商 reasoning 字段。Neon façade 保留 reasoning opaque、
+  tool-result 图片与 `extra_content.google.thought_signature`，并用账号 generation/bridge epoch
+  隔离的 512-call、16 MiB bounded history 恢复客户端不能回放的签名；call ID 歧义失败关闭。
+  Chat 流缺 finish/[DONE] 时不合成成功完成事件。真实 WorkBuddy 5.12.3 还会在正文已显示后
+  因 Copilot object 型 `cache_write_tokens_details` 拒绝 final usage；出口只删除这个非数字
+  扩展、保留标准 totals/cache reads，并补缺失的 `output_text.annotations: []`。
+- **同 profile 共存：** 只向 `WORKBUDDY_CONFIG_DIR`、`CODEBUDDY_CONFIG_DIR` 或默认
+  `~/.workbuddy-ai/models.json` 累加 `KOBASHI_WORKBUDDY_OWNER: "v1"` 条目；不改
+  authentication、官方 endpoint、cookies、keyblob、`settings.json`、数据库、会话、
+  workspace、plugin/MCP、skills 或 Remote Host 状态。WorkBuddy 的 SmartMerge 让个人
+  官方模型与 Kobashi 模型同窗共存，不需要 Antigravity 式第二 profile，并约一秒热加载。
+- 配置更新兼容 WorkBuddy 的 `.models.json.workbuddy.lock`（10 秒 stale、2 秒有界等待），
+  保留顶层 array/object 形状、用户模型顺序和未知字段；缺失/空 `availableModels` 不创建，
+  既有非空白名单只增删准确受管 ID。私有 ownership journal 对除 `apiKey` 外的 applied
+  shape 取指纹：WorkBuddy 将 key 改为 `$wbEncrypted` envelope 属正常转换，其他字段或
+  条目被外部编辑/删除则保留文件和 journal 并报冲突。损坏 JSON 原字节不动，文件原子
+  0600 写入；GitHub/Copilot token 从不进入 WorkBuddy。
+- WorkBuddy 5.12.3 对 custom model 固定显示 `name:id`，没有受支持的 hide/displayName 字段。
+  Kobashi 因此让 owned entry 的 client `id` 与 `name` 同为稳定友好别名（例如
+  `GPT-5.6 Sol · Kobashi`），并在 v2 ownership journal 维护 `clientID → upstreamID`；
+  18926 发上游前才换回真实 ID，JSON/SSE response.model 再恢复本次请求 client ID。
+  `relatedModels` 和非空 allow-list 使用 client ID；重名/用户占用用 upstream hash 稳定消歧。
+  v1 raw-ID 行原子迁移并继承 WorkBuddy 加密 key，旧 raw ID/`custom-local:raw` 继续可路由，
+  reasoning envelope 与签名 history 始终绑定真实上游 ID。WorkBuddy 5.12.3 在客户端侧
+  会先按当前 catalog 查旧会话的 model；raw 行移除后，已打开的旧任务需重新选择 friendly
+  model 或新建任务，`aliases` 不能绕过。网关 raw-ID fallback 只保护确实到达 18926 的旧请求。
+- WorkBuddy 5.12.3 产品层声明 68 个工具、主 CLI agent 使用其中 60 个，涵盖 Agent/Task/
+  Skill、文件/终端、MCP、Web、ComputerUse、媒体、Workflow/Monitor/REPL、automation 和
+  Remote Host；这些能力属于 WorkBuddy harness，不由 Kobashi 复刻或授权。隔离官方
+  embedded harness 已用临时 HOME、synthetic key 和本地 mock 验证 Responses 请求包含
+  encrypted reasoning 并完成原生工具循环；尚未把用户真实 Desktop 改成 Kobashi 模型，
+  用户随后安装候选并确认同 profile 正常连续对话；首次真实回复暴露的 final usage 10000
+  已定位并修复。个人 Remote、dynamic MCP、Neon 工具签名和图片的最终实机回归仍需新版候选。
+- **实现与验证入口：** `internal/bridge/workbuddy_{catalog,config,gateway,chat}.go`、
+  `desktop_launch.go`、`session_context.go`、`app.go`、`macos/main.swift`、`internal/desktop`、
+  对应 Go/Swift 测试。配置算法参考 CC Switch MIT `workbuddy_config.rs` 当前 main，但
+  CC Switch 只覆盖腾讯版 `~/.workbuddy`，但其 MIT Responses↔Chat/signature 算法可作为
+  Neon façade参考；Kobashi 另行实现并验证国际版 `.workbuddy-ai`、Copilot 目录、gateway
+  鉴权、usage 边界与双目标 UI。模型 entry 保留真实 vendor；MAI 显式使用固定 2.13.0
+  LobeHub Microsoft icon URL。主面板在原 32×32 tile 的一像素边框内使用 30×30 绿色
+  WorkBuddy 图并保留共享 hover/glow，菜单用独立白色 template。
+- **生效与限制：** WorkBuddy 企业 custom-model policy 可以隐藏/拒绝本地条目，Kobashi
+  不绕过。已验证的客户端合同是 WorkBuddy AI 5.12.3；旧腾讯版 Chat-only 客户端不作为
+  本条“完整 Responses 保真”的验收目标。WorkBuddy 正在打开不妨碍热更新，Kobashi 不会
+  自动停止或重启它。
+- **TokenX 对齐：** 比较 additive model overlay、Responses 原生 reasoning/tool/image
+  往返、本地 key、文件锁、加密 key 例外、外部编辑冲突、个人 Remote 同 profile 边界及
+  双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
+
 ## 更新记录
+
+### 2026-12-09 · v3.1.1：Codex 长图片会话自动消解与 WorkBuddy 正式整合
+
+- **涉及 KB-003、KB-008、KB-009、KB-010、KB-013、KB-015；真实触发。** 用户在同一
+  Codex chat 累积约 50 张以上图片后偶发收到 `413 Payload Too Large`，希望不新建 chat
+  也能继续。历史请求的安全元数据表明：累计 62 张、约 30,261,715 bytes 与 66 张、约
+  32,536,877 bytes 仍成功，70 张、约 34,745,016 bytes 才由 Copilot 上游返回 413；本地
+  ingress 上限本来是 256 MiB。因此问题是完整出站 JSON 跨过上游约 32 MiB 边界，不是
+  Kobashi 本地固定“50 张”限制；本地 256 MiB 上限保持不变。
+- **临时出站消解。** `/v1/responses` 在发往 Copilot 前以完整 JSON **28 MiB** 和最多
+  **64 个图片槽位**作为双重安全界限。扫描范围严格限定为 Responses `input` 内按时间顺序
+  出现的 message/EasyInputMessage `content[].input_image`、function/custom tool output
+  `output[].input_image` 及非空 image-generation result；从最旧图片开始消解，普通图片
+  原位换成合法 `input_text` 说明，生成图片 result 清空，最新图片优先保留。不会递归扫描
+  tools、JSON Schema、arguments、reasoning 或未知对象，避免把声明中的同名字符串误当图片。
+- **连续性与保真。** 消解只修改当前一次内存中的 Copilot 请求，不写回 Codex rollout、
+  session 或聊天历史，所以后续 turn 仍属于原 chat。文字、instructions、工具定义及 call/result
+  ID、reasoning/encrypted content、未知扩展和 `json.Number` 精度保留；无需消解时继续使用
+  原始请求 bytes。兼容重试复用已经消解的 body，不会恢复旧图片。若全部可消解图片处理后
+  仍超过 28 MiB，则本地返回 HTTP 413 与标准 Responses `request_too_large` 对象。日志只含
+  before/after 图片数与字节数，不记录 prompt、图片 URL/base64、工具输出、密文或凭据。
+- **实现与已完成验证。** 入口为 `internal/bridge/codex_images.go`、`proxy.go` 与
+  `codex_images_test.go`。合成回归覆盖普通消息、function/custom tool output、生成图片、
+  64 张数量保险、约 35 MiB/70 图实证形状、最新图片保留、schema/arguments 不误删、精确
+  数字与 reasoning 保真、无变化逐字节透传、不可压缩标准 413、隐私日志，以及 65→66 图
+  两个连续 SSE turn 仍完成。已实际通过 Codex 图片定向普通/race、全部 Codex 定向 race、
+  `internal/bridge` 全包测试、该包 vet 与 diff check。
+- **双目标、构建与发布边界。** 修复位于 macOS Apple Silicon 与 Windows x64 共用 Go
+  proxy，无平台 UI 或配置分支；两目标源码行为一致。3.1.1 同时把此前本日 KB-015 记录的
+  WorkBuddy additive Responses bridge、Neon façade、严格 usage 修复、友好 picker alias、
+  MAI identity 及第五模块 UI 纳入正式版本范围。最终候选源码实际通过
+  `go test -race ./... -count=1`、`go vet ./...`、完整隔离 `go run ./cmd/build -test-mac`
+  （仅既有 AppKit deprecation warning），以及 Windows amd64 全包 compile-only 与 target
+  vet；Windows 检查为 macOS 主机交叉验证，不是 Windows 原生 UI/运行实测。
+- **同快照本地 3.1.1 候选。** staged 构建器从相同 **165** 项 source map 生成两目标，
+  规范 source-map 摘要均为
+  `87daf9324831ba6909c42f71d0361081cd997372918747b59cb76a828dcda547`，且两份 provenance
+  均为 `sourceUnchangedDuringBuild=true`、`released=false`。Apple Silicon ZIP 为
+  **3,877,295 bytes**，SHA-256
+  `fd8e718b2124ed50ee1506bcebf842fbeb5a34ea81a9a4983ac32884b9607e2c`；解包 app
+  **9,092,667 bytes**，包内 arm64 runtime self-test 已执行。Windows x64 EXE 为
+  **9,596,928 bytes**，SHA-256
+  `878dcc316509446fb61af5e00e9aa119e00033e216998bf9bbb5954a9216a7ed`；因在 darwin/arm64
+  交叉构建，provenance 如实为 `runtimeSelfTest=false`。这些是本地候选，不冒充 CI 正式
+  发布资产；main CI、tag workflow 与 GitHub Release 仍待随后完成，先前 3.1.0 候选已作废。
+- **TokenX 对齐。** 应以完整出站 JSON 字节而非图片张数猜测上游边界，按最旧优先只消解
+  当前临时请求，并验证工具结果图片、reasoning 与同一 chat 的下一轮；同时对照 KB-015 的
+  WorkBuddy 同 profile 所有权、Responses 保真与双目标 UI，不能只提高本地读取上限。
+
+### 2026-12-09 · WorkBuddy picker 清洁标签与 route journal v2
+
+- **涉及 KB-015；真实触发。** 用户确认所有 Kobashi custom model 在 WorkBuddy picker
+  显示成 `GPT-5.6 Sol · Kobashi:gpt-5.6-sol`，希望移除冒号后的 raw ID。只读核对
+  WorkBuddy AI 5.12.3 renderer 的 `getModelDisplayName` 后确认：`· Kobashi` 是 Kobashi
+  写入的 name 后缀；冒号和 raw ID 是客户端对 custom model 强制使用的 `name:id` 格式。
+  当 name 为空或与去掉 `custom-local:` 后的 id 完全相同，才只显示一次 id。当前正式
+  schema/官方文档均无 `displayName`、`hideModelId`、label override 或独立 upstream-model
+  字段；只删除 Kobashi 后缀仍会得到 `GPT-5.6 Sol:gpt-5.6-sol`，不能解决问题。
+- **client/upstream ID 分层。** owned entry 现以稳定友好字符串同时作为 client `id` 和
+  `name`，例如 `GPT-5.6 Sol · Kobashi`；`relatedModels` 同样指 client ID。真实 Copilot
+  ID 保存在 `KOBASHI_WORKBUDDY_MODEL` 和 private ownership journal v2 的
+  `routes:{clientID:upstreamID}`。18926 只在发上游前换回 raw ID；原生 Responses 与 Neon
+  Chat façade 的 JSON/SSE `response.model` 都恢复为本次请求 client ID。reasoning envelope、
+  thought-signature history、vendor/effort/limits/icon 与日志路由仍绑定 upstream ID。
+- **稳定性、迁移与冲突。** 首次 alias 来自清理控制符/冒号并截断后的友好模型名；重名用
+  upstream SHA-256 短摘要确定性消歧，用户已占用同名 ID 时也不覆盖。journal v2 在 Copilot
+  将来只改显示名时继续复用原 alias。v1 raw-ID 行在同一个 `.models.json.workbuddy.lock`
+  临界区内迁移，继承 `$wbEncrypted` key，非空 allow-list 精确移除旧 managed ID并追加 alias，
+  缺失/空 allow-list、用户模型、顺序、未知字段和外部编辑冲突语义保持不变；models/journal
+  继续作为一个逻辑事务回滚。resolver 同时接受 friendly、`custom-local:friendly`、旧 raw 与
+  `custom-local:raw`，未知值在 inference 前拒绝。
+- **官方客户端隔离验收。** WorkBuddy AI 5.12.3 / embedded CLI 2.181.0 在临时 HOME/config、
+  synthetic key 与本地 mock 下实际接受带空格/Unicode 中点的
+  `custom-local:GPT-5.6 Sol · Kobashi`；formatter 结果 colonCount=0。请求发出的 model 是
+  friendly alias，mock 映射为 `gpt-5.6-sol`，response.model 恢复 friendly；官方 harness
+  最终 `PICKER_ALIAS_OK`、`subtype:success`、`is_error:false`。测试未访问真实账号或配置。
+- **旧会话限制（实测）。** 同一官方 `stream-json` CLI 进程先用旧 raw ID 成功一轮，再热改
+  catalog 为 friendly alias；旧会话第二轮在客户端侧直接报 4100
+  `Custom model custom-local:gpt-5.6-sol has no endpoint url configured`，请求未到 18926。
+  给新 entry 增加 raw/custom-local aliases 也无效。因此升级后已打开的旧 WorkBuddy 任务
+  必须重新选择新的 friendly model 或新建任务；gateway raw fallback 只保护确实到达网关的
+  遗留请求。保留可隐藏的 legacy row 在 5.12.3 没有正式契约，而保留可见 raw row 又会重新
+  污染 picker，本次明确选择干净 picker + 一次重新选择。
+- **源码/平台与验证。** 改动位于共享 Go catalog/config/gateway/chat，无 Cocoa/Win32 控件
+  差异；Apple Silicon 与 Windows 使用同一 alias 路由。回归覆盖 id==name、relatedModels、
+  重名/用户冲突、v1→v2 加密 key/allow-list 原子迁移、显示名变化、restore、legacy raw、
+  `/v1/models`、native Responses JSON/SSE、Neon JSON/SSE 及 response.model 双向映射。
+  WorkBuddy 定向 race、全量 race/vet、Windows compile-only/vet 与最终包状态见本条后续记录。
+- **最终替换候选包。** staged 构建器以同一份 **163** 项 source map 顺序重建两目标；两份
+  规范 source 摘要均为
+  `a514ca0790cdd0b0a33192f25637ab94bf143cfc33c14584714b86d236461b1a`，且
+  `sourceUnchangedDuringBuild=true`。`dist/Kobashi-macOS.zip` 为 **3,871,845 bytes**，
+  SHA-256 `85b5a4498979643718d686186ef3e88c37c4a18cf44caf873cc2f0194246753a`；解压 App
+  **9,092,571 bytes**，arm64/0755、完整 bundle strict 签名与包内 3.1.0 `--self-test`
+  均通过。`dist/Kobashi.exe` 为 **9,584,640 bytes**，SHA-256
+  `30365d753d0c0092a81e2c16cff11fa11284c9d0546bbe9bff9f9d3117c11445`；已静态确认
+  PE32+ GUI x86-64/Go 1.26.5，因 macOS 交叉构建未执行 Windows 成品，provenance 仍为
+  `runtimeSelfTest=false` / `archSelfTest.amd64=false`。`dist/SHA256SUMS.txt` 为
+  **162 bytes**，SHA-256 `34f5196f22b8ee90dfcabae0a9c1989c53435eb074a5a979deb49fdc0bf4b4ec`，
+  两项读回均为 OK。本包替换本条之前的本地候选；`released=false`，未创建 tag/Release、
+  未自动安装或重启。构建后只追加本段 ledger 摘要，runtime/assets/build/test 源码未变化。
+- **TokenX 对齐。** 先确认目标客户端是否也强制 `name:id`；若无正式 display override，必须
+  把 client alias 与 upstream ID 分层，并同步配置所有权、allow-list、response.model 与旧会话
+  迁移边界，不能只在 UI 字符串上截掉冒号后缀。
+
+### 2026-12-09 · WorkBuddy 真实验收修复：final usage、Neon、MAI 与双图标
+
+- **涉及 KB-008、KB-009、KB-010、KB-013、KB-015；真实触发。** 用户安装首个本地
+  WorkBuddy 候选后确认同 profile 能正常选择 Kobashi 模型、取得回答并继续多轮，但每轮
+  正文显示完成后又出现 `Service error` / `10000`；picker 中 MAI 使用 generic cube，账号
+  已有的 Gemini 4 Neon 没有出现；同时要求主面板绿色 WorkBuddy 图标近乎铺满，并以
+  LobeHub 白色 silhouette 作为菜单图。后续实测又暴露 Neon 对合法 EasyInputMessage
+  简写返回 400，以及满铺图覆盖细边框的问题。各项分别按真实日志、客户端 adapter、模型目录
+  与资源 dispatch 修复，没有停止/重启用户正在使用的 Kobashi/WorkBuddy。
+- **10000 根因与修复。** 只读解析真实 WorkBuddy 持久化事件，连续三轮都先收到并渲染
+  `agent_message_chunk`，约 0.2～0.5 秒后才转 `_codebuddy.ai/error`；Zod 诊断精确指向
+  `response.usage.inputTokensDetails.cache_write_tokens_details` 及
+  `requestUsageEntries[0]...cache_write_tokens_details`：客户端期望 number，Copilot 返回 object。
+  因此文本/历史仍在、下一轮可继续，并非网络或推理失败。WorkBuddy 出口现递归删除**仅非数字**
+  的这个非标准扩展，保留 input/output/total/cached token；数字形态原样保留。同时为缺失的
+  `output_text.annotations` 补 `[]`，避免严格 completion snapshot 在正文后失败。流式和非流式
+  共用同一规范化，正文、reasoning、工具、图片与标准 usage 不改。
+- **Neon Responses façade。** 当前账号真实目录确认 `gemini-4-neon` 仍可用，输入 983,040、
+  输出 65,536、vision/tool/streaming 支持且有 low/medium/high/xhigh，但只声明
+  `/chat/completions`，所以首版 Responses-only filter 有意将它排除。更新后 WorkBuddy entry
+  仍声明 `api:"openai-responses"`；Kobashi 内部才把 Responses 转 Copilot Chat，再把 Chat
+  流/非流结果还原为完整 Responses 生命周期。转换保留 instructions、文本/用户图片、工具结果
+  图片顺序、function call/output、tool choice、effort、reasoning text/opaque、usage 和
+  `extra_content.google.thought_signature`。签名同时放进 WorkBuddy 会回放的
+  `reasoning.encrypted_content` envelope，并有账号 generation/bridge epoch 隔离、512-call/
+  16 MiB 上限的内存 history fallback；call ID 冲突失败关闭，截断流不伪造 completed。
+  仅已验证的 Google `gemini-*` 可走此 façade；同型号若已有 Responses 仍优先原生路径。
+- **Neon EasyInputMessage 简写。** 新候选真实 Desktop 立即返回
+  `400 Unsupported WorkBuddy Responses input type ""`。WorkBuddy 5.12.3 自带
+  Responses adapter 与 openai-node 定义均证明 system/developer/user/assistant message
+  可以省略顶层 `type`，但 `content` 必填；原生 Responses upstream 直接接受，首版 Chat
+  façade 却错误拒绝。现在只在 role 属于四个合法值、content 存在且为 string/array 时将
+  无 type item 规范为 message，developer 映射 system；缺 content/role、未知 role、无 type
+  的 function/output/reasoning 仍 fail-closed。真实失败形状、四角色与负向合成用例及完整
+  `/chat/completions`→Responses 网关集成均纳入回归。
+- **模型身份与资源。** entry 不再统一写 `vendor:"Kobashi"`，而保留/规范化为 OpenAI、xAI、
+  Google、Microsoft；Kobashi 身份仍由显示名后缀和 semantic owner 表达。`mai-*` 另写固定
+  `@lobehub/icons-static-png@2.13.0/dark/microsoft-color.png` URL，避免当前 WorkBuddy 5.12.3
+  不能仅按 MAI ID 识别厂商。用户给的 `dark/workbuddy.png` 固定到同一版本作为独立菜单
+  template（SHA-256 `f13dba04a7e75d4a891787f510ea562db030727c39bcdd6d1d2c035e6626b3e0`）；
+  主面板改用同包满画布的 `workbuddy-color.png`（SHA-256
+  `457e38549501909975f71430cfba26953e3eed1b4a0e8e44075b6262ccb61ce8`）并在 32×32 tile
+  的一像素细边框内绘制 `(1,1,30,30)`，不再用带 padding 的 ICNS 转换图叠加 20×20 缩放，
+  也不会覆盖 border。WorkBuddy 继续与其他 launcher 共用 0.2 秒 hover、边框插值和
+  `#58a6ff` / 0.16 蓝色 glow。Microsoft 固定图摘要为
+  `24e4d6941f867805df0c756d2aac13ac43b4a338bb234a30eeba607c70a52b8a`；LobeHub MIT
+  与商标边界同步写入源码/内嵌 notices。
+- **隔离官方客户端验收。** 使用 WorkBuddy AI 5.12.3 / embedded CLI 2.181.0、临时 HOME/
+  config/workspace、synthetic key 和随机 loopback mock：严格 Responses terminal 得到
+  `RESPONSES_ACCEPTANCE_OK`、`subtype:success`、`is_error:false`，有标准 usage 且无 10000；
+  Neon façade mock 让官方 harness 实际调用一次内置 `Read` 读取临时 fixture，第二轮明确
+  回传 reasoning carrier、encrypted reasoning、function call/output，最终
+  `NEON_ACCEPTANCE_OK`、工具结果非错误。隔离目录同时实际列出 Responses、Neon、MAI 三个
+  custom model；headless 不渲染 icon，MAI 图标仍需新 Desktop 包截图验收。测试没有调用
+  真实模型/额度或改真实配置；准备阶段一次漏设临时 HOME 的 `--help` 只读列出现有模型后
+  退出，真实 `models.json` 的 mtime/SHA 均未变化。
+- **源码验证。** 新增回归覆盖真实 usage shape、数字例外、annotations、Neon catalog/
+  Responses 优先、request/response 转换、工具/图片、Gemini schema、完整 SSE、reasoning/
+  signature envelope、history 容量/歧义/epoch 与截断；WorkBuddy 定向 race 通过。最终
+  Cocoa toggle/state/startup/lifecycle 全部通过，明确断言 `(1,1,30,30)`、hover 像素变化、
+  shadow opacity ≥0.15；新增 WorkBuddy 专项 hover 后共 **20** 组 reference/native 明暗图
+  成功，connected dark/light MAE 为 0.519/0.676，WorkBuddy-hover 为 0.516/0.679（0～255）。
+  Windows 同步使用边框内近满铺彩色 launcher、共享 hover/glow 与独立 menu mask；目标机
+  运行边界仍以本条后续构建记录为准。
+- **替换本地候选包。** staged 构建器以同一份 **163** 项 source map 顺序重建两目标，
+  两份规范 source 摘要均为
+  `3118fa6cbcf198f0e5e5e6f3f76289f0830f14ef4b4f99b866193b802bfa35d8`，且
+  `sourceUnchangedDuringBuild=true`。新 `dist/Kobashi-macOS.zip` 为 **3,866,137 bytes**，
+  SHA-256 `8aa795914dabd1aae228d55ed7a03efac44c7b70c78cf4ca96b21924bd997e29`；外部解压
+  App 为 **9,076,027 bytes**，launcher/core 均 arm64、0755，完整 bundle strict 签名有效，
+  包内 3.1.0 core `--self-test` 通过并同时报告 WorkBuddy color/menu assets。两张随包 PNG
+  与固定 LobeHub 摘要逐字节一致。新 `dist/Kobashi.exe` 为 **9,570,816 bytes**，SHA-256
+  `995ba2d9d2fcc0627fb4a733d603ff419499de13668d93fedbb1b65f393e2cfc`，已静态确认
+  PE32+ GUI x86-64、Go 1.26.5/amd64 和构建器资源；在 macOS 交叉构建，未执行 Windows
+  成品，provenance 的 `runtimeSelfTest=false` / `archSelfTest.amd64=false` 保持如实。
+  `dist/SHA256SUMS.txt` 为 **162 bytes**，SHA-256
+  `ac8bd21ea54d5049a8a4c6cad86f2280d362a7d70b1831ab7b2269283a979d54`，两项读回均为 OK。
+  两份记录均 `released=false`；没有 tag/Release、自动安装或进程重启。构建后只追加本段
+  ledger 摘要，runtime/assets/build/test 源码未变化；公开发布仍需最终提交/tag 对齐。
+- **TokenX 对齐。** 不要把“正文已经显示”当 terminal 成功；同时验证 completion usage。
+  对 Chat-only Gemini 应保持客户端 Responses 并恢复 opaque/signature，不能直接暴露会丢签名
+  的 Chat custom model。模型品牌字段、picker icon、launcher color art 与 menu template
+  应分别处理，且 CDN 资源必须固定版本/摘要，不能用 `@latest`。
+
+### 2026-12-09 · WorkBuddy AI 原生 Responses 模块与同 profile Remote 共存
+
+- **涉及 KB-008、KB-009、KB-010、KB-013、KB-015；触发与结论。** 用户要求参考
+  CC Switch，把 GitHub Copilot 接到日常使用的 WorkBuddy，同时完整保留 WorkBuddy
+  harness/tool use，并让 gateway 模型与个人账号 Remote 共存。只读核对 CC Switch
+  `4dc4bdc636a186b5ff8287674cea2f28a78162ae` 后确认，其成熟部分是腾讯 WorkBuddy
+  `models.json` 的 additive ownership，并不提供 Copilot gateway，也明确不支持本机
+  `com.workbuddy.workbuddy-ai` / `~/.workbuddy-ai` 国际版。Kobashi 移植 MIT 的外科配置
+  算法，另行实现 WorkBuddy AI Responses、鉴权、生命周期、国际版 launcher 与双目标 UI；
+  来源和 WorkBuddy 官方图标 provenance 已加入源码及内嵌许可证。
+- **协议与 harness 保真。** 对本机 WorkBuddy AI 5.12.3、embedded CLI 2.181.0 做隔离
+  HOME/配置、synthetic key、本地 mock 验证：`api: "openai-responses"` 会请求完整
+  `/v1/responses`，原生携带 `instructions`、input、tools、tool choice、图片、函数 ID/
+  结果、`include:["reasoning.encrypted_content"]`、effort/summary 和 stream。官方 harness
+  完成了一次 mock tool-call/result/final 循环；Chat 路径虽然也能执行工具，但实测会丢
+  部分 reasoning/signature metadata，因此当前只发布 Responses-compatible 型号，不以
+  Chat fallback 冒充百分百保真。网关 raw pass-through 之外只有工具名安全 alias、根
+  schema 和结构化兼容错误触发的窄修复；认证最多刷新一次，权限目录刷新失败不使用旧目录。
+- **同 profile 共存与所有权。** `models.json` 只增加带语义 owner 的本地 gateway 模型，
+  自指 `relatedModels` 保证辅助 agent 也留在同一 Copilot endpoint；缺失/空 allow-list
+  不创建，已有非空 allow-list 只增删受管 ID。实现兼容 WorkBuddy proper-lockfile 参数与
+  array/object 两种顶层形状，保留用户模型、顺序、未知字段和大整数。WorkBuddy 将 apiKey
+  改成 `$wbEncrypted` envelope 时继续承认所有权；私有 journal 对其余 applied shape
+  取指纹，外部改名、能力编辑、URL 变化或条目删除都失败关闭并保留原文件/证据。注入和
+  journal 作为一个逻辑提交回滚。没有读取或改写 auth、keyblob、settings、数据库、会话、
+  workspace、MCP/plugins、skills 或 Remote 状态；真实 GitHub token 也不写给客户端。
+- **Apple Silicon 源码与实际检查。** Cocoa/Go 同步增加 WorkBuddy 第五卡、官方 launcher
+  artwork、状态菜单项和 400×736 布局；macOS 国际版用精确 bundle
+  `com.workbuddy.workbuddy-ai` 打开/前置，不停止实例。官方 5.12.3 ICNS（SHA-256
+  `222fd607a9dadd54252724c44123acca508a5da9d419b7d6cc19dc539c0fe134`）机械转换为
+  1024×1024 透明 PNG（`1ed2dbd10b96120191a8a18b4be0e44b518eef398940cec0e7fe8ad56844c06a`），
+  未重绘品牌图。UI 集成期间连续两轮、配置硬化后的
+  最终源码快照再一轮完整 `go run ./cmd/build -test-mac` 均通过，覆盖 toggle/state/startup/lifecycle、Bridge 关闭
+  launcher 禁用、usage 布局和 WorkBuddy artwork；仅有既有 AppKit deprecation warning。
+  18 组 fixed-state reference/native 明暗视觉均成功生成并人工对照，未宣称跨渲染器逐像素相同。
+- **Windows x64 源码与检查边界。** Win32 同步增加第五卡、launcher artwork、托盘第五项、
+  400×736 小屏缩放与 `WorkBuddyAI.exe` 精确候选；脚本只前置窗口或启动，不包含
+  `Stop-Process`/`taskkill`。Windows 全包测试二进制完成 amd64 compile-only，Windows
+  target vet 通过；本轮没有 Windows 主机，未执行原生窗口/托盘、真实 WorkBuddy、Remote、
+  DPI 或成品 self-test，不能将交叉编译称为 Windows 实测。
+- **共享自动化。** `go test -race ./... -count=1`、`go vet ./...` 与 WorkBuddy 定向 race
+  通过。新增回归覆盖目录筛选/limits/effort、配置锁/0600/加密 key/冲突、toggle rollback、
+  本地 key 与 GitHub token 边界、Responses 原字节、图片/encrypted reasoning、工具名与
+  SSE ID、auth retry、strict permission refresh、epoch cancellation 及 macOS/Windows
+  launcher 身份。所有自动化使用临时 home、随机端口、假账号和 mock upstream。
+- **本地候选构建。** 应用户后续要求，保持 `package.json` **3.1.0**，用 staged 构建器
+  顺序生成 Apple Silicon `dist/Kobashi-macOS.zip` 与 Windows x64 `dist/Kobashi.exe`。
+  两份 provenance 的 **160** 项 source map 完全一致，规范摘要均为
+  `0aa8a4fab39465537bdcc701e206643431abdaaf1bff93702b9f8b507acc9ee2`，且各自
+  `sourceUnchangedDuringBuild=true`。Mac ZIP 为 **4,704,252 bytes**，SHA-256
+  `d0ce4eb65aefaca45c9d3f38bdd44d72a825393467cdf0c4226f78e48930896e`；独立解压后的
+  App 为 **9,853,623 bytes**，launcher/core 均为 arm64、0755，完整 bundle strict
+  签名有效，包内 core `--self-test` 返回 3.1.0/native/arm64 且 WorkBuddy asset=true，
+  随包 `workbuddy.png` 与源码摘要一致。Windows EXE 为 **9,886,720 bytes**，SHA-256
+  `a6f88076975cbe2e08527093b8816ea2a1dcc013cf8c157f41641a78b45b8bd2`，已静态确认
+  PE32+ GUI x86-64、Go 1.26.5/amd64 及构建器资源检查；本轮在 macOS 交叉构建，
+  `runtimeSelfTest=false`、`archSelfTest.amd64=false`，未在 Windows 执行成品。
+  `dist/SHA256SUMS.txt` 为 **162 bytes**，SHA-256
+  `70aa185fca0dd91a575f2d082a8d2e075bdf55fc3f8f8940351760983cf1d305`，两项读回均为 OK。
+  构建后只追加本段 ledger 产物记录；runtime、assets、build 与测试源码未变化。若以后
+  发布，仍需按最终记录提交/tag 做 source-alignment，不能把本地同版本候选冒充公开 v3.1.0。
+- **发布与真实账号状态。** 两项 provenance 均为 `released=false`；没有创建 tag/Release，
+  也没有安装、停止、重启或替换用户正在运行的 Kobashi/WorkBuddy。用户真实 WorkBuddy
+  当前停在登录过程；本轮没有把其
+  `~/.workbuddy-ai/models.json` 改成 gateway，也未发送真实 Copilot 回合。因此真实模型
+  picker 热加载、个人 Remote、dynamic MCP、图片和 composer 助手正文仍是候选安装后的
+  明确验收项；企业 policy 隐藏 custom model 时也必须由 WorkBuddy 管理员放行，Kobashi
+  不绕过。
+- **TokenX 对齐。** 比较 Responses 原生 contract、harness 与 inference 的职责分离、
+  additive same-profile 模型、local key、锁/journal/encrypted-key 例外、外部编辑冲突、
+  Remote 账号边界、第五模块双目标 UI 和目标机验收；不要只复制 CC Switch 的模型文件写入。
 
 ### 2026-12-08 · v3.1.0 macOS 安装包资源替换：修复 Antigravity 启动图标
 

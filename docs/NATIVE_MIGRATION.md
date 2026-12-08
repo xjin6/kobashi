@@ -4,7 +4,7 @@ The native implementation targets the behavior of **Kobashi v2.4.3**, source
 baseline `52b60cc`. The existing JavaScript implementation remains a development
 reference during migration; it is not part of the native application's runtime.
 
-The current native source and public release is **3.1.0**. Release status and
+The current native source and public release is **3.1.1**. Release status and
 artifact verification are recorded in the feature ledger.
 Go 1.26 requires macOS 12 or newer on Apple Silicon. Windows remains Windows
 10/11 x64. Kobashi 3.0.0 is the final Intel-compatible release. Older macOS
@@ -79,12 +79,13 @@ modules, never a running bridge or a real upstream account.
 | KB-005 | Claude protocol routes, model aliases, effort and Desktop managed config |
 | KB-006 | Copilot-hosted WebSearch and result citations |
 | KB-007 | Grok gateway, persisted toggle/revision and isolated profile |
-| KB-008 | Three desktop launch actions, window reuse and constrained local control |
-| KB-009 | Four cards, 400×656 content, theme, usage, icon hover and footer |
+| KB-008 | Five desktop launch actions, window reuse and constrained local control |
+| KB-009 | Five cards, 400×736 content, theme, usage, icon hover and footer |
 | KB-010 | Native windows, close/reopen, graceful quit, isolated builds and package checks |
 | KB-011 | Verified exact Fast sibling routes, hidden Fast endpoints and response aliases |
 | KB-012 | Image discovery/gateway, local MCP, cancellation, limits and original bytes |
 | KB-014 | Antigravity Enterprise Gateway, Copilot Gemini models, native login preservation, GenAI/Chat compatibility, hosted Web Search and client tools |
+| KB-015 | WorkBuddy additive custom models, native Responses, personal Remote coexistence and owned config restore |
 
 ## Validation boundaries
 

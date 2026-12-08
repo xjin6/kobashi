@@ -4,14 +4,27 @@ The v2.4.3 `assets/ui.html` is the visual specification. Native beta.1 preserved
 the screens and actions but approximated several dimensions, colors and effects;
 it did not establish visual equivalence. Beta.2 corrects those differences.
 
-For the 3.1 Antigravity candidate, the native composition grows to four bridge
-cards and a 400×656 viewport. The retained HTML remains unchanged as the style
-baseline; `visual-reference.swift` composes the fourth card from its existing card
-markup, adds the shared Antigravity artwork and expands the viewport. The native
+For the 3.1.1 WorkBuddy composition, the native screen grows to five bridge
+cards and a 400×736 viewport. The retained HTML remains unchanged as the style
+baseline; `visual-reference.swift` composes the fourth and fifth cards from its existing card
+markup, adds the shared Antigravity and WorkBuddy artwork, and expands the viewport. The native
 renderers retain 68-point cards and 12-point gaps, with centered sign-in/device
 content and the footer shifted for the additional height. Historical beta.2
 image-error measurements below describe the former 400×576 composition, not the
-new four-card screen. This Mac comparison must be rerun on a macOS host.
+new five-card screen. This Mac comparison is rerun after each visual change;
+the latest WorkBuddy result is recorded below.
+
+The 2026-12-09 WorkBuddy follow-up pins LobeHub 2.13.0's full-canvas green
+`dark/workbuddy-color.png` as bundled `assets/workbuddy.png` inside the 32×32
+launcher's one-pixel ring (`1,1,30,30`), and pins the upstream monochrome
+`dark/workbuddy.png` separately as bundled `assets/workbuddy-menu.png` for
+template menus. This keeps the
+shared hover border and blue glow visible instead of painting over them. The
+reference renderer and both native renderers use the same split instead of
+deriving a menu mask from the color icon. On the updated 20-pair run, connected
+dark/light MAE was **0.519 / 0.676** of 255 and the dedicated WorkBuddy-hover
+pair was **0.516 / 0.679**; every pair remained above **98.26%** of pixels within
+8 levels. These numbers describe raster similarity only, not functional correctness.
 
 ## Reproducible evidence
 
@@ -27,7 +40,7 @@ Cocoa renderer exercises the production views with a synthetic delegate. Neither
 starts the bridge, reads credentials, or changes client settings. WebKit, Node and
 Pillow are development tools here and are not packaged in the native app.
 
-Use the same 400×656 viewport, 800×1312 raster, synthetic account/usage/bridge
+Use the same 400×736 viewport, 800×1472 raster, synthetic account/usage/bridge
 state, build label, theme and animation time for each pair. PNG ICC profiles must
 be converted to sRGB before comparison: AppKit can capture in the monitor's color
 space while WebKit captures sRGB. Comparing the encoded RGB samples without that

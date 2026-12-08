@@ -19,15 +19,15 @@ let subject=DeferredStatusDelegate()
 check(subject.createWindow(),"Isolated state-race UI loads")
 subject.startupState = .ready
 subject.currentView="connected"
-subject.status=["connected":true,"codexEnabled":false,"claudeEnabled":true,"grokEnabled":true]
+subject.status=["connected":true,"codexEnabled":false,"claudeEnabled":true,"grokEnabled":true,"workbuddyEnabled":true]
 subject.render()
 subject.refresh()
 let stale=subject.pending
 check(subject.refreshing && stale != nil,"Status refresh is held in flight")
 subject.toggleCodex()
 check(subject.status["codexEnabled"] as? Bool == true,"Toggle confirms new state")
-stale?(["connected":true,"codexEnabled":false,"claudeEnabled":false,"grokEnabled":false],nil)
-check(subject.status["codexEnabled"] as? Bool == true && subject.status["claudeEnabled"] as? Bool == true && subject.status["grokEnabled"] as? Bool == true,"Older status response cannot roll back bridge switches")
+stale?(["connected":true,"codexEnabled":false,"claudeEnabled":false,"grokEnabled":false,"workbuddyEnabled":false],nil)
+check(subject.status["codexEnabled"] as? Bool == true && subject.status["claudeEnabled"] as? Bool == true && subject.status["grokEnabled"] as? Bool == true && subject.status["workbuddyEnabled"] as? Bool == true,"Older status response cannot roll back bridge switches")
 check(!subject.refreshing,"Discarded refresh releases the polling guard")
 check(nextThemeMode(currentDark:true,systemDark:false)=="system" && nextThemeMode(currentDark:false,systemDark:true)=="system","Switching back to the system theme restores automatic following")
 check(nextThemeMode(currentDark:true,systemDark:true)=="light" && nextThemeMode(currentDark:false,systemDark:false)=="dark","Switching away from the system theme creates the intended manual choice")
@@ -40,7 +40,7 @@ check(!subject.copied && (subject.controls["copy"] as? NSButton)?.title=="Copy",
 subject.currentView="connected";subject.render()
 if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
     let toggle=subject.controls["codex"] as! NativeButton
-    subject.status=["connected":true,"codexEnabled":false,"claudeEnabled":false,"grokEnabled":false]
+    subject.status=["connected":true,"codexEnabled":false,"claudeEnabled":false,"grokEnabled":false,"workbuddyEnabled":false]
     subject.render()
     toggle.confirmState(false,animated:false)
     toggle.confirmState(true,animated:true)

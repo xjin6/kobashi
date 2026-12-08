@@ -94,7 +94,7 @@ func waitLaunch(ctx context.Context) error {
 	}
 }
 func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
-	if !contains([]string{"codex", "claude", "grok", "antigravity"}, name) {
+	if !contains([]string{"codex", "claude", "grok", "antigravity", "workbuddy"}, name) {
 		return nil, errors.New("invalid_request")
 	}
 	value, _ := appLaunchers.LoadOrStore(a, &desktopLauncher{Platform: runtime.GOOS, Home: a.options.Home, CodexHome: a.options.CodexHome, AntigravityHome: a.antigravityProfileHome(), AntigravityData: a.antigravityElectronData(), Run: boundedLaunch, Start: startDesktop, Exists: desktopExists, Wait: waitLaunch, pending: map[string]*launchOperation{}, Prepare: a.PrepareGrokProfile, NativeAccount: a.nativeAuthPreference, Ready: func() bool { s := a.snapshot(); return s.Token != "" && s.Grok }})
@@ -137,6 +137,20 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 		}
 		return result, err
 	}
+	if name == "workbuddy" {
+		state := a.snapshot()
+		if state.Token == "" || !state.WorkBuddy {
+			return nil, errors.New("bridge_not_ready")
+		}
+		if err := a.injectWorkBuddy(ctx); err != nil {
+			a.report(err)
+			if err.Error() == "no_workbuddy_models" {
+				return nil, err
+			}
+			return nil, errors.New("workbuddy_config_unavailable")
+		}
+		return launcher.open(ctx, name)
+	}
 	return launcher.open(ctx, name)
 }
 func (l *desktopLauncher) open(ctx context.Context, name string) (object, error) {
@@ -162,9 +176,11 @@ func (l *desktopLauncher) open(ctx context.Context, name string) (object, error)
 		op.result, op.err = l.openGrok(ctx)
 	case "antigravity":
 		op.result, op.err = l.openAntigravity(ctx)
+	case "workbuddy":
+		op.result, op.err = l.openWorkBuddy(ctx)
 	}
 	if op.err != nil {
-		safe := []string{"unsupported_platform", "desktop_not_found", "launch_failed", "launch_pending", "proxy_settings_unavailable", "shared_backend_running", "bridge_not_ready", "grok_other_profile_running", "no_grok_models", "profile_conflict", "profile_unavailable", "catalog_unavailable"}
+		safe := []string{"unsupported_platform", "desktop_not_found", "launch_failed", "launch_pending", "proxy_settings_unavailable", "shared_backend_running", "bridge_not_ready", "grok_other_profile_running", "no_grok_models", "profile_conflict", "profile_unavailable", "catalog_unavailable", "no_workbuddy_models", "workbuddy_config_unavailable"}
 		if !contains(safe, op.err.Error()) {
 			op.err = errors.New("launch_failed")
 		}
@@ -247,6 +263,75 @@ func (l *desktopLauncher) openClaude(ctx context.Context) (object, error) {
 		}
 	}
 }
+
+func (l *desktopLauncher) openWorkBuddy(ctx context.Context) (object, error) {
+	if l.Platform == "windows" {
+		text, err := l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsWorkBuddyOpen}, nil)
+		if err != nil {
+			return nil, err
+		}
+		if text == "opened" || text == "already_running" {
+			return object{"state": text}, nil
+		}
+		return nil, errors.New(text)
+	}
+	if l.Platform != "darwin" {
+		return nil, errors.New("unsupported_platform")
+	}
+	type candidate struct{ app, bundle string }
+	var selected candidate
+	for _, item := range []candidate{
+		{"/Applications/WorkBuddy AI.app", "com.workbuddy.workbuddy-ai"},
+		{filepath.Join(l.Home, "Applications", "WorkBuddy AI.app"), "com.workbuddy.workbuddy-ai"},
+	} {
+		if !l.Exists(filepath.Join(item.app, "Contents", "Info.plist")) {
+			continue
+		}
+		info, err := l.readPlist(ctx, item.app)
+		name := str(info["CFBundleExecutable"])
+		if err == nil && info["CFBundleIdentifier"] == item.bundle && name != "" && filepath.Base(name) == name && l.Exists(filepath.Join(item.app, "Contents", "MacOS", name)) {
+			selected = item
+			break
+		}
+	}
+	if selected.app == "" {
+		return nil, errors.New("desktop_not_found")
+	}
+	before, err := l.macInstances(ctx, selected.bundle)
+	if err != nil {
+		return nil, err
+	}
+	text, err := l.run(ctx, "/usr/bin/open", "-b", selected.bundle)
+	if err != nil {
+		if regexp.MustCompile(`(?i)Unable to find application|kLSApplicationNotFoundErr|-10814`).MatchString(text) {
+			return nil, errors.New("desktop_not_found")
+		}
+		return nil, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		after, e := l.macInstances(ctx, selected.bundle)
+		if e != nil {
+			return nil, e
+		}
+		if len(after) > 0 {
+			state := "opened"
+			for _, id := range after {
+				if contains(before, id) {
+					state = "already_running"
+				}
+			}
+			return object{"state": state}, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("launch_pending")
+		}
+		if e = l.Wait(ctx); e != nil {
+			return nil, e
+		}
+	}
+}
+
 func parseDesktopProxy(text string) (map[string]string, error) {
 	values := map[string]string{}
 	line := regexp.MustCompile(`^\s*([A-Za-z]+)\s*:\s*(.*?)\s*$`)

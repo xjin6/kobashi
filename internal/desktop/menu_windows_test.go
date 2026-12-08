@@ -15,6 +15,9 @@ func TestMenuArtworkUsesCodexOutlineAndGrokOpticalSize(t *testing.T) {
 		if row.id == idGrok && row.artwork != "menu-grok" {
 			t.Fatal("Grok menu did not retain the official glyph", row)
 		}
+		if row.id == idWorkBuddy && row.artwork != "workbuddy-menu" {
+			t.Fatal("WorkBuddy menu did not retain its official icon mask", row)
+		}
 	}
 }
 
@@ -41,5 +44,9 @@ func TestMenuArtworkRasterKeepsCodexHoleAndEnlargesGrok(t *testing.T) {
 	grok := w.artworkAt("menu-grok", menuArtworkSize("menu-grok"))
 	if grok.Bounds().Dx() != 18 || grok.Bounds().Dy() != 18 {
 		t.Fatal("Grok menu artwork did not receive its optical size", grok.Bounds())
+	}
+	workbuddy := w.artworkAt("workbuddy-menu", menuArtworkSize("workbuddy-menu"))
+	if workbuddy.Bounds().Dx() != 16 || workbuddy.Bounds().Dy() != 16 || workbuddy.NRGBAAt(8, 8).A < 64 {
+		t.Fatal("WorkBuddy menu artwork lost its official visible mask", workbuddy.Bounds())
 	}
 }

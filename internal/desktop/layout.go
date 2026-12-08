@@ -1,10 +1,10 @@
 package desktop
 
 // EffectiveCanvasDPI preserves the complete native dashboard on small displays.
-// The normal logical size is 400×656; only a display that cannot fit that canvas
+// The normal logical size is 400×736; only a display that cannot fit that canvas
 // at its requested scale lowers it. Both width and height, including decoration,
 // are accounted for, so Quit/launch controls never become unreachable offscreen.
-const dashboardHeight = 656
+const dashboardHeight = 736
 
 func effectiveCanvasDPI(requested, width, height, borderX, borderY int) int {
 	if requested <= 0 {

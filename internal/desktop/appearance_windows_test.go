@@ -181,7 +181,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 			w.notice = ""
 			w.render()
 			if view == "starting" {
-				for _, id := range []int{idConnect, idTokenView, idToken, idLogin, idDisconnect, idClaude, idCodex, idGrok} {
+				for _, id := range []int{idConnect, idTokenView, idToken, idLogin, idDisconnect, idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy} {
 					if proc("GetWindowLongW", w.control(id), ^uintptr(15))&0x10000000 != 0 {
 						t.Fatal("startup exposed an unresolved login/bridge control", id)
 					}
@@ -239,7 +239,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	}
 	for id, want := range map[int]rect{
 		idTheme:  {336, 19, 368, 51},
-		idClaude: {305, 240, 349, 264}, idCodex: {305, 320, 349, 344}, idGrok: {305, 400, 349, 424}, idAntigravity: {305, 480, 349, 504},
+		idClaude: {305, 240, 349, 264}, idCodex: {305, 320, 349, 344}, idGrok: {305, 400, 349, 424}, idAntigravity: {305, 480, 349, 504}, idWorkBuddy: {305, 560, 349, 584},
 		idStartup: {32, 118, 368, 206}, idTray: {32, 218, 368, 306},
 		idDone: {32, 372, 368, 410}, idQuit: {144, 418, 256, 442},
 	} {
@@ -250,7 +250,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 			t.Fatal("control does not match old UI geometry", id, got, want)
 		}
 	}
-	for _, id := range []int{idClaude, idCodex, idGrok, idAntigravity, idStartup, idTray} {
+	for _, id := range []int{idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy, idStartup, idTray} {
 		if proc("GetWindowLongW", w.control(id), ^uintptr(15))&0xf != 3 {
 			t.Fatal("custom appearance discarded native checkbox semantics", id)
 		}

@@ -13,7 +13,7 @@ var launchMessages = func() map[string]string {
 }()
 
 func launchName(path string) string {
-	for name, route := range map[string]string{"Claude": "/api/claude/open", "Codex": "/api/codex/open", "Grok": "/api/grok/open", "Antigravity": "/api/antigravity/open"} {
+	for name, route := range map[string]string{"Claude": "/api/claude/open", "Codex": "/api/codex/open", "Grok": "/api/grok/open", "Antigravity": "/api/antigravity/open", "WorkBuddy": "/api/workbuddy/open"} {
 		if path == route {
 			return name
 		}

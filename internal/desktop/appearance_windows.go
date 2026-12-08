@@ -50,7 +50,7 @@ func themePalette(dark, high bool) palette {
 func (w *Window) loadArtwork() error {
 	w.artwork = map[string]image.Image{}
 	w.scaledArtwork = map[artworkKey]*image.NRGBA{}
-	for name, data := range map[string][]byte{"github": assets.GitHub, "claude": assets.Claude, "codex": assets.Codex, "codex-menu": assets.CodexMenu, "grok": assets.Grok, "antigravity": assets.Antigravity, "theme-sun": assets.ThemeSun, "theme-moon": assets.ThemeMoon} {
+	for name, data := range map[string][]byte{"github": assets.GitHub, "claude": assets.Claude, "codex": assets.Codex, "codex-menu": assets.CodexMenu, "grok": assets.Grok, "antigravity": assets.Antigravity, "workbuddy": assets.WorkBuddy, "workbuddy-menu": assets.WorkBuddyMenu, "theme-sun": assets.ThemeSun, "theme-moon": assets.ThemeMoon} {
 		im, err := png.Decode(bytes.NewReader(data))
 		if err != nil {
 			return fmt.Errorf("load %s artwork: %w", name, err)
@@ -58,7 +58,7 @@ func (w *Window) loadArtwork() error {
 		pixels := image.NewNRGBA(im.Bounds())
 		draw.Draw(pixels, pixels.Bounds(), im, im.Bounds().Min, draw.Src)
 		w.artwork[name] = pixels
-		if name == "claude" || name == "codex" || name == "grok" || name == "antigravity" {
+		if name == "claude" || name == "codex" || name == "grok" || name == "antigravity" || name == "workbuddy" {
 			visible := image.Rectangle{}
 			for y := pixels.Rect.Min.Y; y < pixels.Rect.Max.Y; y++ {
 				for x := pixels.Rect.Min.X; x < pixels.Rect.Max.X; x++ {
@@ -156,40 +156,40 @@ func (w *Window) layout() {
 		before := [4]int{c.x, c.y, c.w, c.h}
 		switch c.id {
 		case idConnect:
-			c.x, c.y, c.w, c.h = (400-connectWidth)/2, 291, connectWidth, 42
+			c.x, c.y, c.w, c.h = (400-connectWidth)/2, 331, connectWidth, 42
 			if w.view == "token" {
-				c.y = 255 - w.tokenErrorShift
+				c.y = 295 - w.tokenErrorShift
 			}
 		case idToken:
-			c.y = 323 - w.tokenErrorShift
+			c.y = 363 - w.tokenErrorShift
 		case idLogin:
-			c.y = 360 - w.tokenErrorShift
+			c.y = 400 - w.tokenErrorShift
 		case 3:
-			c.x, c.y, c.w, c.h = hintX, 350, hintWidth, hintHeight
+			c.x, c.y, c.w, c.h = hintX, 390, hintWidth, hintHeight
 		case idTokenView:
-			c.x, c.y, c.w, c.h = hintX+hintWidth+space, 350, linkWidth, hintHeight
+			c.x, c.y, c.w, c.h = hintX+hintWidth+space, 390, linkWidth, hintHeight
 		case 7:
 			c.x, c.y, c.w, c.h = 51, 129, min(190, measure("@"+text(w.status["username"]), w.badgeFont)+40), 27
 		case 8:
 			c.y = 171
 		case 5:
-			c.y = 251
+			c.y = 291
 		case 6:
-			c.y = 306
+			c.y = 346
 		case idBrowser:
-			c.y = 276
+			c.y = 316
 		case idCopy:
 			label, _ := copyButtonFeedback(w.copiedUntil, time.Now())
 			c.w = measure(label, w.tiny) + 42
 			c.x = (400 - c.w) / 2
-			c.y = 354
+			c.y = 394
 		case idDisconnect:
 			c.x, c.y, c.w, c.h = 349-disconnectWidth, 128, disconnectWidth, 29
-		case idClaude, idCodex, idGrok, idAntigravity:
-			index := map[int]int{idClaude: 0, idCodex: 1, idGrok: 2, idAntigravity: 3}[c.id]
+		case idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy:
+			index := map[int]int{idClaude: 0, idCodex: 1, idGrok: 2, idAntigravity: 3, idWorkBuddy: 4}[c.id]
 			c.x, c.y, c.w, c.h = 305, int(dashboardPanelTop(index, usage))+22, 44, 24
-		case idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity:
-			index := map[int]int{idOpenClaude: 0, idOpenCodex: 1, idOpenGrok: 2, idOpenAntigravity: 3}[c.id]
+		case idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy:
+			index := map[int]int{idOpenClaude: 0, idOpenCodex: 1, idOpenGrok: 2, idOpenAntigravity: 3, idOpenWorkBuddy: 4}[c.id]
 			c.x, c.y, c.w, c.h = 51, int(dashboardPanelTop(index, usage))+18, 32, 32
 		case idProject:
 			host, _ := dashboardFooter(w.view, usage)
@@ -212,16 +212,16 @@ func (w *Window) layout() {
 			case "settings":
 				c.y, c.h = 320, 36
 			case "token":
-				c.y, c.h = 411, 62
+				c.y, c.h = 451, 62
 				if w.tokenErrorHeight > 0 {
-					c.x, c.y, c.w, c.h = 92, 421-w.tokenErrorShift, 236, w.tokenErrorHeight-20
+					c.x, c.y, c.w, c.h = 92, 461-w.tokenErrorShift, 236, w.tokenErrorHeight-20
 				}
 			case "device":
-				c.x, c.y, c.w, c.h = 54, 424, 314, 16
+				c.x, c.y, c.w, c.h = 54, 464, 314, 16
 			case "quitting":
 				c.y = 200
 			case "starting":
-				c.y, c.h = 310, 36
+				c.y, c.h = 350, 36
 			}
 		case 13:
 			// Segoe UI's actual line metrics differ across Windows DPI scales.
@@ -271,7 +271,7 @@ func blend(a, b uint32, fraction float64) uint32 {
 }
 
 func (w *Window) syncAnimation() {
-	on := (w.view != "connected" || w.status["codexEnabled"] == true || w.status["claudeEnabled"] == true || w.status["grokEnabled"] == true || w.status["antigravityEnabled"] == true) && !w.highContrast
+	on := (w.view != "connected" || w.status["codexEnabled"] == true || w.status["claudeEnabled"] == true || w.status["grokEnabled"] == true || w.status["antigravityEnabled"] == true || w.status["workbuddyEnabled"] == true) && !w.highContrast
 	if w.view == "device" {
 		on = true
 	}
@@ -482,11 +482,11 @@ func (w *Window) paintWindow(dc uintptr) {
 		if w.view == "connected" {
 			p.fade, p.opacity = true, w.pageOpacity()
 			_, _, usage := w.usage()
-			for i, label := range []string{"Claude Bridge", "Codex Bridge", "Grok Bridge", "Antigravity Bridge"} {
+			for i, label := range []string{"Claude Bridge", "Codex Bridge", "Grok Bridge", "Antigravity Bridge", "WorkBuddy Bridge"} {
 				y := int(dashboardPanelTop(i, usage)) + w.pageOffset()
 				p.text(label, 95, y+18, 180, 15, w.small, w.palette.muted, 0x820)
 				value := "Paused"
-				if w.status[[]string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled"}[i]] == true {
+				if w.status[[]string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"}[i]] == true {
 					value = "Active"
 				}
 				p.text(value, 115, y+37, 140, 16, w.valueFont, w.palette.text, 0x820)
@@ -587,9 +587,9 @@ func (w *Window) paintControl(c control, dc uintptr) {
 			p.text(suffix, c.w-tail, 0, tail, c.h, w.tiny, colors.muted, 0x826)
 		case 9:
 			p.text(title, 0, 0, c.w, c.h, w.heading, fg, 0x824)
-		case idClaude, idCodex, idGrok, idAntigravity:
+		case idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy:
 			// The native checkbox is the original 44×24 switch; labels are not click targets.
-		case idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity:
+		case idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy:
 			bg := visualRGB(w.surface.NRGBAAt((c.x+16)*w.dpi/96, (c.y+16)*w.dpi/96))
 			if w.busy && w.pendingLaunchID == c.id {
 				p.groupOpacity = .65
@@ -605,6 +605,8 @@ func (w *Window) paintControl(c control, dc uintptr) {
 				p.artwork("codex", 4, 4, 24, bg, colors.text, w.highContrast)
 			} else if c.id == idOpenAntigravity {
 				p.artwork("antigravity", 6, 6, 20, bg, colors.text, w.highContrast)
+			} else if c.id == idOpenWorkBuddy {
+				p.artwork("workbuddy", 1, 1, 30, bg, colors.text, w.highContrast)
 			} else {
 				p.artwork("grok", 6, 6, 20, bg, colors.text, true)
 			}
@@ -670,7 +672,7 @@ func (w *Window) paintControl(c control, dc uintptr) {
 		default:
 			p.text(title, 2, 0, c.w-4, c.h, w.bold, fg, 0x25)
 		}
-		cssFocus := c.id == idClaude || c.id == idCodex || c.id == idGrok || c.id == idAntigravity || c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity
+		cssFocus := c.id == idClaude || c.id == idCodex || c.id == idGrok || c.id == idAntigravity || c.id == idWorkBuddy || c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity || c.id == idOpenWorkBuddy
 		if !cssFocus && c.class == "BUTTON" && proc("GetFocus") == c.handle && proc("SendMessageW", w.Handle, 0x129, 0, 0)&1 == 0 {
 			r := rect{int32(p.s(2)), int32(p.s(2)), int32(p.s(c.w - 2)), int32(p.s(c.h - 2))}
 			gdi.NewProc("SetTextColor").Call(p.dc, colorRef(colors.accent))
@@ -726,8 +728,8 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 						track.Size = uint32(unsafe.Sizeof(track))
 						proc("TrackMouseEvent", uintptr(unsafe.Pointer(&track)))
 						proc("RedrawWindow", w.Handle, 0, 0, 0x85)
-						if c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity {
-							proc("InvalidateRect", w.control(map[int]int{idOpenClaude: idClaude, idOpenCodex: idCodex, idOpenGrok: idGrok, idOpenAntigravity: idAntigravity}[c.id]), 0, 0)
+						if c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity || c.id == idOpenWorkBuddy {
+							proc("InvalidateRect", w.control(map[int]int{idOpenClaude: idClaude, idOpenCodex: idCodex, idOpenGrok: idGrok, idOpenAntigravity: idAntigravity, idOpenWorkBuddy: idWorkBuddy}[c.id]), 0, 0)
 						}
 					}
 				case 0x2a3:
@@ -741,8 +743,8 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 					w.staticSurface = nil
 					w.syncAnimation()
 					proc("RedrawWindow", w.Handle, 0, 0, 0x85)
-					if c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity {
-						proc("InvalidateRect", w.control(map[int]int{idOpenClaude: idClaude, idOpenCodex: idCodex, idOpenGrok: idGrok, idOpenAntigravity: idAntigravity}[c.id]), 0, 0)
+					if c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity || c.id == idOpenWorkBuddy {
+						proc("InvalidateRect", w.control(map[int]int{idOpenClaude: idClaude, idOpenCodex: idCodex, idOpenGrok: idGrok, idOpenAntigravity: idAntigravity, idOpenWorkBuddy: idWorkBuddy}[c.id]), 0, 0)
 					}
 				}
 			}

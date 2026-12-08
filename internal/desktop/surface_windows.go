@@ -185,10 +185,10 @@ func (w *Window) rebuildSurface() {
 			disconnectOpacity = .45
 		}
 		visualRoundOpacity(img, scale, w.pressedBounds(idDisconnect), 8, visualColor{0xf85149, .1 * hover}, visualColor{theme.Danger, .3 + .7*hover}, disconnectOpacity)
-		for i, id := range []int{idClaude, idCodex, idGrok, idAntigravity} {
+		for i, id := range []int{idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy} {
 			y := dashboardPanelTop(i, usage) + pageOffset
 			round(visualRect{32, y, 336, 68}, 12, theme.Panel, theme.PanelBorder)
-			openID := []int{idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity}[i]
+			openID := []int{idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy}[i]
 			icon := w.visualBounds(openID)
 			hover := w.hoverAmount(openID)
 			if proc("IsWindowEnabled", w.control(openID)) == 0 {
@@ -208,7 +208,7 @@ func (w *Window) rebuildSurface() {
 				}
 				round(icon, 8, theme.Tile, border)
 			})
-			field := []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled"}[i]
+			field := []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"}[i]
 			on := w.status[field] == true
 			amount := w.toggleAmount(i, on)
 			track := w.visualBounds(id)
@@ -249,7 +249,7 @@ func (w *Window) rebuildSurface() {
 	case "idle", "token":
 		button(idConnect, 10, theme.Button, theme.ButtonBorder)
 		if w.view == "token" {
-			input := visualRect{60, 311 - float64(w.tokenErrorShift), 280, 39}
+			input := visualRect{60, 351 - float64(w.tokenErrorShift), 280, 39}
 			border := theme.CodeBorder
 			if proc("GetFocus") == w.control(idToken) {
 				border = theme.HoverBorder
@@ -263,7 +263,7 @@ func (w *Window) rebuildSurface() {
 			round(input, 10, theme.Code, border)
 			button(idLogin, 10, theme.Button, theme.ButtonBorder)
 			if w.tokenErrorHeight > 0 {
-				top := 411 - float64(w.tokenErrorShift)
+				top := 451 - float64(w.tokenErrorShift)
 				alpha := .08
 				if !w.dark {
 					alpha = .06
@@ -279,7 +279,7 @@ func (w *Window) rebuildSurface() {
 			}
 		}
 	case "device":
-		round(visualRect{32, 230 + pageOffset, 336, 168}, 12, theme.Code, theme.CodeBorder)
+		round(visualRect{32, 270 + pageOffset, 336, 168}, 12, theme.Code, theme.CodeBorder)
 		button(idCopy, 6, theme.Button, theme.CodeBorder)
 		if _, copied := copyButtonFeedback(w.copiedUntil, time.Now()); copied {
 			box := w.visualBounds(idCopy)
@@ -315,13 +315,13 @@ func (w *Window) rebuildSurface() {
 		img = base
 	}
 	if proc("SendMessageW", w.Handle, 0x129, 0, 0)&1 == 0 {
-		for _, id := range []int{idClaude, idCodex, idGrok, idAntigravity, idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity} {
+		for _, id := range []int{idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy, idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy} {
 			if proc("GetFocus") != w.control(id) || proc("IsWindowEnabled", w.control(id)) == 0 {
 				continue
 			}
 			r := w.visualBounds(id)
 			radius := 8.0
-			if id == idClaude || id == idCodex || id == idGrok || id == idAntigravity {
+			if id == idClaude || id == idCodex || id == idGrok || id == idAntigravity || id == idWorkBuddy {
 				radius = 12
 			}
 			outer := visualRect{r.X - 5, r.Y - 5, r.W + 10, r.H + 10}
@@ -400,7 +400,7 @@ func (w *Window) visualMoving() bool {
 func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dashboardColors, usage bool) {
 	pageOffset := float64(w.pageOffset())
 	if w.view == "connected" {
-		for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled"} {
+		for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
 			dot := visualRect{95, dashboardPanelTop(i, usage) + pageOffset + 41, 8, 8}
 			alpha := w.pageOpacity()
 			rgb := theme.DotGray
@@ -417,12 +417,12 @@ func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dash
 		}
 	}
 	if w.view == "device" {
-		spinner := visualRect{32, 425 + pageOffset, 14, 14}
+		spinner := visualRect{32, 465 + pageOffset, 14, 14}
 		angle := math.Mod(w.phase/.7, 1) * 2 * math.Pi
 		visualPaint(img, scale, spinner, func(x, y float64) color.NRGBA {
-			d := math.Hypot(x-39, y-432-pageOffset)
+			d := math.Hypot(x-39, y-472-pageOffset)
 			cover := max(0, min(1, .5-math.Abs(d-6)*scale))
-			theta := math.Atan2(y-432-pageOffset, x-39) - angle
+			theta := math.Atan2(y-472-pageOffset, x-39) - angle
 			for theta < 0 {
 				theta += 2 * math.Pi
 			}
@@ -436,7 +436,7 @@ func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dash
 
 	if !w.highContrast && w.view != "settings" && w.view != "quitting" {
 		host, canvas := dashboardFooter(w.view, usage)
-		on := w.view != "connected" || w.status["codexEnabled"] == true || w.status["claudeEnabled"] == true || w.status["grokEnabled"] == true || w.status["antigravityEnabled"] == true
+		on := w.view != "connected" || w.status["codexEnabled"] == true || w.status["claudeEnabled"] == true || w.status["grokEnabled"] == true || w.status["antigravityEnabled"] == true || w.status["workbuddyEnabled"] == true
 		opacity := .9
 		if !on {
 			opacity = .32
