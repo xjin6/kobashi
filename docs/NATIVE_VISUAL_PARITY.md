@@ -37,6 +37,9 @@ the same 400×438 geometry, five rows, account card, status placement and empty
 bottom margin; the metric is not treated as proof of interaction behavior. The
 400×456 packaging workflow reruns the same 20-pair comparison rather than carrying
 these pre-inset numbers forward as current evidence.
+The 400×456 comparison and the full Cocoa lifecycle suite passed on the macOS 26
+Apple Silicon runner in workflow run 48263666760; this establishes the updated
+geometry/reference check without re-labeling the older 400×438 numeric metrics.
 Windows intentionally no longer participates in the material comparison: its
 production canvas and primary surfaces are fully opaque theme colors with no
 Mica, DWM frame extension, AlphaBlend, radial backdrop or simulated blur.

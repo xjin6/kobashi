@@ -550,6 +550,24 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **验证与打包状态。** Windows 定向 desktop tests/vet 与 diff check 已通过，包含深浅
   两套 exact RGB/alpha=1 回归和 456 高度/DPI 边界。最终全量 race/vet、Mac Cocoa/视觉
   harness、同源码双端包、`dist` 覆盖结果及摘要在本条后续补记；当前不构成 Release。
+- **同源码双端验收与最终候选包。** 候选 runtime commit `d58b15b` 的 GitHub Actions
+  workflow_dispatch run [48263666760](https://github.com/xjin6/kobashi/actions/runs/48263666760)
+  在 Windows 与 macOS 26 runner 上均通过：两端 `go test -race ./...`、`go vet ./...`，
+  Windows v2.4.3 oracle/native package/self-test，以及 macOS 完整 Cocoa lifecycle、400×456
+  reference/native 视觉检查、Apple Silicon package/signature/self-test；tag-only Release job
+  明确 skipped。两份 provenance 含 **171** 个 source entry，逐项零差异，排序 source map
+  SHA-256 为 `2f3533eba463a63190d09ebb9662d476edc70664475ab27dc66bde876cfc2c34`，
+  且均为 `sourceUnchangedDuringBuild=true`、对应 `runtimeSelfTest=true`、arch self-test=true。
+  最终 `dist/Kobashi-macOS.zip` 为 **3,889,853 bytes**，SHA-256
+  `ebd40bfed029ca01165386ceef54d8e6dc9e509e8380df8971e0c604746c0296`，解压 App 为
+  **9,187,051 bytes**、darwin/arm64；`dist/Kobashi.exe` 由同 source map 在 Windows
+  staged builder 生成，为 **9,669,120 bytes**，SHA-256
+  `cdaa7f1de8deb4daaf45a706a3d1db6a971baf0ba337ae7c6330127ff46d2328`；
+  `dist/SHA256SUMS.txt` 为 **162 bytes**，SHA-256
+  `18a05fe0e98dc3d958383059f70f841fdb5b7f12a27d70db99abc842de7f9420`，两项读回均匹配。
+  `dist` 已直接覆盖旧候选且仍严格只有这三个文件，无版本化或 `.old` 备份。该候选没有
+  tag、GitHub Release 或安装动作，`released=false`；本条结果记录是 docs-only，不改变
+  provenance 覆盖的 runtime source snapshot。
 - **TokenX 对齐。** 比较最终合成色而不是把半透明原始 token 直接设为 opaque；紧凑
   五行 panel 的底边应保留约一个 side inset，不恢复 Dither/footer，也不移动行内控件。
 
