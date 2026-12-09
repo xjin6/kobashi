@@ -126,14 +126,11 @@ func TestWindowsLiveHeaderAndNativeStateRepaints(t *testing.T) {
 		w.render()
 		flushNativePaint(w)
 		if proc("IsWindowVisible", w.control(12)) != 0 {
-			t.Fatal("empty header feedback covers route description")
+			t.Fatal("connected status escaped its provider row")
 		}
 		var bounds rect
-		proc("GetWindowRect", w.control(13), uintptr(unsafe.Pointer(&bounds)))
-		header := captureWindowPixels(t, w.control(13), int(bounds.Right-bounds.Left), int(bounds.Bottom-bounds.Top), false)
-		want := captureClient(t, w.control(13), header.Rect.Dx(), header.Rect.Dy())
-		if !bytes.Equal(header.Pix, want.Pix) {
-			t.Fatalf("%s live description differs from its unobscured paint", theme)
+		if w.control(13) != 0 {
+			t.Fatal("compact dashboard restored the removed subtitle")
 		}
 		for _, id := range []int{idTheme, idDisconnect, idClaude} {
 			h := w.control(id)
@@ -206,6 +203,12 @@ func TestWindowsTrayBridgeMenuStates(t *testing.T) {
 				t.Fatal("incorrect checked state", row.title)
 			}
 		}
+		about := menuItemInfo{Mask: 0x40}
+		name := make([]uint16, 32)
+		about.Text, about.Length, about.Size = &name[0], uint32(len(name)), uint32(unsafe.Sizeof(about))
+		if proc("GetMenuItemInfoW", menu, trayAboutID, 0, uintptr(unsafe.Pointer(&about))) == 0 || syscall.UTF16ToString(name) != "About Kobashi" {
+			t.Fatal("tray menu lost the About entry")
+		}
 		proc("DestroyMenu", menu)
 	}
 }
@@ -246,8 +249,8 @@ func TestWindowsAppearanceRespondsBeforePersistenceAndRollsBackFailure(t *testin
 	if w.dark || w.busy || !w.appearancePending {
 		t.Fatal("theme waits for persistence or disables unrelated controls")
 	}
-	if proc("IsWindowVisible", w.control(13)) == 0 || proc("IsWindowVisible", w.control(12)) != 0 {
-		t.Fatal("theme change replaced the description with Working")
+	if w.control(13) != 0 || proc("IsWindowVisible", w.control(12)) != 0 {
+		t.Fatal("theme change restored removed header content")
 	}
 	w.accept(event{path: "refresh", revision: previousRevision, value: map[string]any{"appearance": "dark"}})
 	if w.dark {
@@ -262,6 +265,33 @@ func TestWindowsAppearanceRespondsBeforePersistenceAndRollsBackFailure(t *testin
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("appearance request did not finish")
+	}
+}
+
+func TestWindowsProviderLaunchersFollowTheirBridgeToggles(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	for _, row := range dashboardBridges {
+		w.status[row.supportField] = true
+		w.status[row.field] = false
+	}
+	w.render()
+	for _, row := range dashboardBridges {
+		if proc("IsWindowEnabled", w.control(row.openID)) != 0 {
+			t.Fatalf("%s launcher is clickable while its bridge is off", row.name)
+		}
+	}
+
+	for _, activeRow := range dashboardBridges {
+		w.status[activeRow.field] = true
+		w.render()
+		for _, row := range dashboardBridges {
+			want := row.openID == activeRow.openID
+			got := proc("IsWindowEnabled", w.control(row.openID)) != 0
+			if got != want {
+				t.Fatalf("active=%s launcher=%s enabled=%t want=%t", activeRow.name, row.name, got, want)
+			}
+		}
+		w.status[activeRow.field] = false
 	}
 }
 

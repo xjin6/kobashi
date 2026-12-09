@@ -14,25 +14,24 @@ final class VisualNative: AppDelegate {
         ("andale-mono",NSFont(name:"AndaleMono",size:32) ?? .monospacedSystemFont(ofSize:32,weight:.bold))
     ]
     var testingFonts:Bool {CommandLine.arguments.contains("--fonts")}
-    var testingEditor:Bool {CommandLine.arguments.contains("--label-editor")}
     override func request(_ path: String, body: [String:Any]? = nil, completion: @escaping ([String:Any]?,String?)->Void) {completion(nil,"No network in visual checks")}
     override func refresh() {}
     override func startServer() {fatalError("No bridge in visual checks")}
     override func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        forcedReduceTransparency=true
         guard createWindow() else {exit(1)}
         startupState = .ready
         dither.frozen=true
         window.title="Kobashi Native Visual Test — isolated"
-        if testingEditor {fixtures=[("dark","connected"),("dark","label-editor")]}
-        else if testingFonts {fixtures=fontVariants.map{_ in ("dark","device")}}
+        if testingFonts {fixtures=fontVariants.map{_ in ("dark","device")}}
         else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","all-paused"] {fixtures.append((theme,view))}}}
         nextFixture()
     }
     func nextFixture() {
         guard index<fixtures.count else {NSApp.terminate(nil);return}
         let (theme,view)=fixtures[index]
-        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","all-paused","label-editor"].contains(view) ? "connected":view=="token-error" ? "token":view
+        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","all-paused"].contains(view) ? "connected":view=="token-error" ? "token":view
         status=["connected":true,"username":"example","version":"2.4.3","releaseDate":"2026-11-28","appearance":theme,
                 "claudeEnabled":view != "all-paused","codexEnabled":view != "all-paused","grokEnabled":false,"antigravityEnabled":false,"workbuddyEnabled":view=="workbuddy-hover","desktopLaunchSupported":true,
                 "claudeDesktopLaunchSupported":true,"grokDesktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true,"workbuddyDesktopLaunchSupported":true]
@@ -40,7 +39,8 @@ final class VisualNative: AppDelegate {
         notice=""; tokenInvalid=false; busy=false
         (controls["token"] as? NSTextField)?.stringValue=view=="token-error" ? "example":""
         if view=="token-error" {tokenInvalid=true;notice="That token isn't valid. Check you copied the whole thing."}
-        if view=="connected-launch-error" {notice="Could not open Claude. Click the Claude icon to retry."}
+        providerLaunchStatus.removeAll()
+        if view=="connected-launch-error" {providerLaunchStatus["claude"] = .failed}
         setLabel("code","ABCD-1234")
         if testingFonts {(controls["code"] as? NativeLabel)?.font=fontVariants[index].1}
         verificationURL="https://github.com/login/device"
@@ -48,14 +48,6 @@ final class VisualNative: AppDelegate {
         render()
         (controls["claudeLaunch"] as? NativeButton)?.failed=view=="connected-launch-error"
         window.makeFirstResponder(nil)
-        if view=="label-editor",let subtitle=controls["subtitle"] {
-            window.makeFirstResponder(subtitle)
-            if let field=subtitle as? NSTextField {
-                field.selectText(nil)
-                (field.currentEditor() as? NSTextView)?.setSelectedRange(NSRange(location:0,length:0))
-            }
-            for _ in 0..<3 {render()}
-        }
         for key in ["claudeLaunch","codexLaunch","grokLaunch","antigravityLaunch","workbuddyLaunch"] {
             (controls[key] as? NativeButton)?.setHover((view=="hover" && key=="claudeLaunch") || (view=="workbuddy-hover" && key=="workbuddyLaunch"))
         }
@@ -70,7 +62,7 @@ final class VisualNative: AppDelegate {
             let filename=self.testingFonts ? "native-device-dark-"+self.fontVariants[self.index].0:"native-\(view)-\(theme)"
             try! png.write(to:self.output.appendingPathComponent(filename+".png"))
             let elements=self.controls.map{key,value -> [String:Any] in ["key":key,"x":value.frame.minX,"y":value.frame.minY,"width":value.frame.width,"height":value.frame.height,"hidden":value.isHidden]}
-            let json=try! JSONSerialization.data(withJSONObject:["theme":theme,"view":view,"phase":self.fixedPhase,"elements":elements,"subtitleFieldEditorActive":(self.controls["subtitle"] as? NSTextField)?.currentEditor() != nil],options:[.prettyPrinted,.sortedKeys])
+            let json=try! JSONSerialization.data(withJSONObject:["theme":theme,"view":view,"phase":self.fixedPhase,"elements":elements,"materialActive":self.materialIsActive,"providerPanel":["x":32,"y":165,"width":336,"height":260],"ditherVisible":false],options:[.prettyPrinted,.sortedKeys])
             try! json.write(to:self.output.appendingPathComponent(filename+".json"))
             print(filename);self.index+=1;self.nextFixture()
         }

@@ -37,12 +37,8 @@ func themePalette(dark, high bool) palette {
 		bg, fg, face, accent := system(5), system(8), system(15), system(13)
 		return palette{bg, fg, fg, bg, fg, face, face, bg, accent, accent, fg, bg, accent, system(14), face, bg, fg, fg}
 	}
-	if dark {
-		// Representative composite colours are used only for native EDIT brushes.
-		// Painted surfaces retain their position-dependent blurred background.
-	}
-	c := dashboardTheme(dark)
-	background := visualMix(c.Base, c.Card.RGB, c.Card.A)
+	c := windowsSolidTheme(dark)
+	background := c.Base
 	panel := visualMix(background, c.Panel.RGB, c.Panel.A)
 	return palette{background, c.Foreground, c.Muted, panel, visualMix(panel, c.PanelBorder.RGB, c.PanelBorder.A), visualMix(background, c.Button.RGB, c.Button.A), visualMix(background, c.ButtonHover.RGB, c.ButtonHover.A), visualMix(background, c.Code.RGB, c.Code.A), c.Accent, c.Secondary, c.Danger, c.Toggle, c.On, 0xffffff, visualMix(panel, c.Tile.RGB, c.Tile.A), visualMix(panel, c.Badge.RGB, c.Badge.A), c.Dot, c.DotGray}
 }
@@ -77,10 +73,6 @@ func (w *Window) loadArtwork() error {
 			}
 		}
 	}
-	// Build each immutable CSS backdrop once, before showing the window.
-	// Theme switches then reuse it instead of running the blur on the UI thread.
-	w.backgrounds[0] = dashboardBackground(false)
-	w.backgrounds[1] = dashboardBackground(true)
 	return nil
 }
 
@@ -156,44 +148,41 @@ func (w *Window) layout() {
 		before := [4]int{c.x, c.y, c.w, c.h}
 		switch c.id {
 		case idConnect:
-			c.x, c.y, c.w, c.h = (400-connectWidth)/2, 331, connectWidth, 42
+			c.x, c.y, c.w, c.h = (400-connectWidth)/2, 230, connectWidth, 42
 			if w.view == "token" {
-				c.y = 295 - w.tokenErrorShift
+				c.y = 250 - w.tokenErrorShift
 			}
 		case idToken:
-			c.y = 363 - w.tokenErrorShift
+			c.y = 300 - w.tokenErrorShift
 		case idLogin:
-			c.y = 400 - w.tokenErrorShift
+			c.y = 339 - w.tokenErrorShift
 		case 3:
-			c.x, c.y, c.w, c.h = hintX, 390, hintWidth, hintHeight
+			c.x, c.y, c.w, c.h = hintX, 292, hintWidth, hintHeight
 		case idTokenView:
-			c.x, c.y, c.w, c.h = hintX+hintWidth+space, 390, linkWidth, hintHeight
+			c.x, c.y, c.w, c.h = hintX+hintWidth+space, 292, linkWidth, hintHeight
 		case 7:
-			c.x, c.y, c.w, c.h = 51, 129, min(190, measure("@"+text(w.status["username"]), w.badgeFont)+40), 27
+			c.x, c.y, c.w, c.h = 51, 76, min(190, measure("@"+text(w.status["username"]), w.badgeFont)+40), 27
 		case 8:
-			c.y = 171
+			c.y = 117
 		case 5:
-			c.y = 291
+			c.y = 174
 		case 6:
-			c.y = 346
+			c.y = 229
 		case idBrowser:
-			c.y = 316
+			c.y = 200
 		case idCopy:
 			label, _ := copyButtonFeedback(w.copiedUntil, time.Now())
 			c.w = measure(label, w.tiny) + 42
 			c.x = (400 - c.w) / 2
-			c.y = 394
+			c.y = 277
 		case idDisconnect:
-			c.x, c.y, c.w, c.h = 349-disconnectWidth, 128, disconnectWidth, 29
+			c.x, c.y, c.w, c.h = 349-disconnectWidth, 75, disconnectWidth, 29
 		case idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy:
 			index := map[int]int{idClaude: 0, idCodex: 1, idGrok: 2, idAntigravity: 3, idWorkBuddy: 4}[c.id]
-			c.x, c.y, c.w, c.h = 305, int(dashboardPanelTop(index, usage))+22, 44, 24
+			c.x, c.y, c.w, c.h = 312, int(dashboardPanelTop(index, usage))+14, 44, 24
 		case idOpenClaude, idOpenCodex, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy:
 			index := map[int]int{idOpenClaude: 0, idOpenCodex: 1, idOpenGrok: 2, idOpenAntigravity: 3, idOpenWorkBuddy: 4}[c.id]
-			c.x, c.y, c.w, c.h = 51, int(dashboardPanelTop(index, usage))+18, 32, 32
-		case idProject:
-			host, _ := dashboardFooter(w.view, usage)
-			c.x, c.y, c.w, c.h = 32, int(host.Y+host.H)+16, 336, 16
+			c.x, c.y, c.w, c.h = 45, int(dashboardPanelTop(index, usage))+10, 32, 32
 		case 12:
 			c.x, c.y, c.w, c.h = 32, 384, 336, 48
 			switch w.view {
@@ -210,27 +199,19 @@ func (w *Window) layout() {
 				c.h = max(16, min(50, int(math.Ceil(float64(bounds.Bottom)*96/float64(w.dpi)))))
 				c.y = max(60, 69-(c.h-16)/2)
 			case "settings":
-				c.y, c.h = 320, 36
+				c.y, c.h = 292, 26
 			case "token":
-				c.y, c.h = 451, 62
+				c.y, c.h = 390, 54
 				if w.tokenErrorHeight > 0 {
-					c.x, c.y, c.w, c.h = 92, 461-w.tokenErrorShift, 236, w.tokenErrorHeight-20
+					c.x, c.y, c.w, c.h = 92, 400-w.tokenErrorShift, 236, w.tokenErrorHeight-20
 				}
 			case "device":
-				c.x, c.y, c.w, c.h = 54, 464, 314, 16
+				c.x, c.y, c.w, c.h = 54, 352, 314, 16
+			case "bridge-error":
+				c.x, c.y, c.w, c.h = 32, 160, 336, 90
 			case "quitting":
 				c.y = 200
-			case "starting":
-				c.y, c.h = 350, 36
 			}
-		case 13:
-			// Segoe UI's actual line metrics differ across Windows DPI scales.
-			// Fit both explicit lines instead of clipping to the HTML box height.
-			bounds := rect{Right: int32(c.w * w.dpi / 96)}
-			old, _, _ := gdi.NewProc("SelectObject").Call(dc, w.font)
-			proc("DrawTextW", dc, uintptr(unsafe.Pointer(wide(c.title))), ^uintptr(0), uintptr(unsafe.Pointer(&bounds)), 0xc10)
-			gdi.NewProc("SelectObject").Call(dc, old)
-			c.h = max(34, int(math.Ceil(float64(bounds.Bottom)*96/float64(w.dpi))))
 		}
 		if c.view == "connected" || c.view == "device" || (c.id == 12 && w.view == "device") {
 			c.y += w.pageOffset()
@@ -270,8 +251,34 @@ func blend(a, b uint32, fraction float64) uint32 {
 	return out
 }
 
+func keyboardNavigationMessage(msg uint32, key uintptr) bool {
+	if msg != 0x100 && msg != 0x104 { // WM_KEYDOWN / WM_SYSKEYDOWN
+		return false
+	}
+	switch key {
+	case 0x09, 0x0d, 0x20, 0x25, 0x26, 0x27, 0x28: // Tab, Enter, Space, arrows
+		return true
+	}
+	return false
+}
+
+func keyboardFocusRingVisible(keyboard bool, focused, target uintptr, enabled, cuesHidden bool) bool {
+	return keyboard && enabled && !cuesHidden && focused != 0 && focused == target
+}
+
+func (w *Window) setKeyboardFocus(value bool) {
+	if w.keyboardFocus == value {
+		return
+	}
+	w.keyboardFocus = value
+	w.surface, w.staticSurface = nil, nil
+	if w.Handle != 0 {
+		proc("RedrawWindow", w.Handle, 0, 0, 0x85)
+	}
+}
+
 func (w *Window) syncAnimation() {
-	on := (w.view != "connected" || w.status["codexEnabled"] == true || w.status["claudeEnabled"] == true || w.status["grokEnabled"] == true || w.status["antigravityEnabled"] == true || w.status["workbuddyEnabled"] == true) && !w.highContrast
+	on := w.view == "connected" && (w.status["codexEnabled"] == true || w.status["claudeEnabled"] == true || w.status["grokEnabled"] == true || w.status["antigravityEnabled"] == true || w.status["workbuddyEnabled"] == true) && !w.highContrast
 	if w.view == "device" {
 		on = true
 	}
@@ -471,27 +478,96 @@ func (p painter) artwork(name string, x, y, size int, bg, tint uint32, mask bool
 		uintptr(unsafe.Pointer(&data[0])), uintptr(unsafe.Pointer(&header)), 0, 0xcc0020)
 }
 
+var dashboardBridges = []struct {
+	name, field, supportField string
+	openID                    int
+}{
+	{"Claude", "claudeEnabled", "claudeDesktopLaunchSupported", idOpenClaude},
+	{"Codex", "codexEnabled", "desktopLaunchSupported", idOpenCodex},
+	{"Grok", "grokEnabled", "grokDesktopLaunchSupported", idOpenGrok},
+	{"Antigravity", "antigravityEnabled", "antigravityDesktopLaunchSupported", idOpenAntigravity},
+	{"WorkBuddy", "workbuddyEnabled", "workbuddyDesktopLaunchSupported", idOpenWorkBuddy},
+}
+
+func (w *Window) bridgeLauncherEnabled(id int) bool {
+	if w.status["connected"] != true {
+		return false
+	}
+	for _, row := range dashboardBridges {
+		if row.openID == id {
+			return w.status[row.field] == true && w.status[row.supportField] == true
+		}
+	}
+	return false
+}
+
+func (w *Window) bridgeRowState(index int) (label, kind string) {
+	if index < 0 || index >= len(dashboardBridges) {
+		return "Paused", "paused"
+	}
+	row := dashboardBridges[index]
+	if w.busy && w.pendingLaunchID == row.openID {
+		return "Opening…", "opening"
+	}
+	if w.launchRestartID == row.openID {
+		return "Restart required", "error"
+	}
+	if w.launchErrorID == row.openID {
+		return "Open failed", "error"
+	}
+	if w.status[row.field] == true {
+		return "Active", "active"
+	}
+	return "Paused", "paused"
+}
+
+func bridgeAccessibleLabel(name, status string) string {
+	return name + ", " + strings.TrimSuffix(status, "…")
+}
+
+func (w *Window) syncBridgeAccessibility() {
+	ids := []int{idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy}
+	for i, row := range dashboardBridges {
+		label, _ := w.bridgeRowState(i)
+		id := ids[i]
+		before := make([]uint16, 96)
+		proc("GetWindowTextW", w.control(id), uintptr(unsafe.Pointer(&before[0])), uintptr(len(before)))
+		value := bridgeAccessibleLabel(row.name, label)
+		if syscall.UTF16ToString(before) == value {
+			continue
+		}
+		w.setText(id, value)
+		proc("NotifyWinEvent", 0x800e, w.control(id), ^uintptr(3), 0) // EVENT_OBJECT_VALUECHANGE / OBJID_CLIENT
+	}
+}
+
 func (w *Window) paintWindow(dc uintptr) {
 	var ps paintStruct
 	if dc == 0 {
 		dc = proc("BeginPaint", w.Handle, uintptr(unsafe.Pointer(&ps)))
 		defer proc("EndPaint", w.Handle, uintptr(unsafe.Pointer(&ps)))
 	}
-	w.buffered(dc, 400, dashboardHeight, func(p painter) {
-		p.backdrop(0, 0, 400, dashboardHeight)
+	draw := func(p painter) {
+		p.backgroundSurface(0, 0, 400, dashboardHeight)
 		if w.view == "connected" {
 			p.fade, p.opacity = true, w.pageOpacity()
 			_, _, usage := w.usage()
-			for i, label := range []string{"Claude Bridge", "Codex Bridge", "Grok Bridge", "Antigravity Bridge", "WorkBuddy Bridge"} {
+			for i, row := range dashboardBridges {
 				y := int(dashboardPanelTop(i, usage)) + w.pageOffset()
-				p.text(label, 95, y+18, 180, 15, w.small, w.palette.muted, 0x820)
-				value := "Paused"
-				if w.status[[]string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"}[i]] == true {
-					value = "Active"
+				p.text(row.name, 89, y+8, 180, 15, w.small, w.palette.muted, 0x820)
+				value, kind := w.bridgeRowState(i)
+				colour := w.palette.text
+				if kind == "opening" {
+					colour = w.palette.accent
+				} else if kind == "error" {
+					colour = w.palette.danger
 				}
-				p.text(value, 115, y+37, 140, 16, w.valueFont, w.palette.text, 0x820)
+				p.text(value, 109, y+27, 160, 16, w.valueFont, colour, 0x820)
 			}
 		}
+	}
+	w.buffered(dc, 400, dashboardHeight, func(p painter) {
+		draw(p)
 	})
 }
 
@@ -507,9 +583,9 @@ func (w *Window) buffered(dc uintptr, width, height int, draw func(painter)) {
 }
 
 func (w *Window) paintControl(c control, dc uintptr) {
-	w.buffered(dc, c.w, c.h, func(p painter) {
+	draw := func(p painter) {
 		p.originX, p.originY = c.x, c.y
-		p.backdrop(c.x, c.y, c.w, c.h)
+		p.backgroundSurface(c.x, c.y, c.w, c.h)
 		p.fade = c.view == "connected" || c.view == "device" || (c.id == 12 && w.view == "device")
 		p.opacity = w.pageOpacity()
 		if c.id == idConnect || c.id == idLogin || c.id == idDisconnect {
@@ -538,7 +614,7 @@ func (w *Window) paintControl(c control, dc uintptr) {
 			gdi.NewProc("SelectObject").Call(p.dc, w.heading)
 			gdi.NewProc("GetTextExtentPoint32W").Call(p.dc, uintptr(unsafe.Pointer(wide(title))), uintptr(len(syscall.StringToUTF16(title))-1), uintptr(unsafe.Pointer(&extent)))
 			p.gradientText(title, 34, 2, int(math.Ceil(float64(extent.X)*96/float64(w.dpi))), 24, w.heading)
-		case 3, 4, 10, 11, 12, 13:
+		case 3, 4, 10, 11, 12, 13, idStartingTitle, idStartingDetail:
 			if c.id == 12 && w.view == "token" && w.tokenErrorHeight > 0 {
 				for i, line := range w.tokenErrorLines {
 					p.text(line, 0, i*18, c.w, 18, w.small, colors.danger, 0x824)
@@ -554,6 +630,11 @@ func (w *Window) paintControl(c control, dc uintptr) {
 			}
 			if c.id == 12 && w.view == "starting" {
 				font, flags = w.badgeFont, 0x825
+			}
+			if c.id == idStartingTitle {
+				rgb, font, flags = colors.text, w.font, 0x825
+			} else if c.id == idStartingDetail {
+				font, flags = w.small, 0x825
 			}
 			if c.id == 13 {
 				font = w.font
@@ -673,11 +754,14 @@ func (w *Window) paintControl(c control, dc uintptr) {
 			p.text(title, 2, 0, c.w-4, c.h, w.bold, fg, 0x25)
 		}
 		cssFocus := c.id == idClaude || c.id == idCodex || c.id == idGrok || c.id == idAntigravity || c.id == idWorkBuddy || c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity || c.id == idOpenWorkBuddy
-		if !cssFocus && c.class == "BUTTON" && proc("GetFocus") == c.handle && proc("SendMessageW", w.Handle, 0x129, 0, 0)&1 == 0 {
+		if !cssFocus && c.class == "BUTTON" && keyboardFocusRingVisible(w.keyboardFocus, proc("GetFocus"), c.handle, proc("IsWindowEnabled", c.handle) != 0, proc("SendMessageW", w.Handle, 0x129, 0, 0)&1 != 0) {
 			r := rect{int32(p.s(2)), int32(p.s(2)), int32(p.s(c.w - 2)), int32(p.s(c.h - 2))}
 			gdi.NewProc("SetTextColor").Call(p.dc, colorRef(colors.accent))
 			proc("DrawFocusRect", p.dc, uintptr(unsafe.Pointer(&r)))
 		}
+	}
+	w.buffered(dc, c.w, c.h, func(p painter) {
+		draw(p)
 	})
 }
 
@@ -690,6 +774,11 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			c := &w.controls[i]
 			if c.handle != hwnd {
 				continue
+			}
+			if msg == 0x201 || msg == 0x204 || msg == 0x207 || msg == 0x20b {
+				w.setKeyboardFocus(false)
+			} else if keyboardNavigationMessage(msg, wp) {
+				w.setKeyboardFocus(true)
 			}
 			if c.class != "EDIT" {
 				switch msg {

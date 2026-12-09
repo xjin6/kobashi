@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func grokDesktopSupported() bool { return runtime.GOOS == "darwin" }
+func grokDesktopSupported() bool { return runtime.GOOS == "darwin" || runtime.GOOS == "windows" }
 
 // Usage is an account-scoped server counter. It must never be estimated from
 // requests or token refreshes, and failures retain only this account's value.

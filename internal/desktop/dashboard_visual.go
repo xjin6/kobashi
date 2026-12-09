@@ -55,91 +55,8 @@ func visualOver(dst, src color.NRGBA) color.NRGBA {
 	return color.NRGBA{channel(dst.R, src.R), channel(dst.G, src.G), channel(dst.B, src.B), uint8(math.Round(out * 255))}
 }
 
-func dashboardBackground(dark bool) *image.NRGBA {
-	const width, height = 400, dashboardHeight
-	theme := dashboardTheme(dark)
-	layers := []struct {
-		x, y, stop, alpha float64
-		rgb               uint32
-	}{{.5, .8, .5, .12, 0x8867ff}, {.8, .2, .5, .12, 0x3fb950}, {.2, .5, .6, .15, 0x58a6ff}}
-	if !dark {
-		layers = []struct {
-			x, y, stop, alpha float64
-			rgb               uint32
-		}{{.5, .8, .5, .06, 0x4ade80}, {.8, .2, .5, .08, 0x10b981}, {.2, .5, .6, .1, 0x22c55e}}
-	}
-	raw := make([][3]float64, width*height)
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			rgb := [3]float64{float64(theme.Base >> 16), float64((theme.Base >> 8) & 255), float64(theme.Base & 255)}
-			for _, l := range layers {
-				rx, ry := math.Max(l.x, 1-l.x)*width*math.Sqrt2, math.Max(l.y, 1-l.y)*height*math.Sqrt2
-				d := math.Hypot((float64(x)+.5-l.x*width)/rx, (float64(y)+.5-l.y*height)/ry)
-				alpha := l.alpha * max(0, 1-d/l.stop)
-				for k, shift := range []uint{16, 8, 0} {
-					rgb[k] = rgb[k]*(1-alpha) + float64((l.rgb>>shift)&255)*alpha
-				}
-			}
-			raw[y*width+x] = rgb
-		}
-	}
-	// backdrop-filter: blur(20px), evaluated once per theme at logical pixels.
-	kernel := make([]float64, 121)
-	sum := 0.0
-	for i := range kernel {
-		k := float64(i - 60)
-		kernel[i] = math.Exp(-k * k / (2 * 20 * 20))
-		sum += kernel[i]
-	}
-	for i := range kernel {
-		kernel[i] /= sum
-	}
-	horizontal := make([][3]float64, len(raw))
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			for k, w := range kernel {
-				v := raw[y*width+max(0, min(width-1, x+k-60))]
-				for c := range v {
-					horizontal[y*width+x][c] += v[c] * w
-				}
-			}
-		}
-	}
-	output := image.NewNRGBA(image.Rect(0, 0, width, height))
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			rgb := [3]float64{}
-			for k, w := range kernel {
-				v := horizontal[max(0, min(height-1, y+k-60))*width+x]
-				for c := range v {
-					rgb[c] += v[c] * w
-				}
-			}
-			for c, shift := range []uint{16, 8, 0} {
-				rgb[c] = rgb[c]*(1-theme.Card.A) + float64((theme.Card.RGB>>shift)&255)*theme.Card.A
-			}
-			output.SetNRGBA(x, y, color.NRGBA{uint8(math.Round(rgb[0])), uint8(math.Round(rgb[1])), uint8(math.Round(rgb[2])), 255})
-		}
-	}
-	return output
-}
-
 func dashboardPanelTop(index int, usage bool) float64 {
-	y := 213.0 + 80*float64(index)
-	if usage {
-		y += 5
-	}
-	return y
-}
-func dashboardFooter(view string, usage bool) (host, canvas visualRect) {
-	y, h, pad := 608.0, 82.0, 18.0
-	if view == "connected" {
-		y, h, pad = 601, 84, 20
-		if usage {
-			y += 5
-		}
-	}
-	return visualRect{32, y, 336, h}, visualRect{32, y + pad, 336, 64}
+	return 165 + 52*float64(index)
 }
 func dashboardPulse(seconds float64) float64 {
 	t := math.Mod(seconds, 2)
@@ -169,60 +86,6 @@ func dashboardBezier(t, x1, y1, x2, y2 float64) float64 {
 	}
 	u := (lo + hi) / 2
 	return 3*(1-u)*(1-u)*u*y1 + 3*(1-u)*u*u*y2 + u*u*u
-}
-
-var dashboardBayer = [64]int{0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21}
-
-type dashboardDot struct {
-	X, Y  int
-	RGB   uint32
-	Alpha float64
-}
-
-func dashboardDither(dark, paused bool, seconds float64) []dashboardDot {
-	theme := dashboardTheme(dark)
-	dots := []dashboardDot{}
-	for x := 1; x < 336; x += 4 {
-		u := float64(x) / 336
-		hue := float64(int(u*47)) / 47
-		left, right, k := theme.Muted, theme.Accent, hue*2
-		if hue >= .5 {
-			left, right, k = theme.Accent, theme.Secondary, (hue-.5)*2
-		}
-		rgb := visualMix(left, right, k*k*(3-2*k))
-		crest := 0.0
-		if !paused {
-			head := math.Mod(seconds*.16, 1.9) - .45
-			crest = math.Exp(-math.Pow((u-head)*3.4, 2)) * .55
-		}
-		for y := 1; y < 64; y += 4 {
-			d := (.10+u*.80)*(.35+.65*(float64(y)/64)) + crest
-			if d <= .02 {
-				continue
-			}
-			d = min(1, d)
-			if d > (float64(dashboardBayer[((y/4)&7)*8+((x/4)&7)])+.5)/64 {
-				dots = append(dots, dashboardDot{x, y, rgb, math.Round(float64(int(d*12))/12*1000) / 1000})
-			}
-		}
-	}
-	return dots
-}
-func dashboardFeather(theme dashboardColors, host visualRect, x, y float64) visualColor {
-	u, v := (x-host.X)/host.W, (y-host.Y)/host.H
-	vertical, horizontal := 0.0, 0.0
-	if v < .26 {
-		vertical = 1 - v/.26
-	} else if v > .74 {
-		vertical = (v - .74) / .26
-	}
-	if u < .10 {
-		horizontal = 1 - u/.10
-	} else if u > .94 {
-		horizontal = (u - .94) / .06
-	}
-	a, b := theme.Card.A*max(0, min(1, vertical)), theme.Card.A*max(0, min(1, horizontal))
-	return visualColor{theme.Card.RGB, a + b*(1-a)}
 }
 
 // Antialiased, alpha-composited rounded rectangles and CSS box-shadow masks.

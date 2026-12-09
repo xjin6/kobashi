@@ -4,6 +4,8 @@ package desktop
 
 import "unsafe"
 
+const trayAboutID = 4
+
 var trayBridges = []struct {
 	id                    int
 	title, field, artwork string
@@ -68,6 +70,7 @@ func (w *Window) createTrayMenu() uintptr {
 		proc("AppendMenuW", menu, 1, 3, uintptr(unsafe.Pointer(wide(label))))
 	}
 	proc("AppendMenuW", menu, 0x800, 0, 0)
+	proc("AppendMenuW", menu, 0, trayAboutID, uintptr(unsafe.Pointer(wide("About Kobashi"))))
 	proc("AppendMenuW", menu, 0, 1, uintptr(unsafe.Pointer(wide("Show Kobashi"))))
 	proc("AppendMenuW", menu, 0x800, 0, 0)
 	proc("AppendMenuW", menu, 0, 2, uintptr(unsafe.Pointer(wide("Quit Kobashi"))))
@@ -162,6 +165,8 @@ func (w *Window) activateTrayItem(selected uintptr) {
 		w.Show()
 	case 2:
 		w.quit()
+	case trayAboutID:
+		w.showAbout()
 	case idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy:
 		if w.trayConnected() && !w.busy {
 			w.command(int(selected))

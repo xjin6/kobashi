@@ -11,21 +11,21 @@ class ToggleCheckDelegate: AppDelegate {
     var enabled = ["codexEnabled": true, "claudeEnabled": true, "grokEnabled": true, "antigravityEnabled": true, "workbuddyEnabled": true]
     var step = 0
     let clicks = [
-        ("codex",NSPoint(x:295,y:34),true),
-        ("codex",NSPoint(x:168,y:40),false),
-        ("codex",NSPoint(x:295,y:34),true),
-        ("claude",NSPoint(x:295,y:34),true),
-        ("claude",NSPoint(x:168,y:40),false),
-        ("claude",NSPoint(x:295,y:34),true),
-        ("grok",NSPoint(x:295,y:34),true),
-        ("grok",NSPoint(x:168,y:40),false),
-        ("grok",NSPoint(x:295,y:34),true),
-        ("antigravity",NSPoint(x:295,y:34),true),
-        ("antigravity",NSPoint(x:168,y:40),false),
-        ("antigravity",NSPoint(x:295,y:34),true),
-        ("workbuddy",NSPoint(x:295,y:34),true),
-        ("workbuddy",NSPoint(x:168,y:40),false),
-        ("workbuddy",NSPoint(x:295,y:34),true)
+        ("codex",NSPoint(x:302,y:26),true),
+        ("codex",NSPoint(x:168,y:26),false),
+        ("codex",NSPoint(x:302,y:26),true),
+        ("claude",NSPoint(x:302,y:26),true),
+        ("claude",NSPoint(x:168,y:26),false),
+        ("claude",NSPoint(x:302,y:26),true),
+        ("grok",NSPoint(x:302,y:26),true),
+        ("grok",NSPoint(x:168,y:26),false),
+        ("grok",NSPoint(x:302,y:26),true),
+        ("antigravity",NSPoint(x:302,y:26),true),
+        ("antigravity",NSPoint(x:168,y:26),false),
+        ("antigravity",NSPoint(x:302,y:26),true),
+        ("workbuddy",NSPoint(x:302,y:26),true),
+        ("workbuddy",NSPoint(x:168,y:26),false),
+        ("workbuddy",NSPoint(x:302,y:26),true)
     ]
 
     override func applicationDidFinishLaunching(_ notification: Notification) {
@@ -50,14 +50,14 @@ class ToggleCheckDelegate: AppDelegate {
 
     func clickNext() {
         guard step < clicks.count else {
-            print("PASS: Only the original 44×24 switches toggle; labels and card padding do not")
+            print("PASS: Only the original 44×24 switches toggle; platform labels and row padding do not")
             exit(0)
         }
         let (key,point,shouldToggle)=clicks[step]
-        let button = controls[key] as! NSButton
+        let button = controls[key] as! NativeButton
         let location = button.convert(point, to: nil)
         check(window.contentView?.hitTest(location) === button,
-              "The \(key) switch hit-tests to its bridge card")
+              "The \(key) switch hit-tests to its provider row")
         let count = requests.count
         let timestamp = ProcessInfo.processInfo.systemUptime
         let down = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
@@ -72,7 +72,8 @@ class ToggleCheckDelegate: AppDelegate {
             check(self.requests.count==count+(shouldToggle ? 1:0) && (!shouldToggle || self.requests.last=="/api/toggle-\(key)"),
                   shouldToggle ? "Clicking the \(key) switch sends one request":"Clicking the \(key) label sends no request")
             check(button.state == (self.enabled["\(key)Enabled"] == true ? .on : .off),
-                  "The \(key) card displays the confirmed bridge state")
+                  "The \(key) row displays the confirmed bridge state")
+            check(!button.keyboardFocus,"Mouse activation of the \(key) toggle leaves no keyboard focus ring")
             self.step += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval + 0.02) {
                 self.clickNext()

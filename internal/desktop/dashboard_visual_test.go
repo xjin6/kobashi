@@ -1,62 +1,17 @@
 package desktop
 
 import (
-	"encoding/json"
 	"image"
-	"image/color"
-	_ "image/png"
 	"math"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
-func TestDitherMatchesOriginalJavaScriptCanvas(t *testing.T) {
-	data, err := os.ReadFile("testdata/dither-v243.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixtures []struct {
-		Dark, Paused bool
-		Seconds      float64
-		Dots         []dashboardDot
-	}
-	if err = json.Unmarshal(data, &fixtures); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range fixtures {
-		got := dashboardDither(f.Dark, f.Paused, f.Seconds)
-		if len(got) != len(f.Dots) {
-			t.Fatalf("dot count differs at dark=%t paused=%t t=%v: %d != %d", f.Dark, f.Paused, f.Seconds, len(got), len(f.Dots))
-		}
-		for i, d := range got {
-			want := f.Dots[i]
-			if d.X != want.X || d.Y != want.Y || d.RGB != want.RGB || math.Abs(d.Alpha-want.Alpha) > 1e-9 {
-				t.Fatalf("original canvas mismatch at %d: got %+v want %+v", i, d, want)
-			}
-		}
-	}
-}
-func TestVisualGeometryKeepsOriginalUsageHeightAndFooterFlow(t *testing.T) {
+func TestVisualGeometryUsesCompactConnectedFlow(t *testing.T) {
 	for _, usage := range []bool{true, false} {
-		offset := 0.0
-		if usage {
-			offset = 5
-		}
 		for i := 0; i < 5; i++ {
-			if dashboardPanelTop(i, usage) != 213+80*float64(i)+offset {
+			if dashboardPanelTop(i, usage) != 165+52*float64(i) {
 				t.Fatal("panel flow changed")
 			}
-		}
-		host, canvas := dashboardFooter("connected", usage)
-		if host != (visualRect{32, 601 + offset, 336, 84}) || canvas != (visualRect{32, 621 + offset, 336, 64}) {
-			t.Fatal(host, canvas)
-		}
-	}
-	for _, view := range []string{"idle", "token", "device"} {
-		host, canvas := dashboardFooter(view, false)
-		if host != (visualRect{32, 608, 336, 82}) || canvas != (visualRect{32, 626, 336, 64}) {
-			t.Fatal(view, host, canvas)
 		}
 	}
 }
@@ -70,49 +25,6 @@ func TestNativePulseMatchesCSSKeyframeTiming(t *testing.T) {
 		t.Fatal("hover/toggle/page easing differs from CSS ease")
 	}
 }
-func TestFooterFeatherIsCSSAlphaOverOnWholeHost(t *testing.T) {
-	theme := dashboardTheme(true)
-	host, canvas := dashboardFooter("connected", true)
-	top := dashboardFeather(theme, host, 200, canvas.Y)
-	if math.Abs(top.A-(1-20.0/84/.26)*.85) > .000001 {
-		t.Fatal("feather incorrectly starts at canvas rather than host padding", top)
-	}
-	corner := dashboardFeather(theme, host, 32, host.Y)
-	if math.Abs(corner.A-(.85+.85*(1-.85))) > .000001 {
-		t.Fatal("two edge overlays were multiplied instead of composited", corner)
-	}
-}
-func TestDashboardBackgroundAgainstWebKitBaseline(t *testing.T) {
-	dir := os.Getenv("KOBASHI_UI_REFERENCE_DIR")
-	if dir == "" {
-		t.Skip("set KOBASHI_UI_REFERENCE_DIR for the captured WebKit baseline")
-	}
-	for _, theme := range []string{"dark", "light"} {
-		file, err := os.Open(filepath.Join(dir, "reference-idle-"+theme+".png"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		baseline, _, err := image.Decode(file)
-		file.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		native := dashboardBackground(theme == "dark")
-		factor := baseline.Bounds().Dx() / 400
-		points := [][2]int{{5, 5}, {200, 5}, {394, 5}, {5, 150}, {394, 150}, {5, 400}, {394, 400}, {200, 110}, {200, 180}, {200, 430}, {200, 648}}
-		for _, p := range points {
-			got := native.NRGBAAt(p[0], p[1])
-			want := color.NRGBAModel.Convert(baseline.At(p[0]*factor, p[1]*factor)).(color.NRGBA)
-			for _, pair := range [][2]uint8{{got.R, want.R}, {got.G, want.G}, {got.B, want.B}} {
-				if math.Abs(float64(pair[0])-float64(pair[1])) > 2 {
-					t.Errorf("%s background at %v: native %v WebKit %v", theme, p, got, want)
-					break
-				}
-			}
-		}
-	}
-}
-
 func TestSmallDotShadowUsesFiniteGaussianMask(t *testing.T) {
 	im := image.NewNRGBA(image.Rect(0, 0, 64, 64))
 	visualShadow(im, 1, visualRect{20, 20, 8, 8}, 4, 8, 0, visualColor{0xffffff, 1})

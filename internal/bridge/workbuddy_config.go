@@ -1,9 +1,10 @@
 package bridge
 
 // The additive models.json ownership algorithm is adapted from CC Switch's
-// MIT-licensed workbuddy_config.rs (see THIRD_PARTY_NOTICES.md). WorkBuddy AI
-// uses a different product directory, but accepts the same array/object model
-// shapes and hot-reloads the file.
+// MIT-licensed workbuddy_config.rs (see THIRD_PARTY_NOTICES.md). Current
+// WorkBuddy AI and domestic WorkBuddy releases use independent product
+// directories but accept the same array/object model shapes and hot-reload
+// their respective files.
 
 import (
 	"bytes"
@@ -13,8 +14,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,16 +28,34 @@ type workbuddyDocument struct {
 	models []any
 }
 
-type workbuddyConfigJournal struct {
-	Version int               `json:"version"`
-	Path    string            `json:"path"`
-	Gateway string            `json:"gateway"`
-	KeyHash string            `json:"keyHash,omitempty"`
-	Entries map[string]string `json:"entries"`
-	Routes  map[string]string `json:"routes,omitempty"`
+const (
+	workbuddyInternational = "international"
+	workbuddyDomestic      = "domestic"
+	workbuddyCustom        = "custom"
+)
+
+type workbuddyConfigTarget struct {
+	Name string
+	Path string
 }
 
-func (a *App) workbuddyDataDir() string {
+type workbuddyTargetJournal struct {
+	Path    string            `json:"path"`
+	KeyHash string            `json:"keyHash,omitempty"`
+	Entries map[string]string `json:"entries"`
+}
+
+type workbuddyConfigJournal struct {
+	Version int                               `json:"version"`
+	Path    string                            `json:"path,omitempty"`
+	Gateway string                            `json:"gateway"`
+	KeyHash string                            `json:"keyHash,omitempty"`
+	Entries map[string]string                 `json:"entries,omitempty"`
+	Routes  map[string]string                 `json:"routes,omitempty"`
+	Targets map[string]workbuddyTargetJournal `json:"targets,omitempty"`
+}
+
+func (a *App) explicitWorkBuddyDataDir() string {
 	if a.options.WorkBuddyHome != "" {
 		return a.options.WorkBuddyHome
 	}
@@ -43,10 +64,217 @@ func (a *App) workbuddyDataDir() string {
 			return configured
 		}
 	}
-	// WorkBuddy AI is the verified Responses client on both supported OSes.
-	// The older Tencent WorkBuddy product uses a different directory and a
-	// Chat-only custom-model contract; do not silently target it.
+	return ""
+}
+
+func workbuddyTargetName(path string) string {
+	switch strings.ToLower(filepath.Base(filepath.Dir(path))) {
+	case ".workbuddy-ai":
+		return workbuddyInternational
+	case ".workbuddy":
+		return workbuddyDomestic
+	default:
+		return workbuddyCustom
+	}
+}
+
+func workbuddyPathExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func workbuddyPathKey(path string) string {
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
+	path = filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		path = strings.ToLower(path)
+	}
+	return path
+}
+
+func workbuddySamePath(left, right string) bool {
+	return workbuddyPathKey(left) == workbuddyPathKey(right)
+}
+
+func workbuddySupportedInstall(root, launcher, runtimeName string) bool {
+	record, err := os.ReadFile(filepath.Join(root, "activation.record"))
+	fields := strings.Fields(string(record))
+	return err == nil && len(fields) >= 4 && fields[0] == "WB-ACTIVATION-1" && fields[2] == "healthy" && fields[3] == "5.12.3" &&
+		workbuddyPathExists(filepath.Join(root, launcher)) && workbuddyPathExists(filepath.Join(root, "versions", fields[3], runtimeName))
+}
+
+func workbuddyMacBundleSupported(plist, bundle string) bool {
+	if runtime.GOOS != "darwin" || !workbuddyPathExists(plist) {
+		return false
+	}
+	value := func(key string) string {
+		output, err := exec.Command("/usr/bin/plutil", "-extract", key, "raw", "-o", "-", plist).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(output))
+	}
+	return value("CFBundleIdentifier") == bundle && value("CFBundleShortVersionString") == "5.12.3"
+}
+
+func (a *App) workbuddyHostInstallations() map[string]bool {
+	installed := map[string]bool{}
+	realHome, err := os.UserHomeDir()
+	if err != nil || !workbuddySamePath(realHome, a.options.Home) {
+		return installed
+	}
+	if runtime.GOOS == "windows" {
+		local := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+		roots := map[string][]string{}
+		if local != "" {
+			roots[workbuddyInternational] = append(roots[workbuddyInternational], filepath.Join(local, "Programs", "WorkBuddyAI"), filepath.Join(local, "Programs", "WorkBuddy AI"), filepath.Join(local, "WorkBuddy AI"))
+			roots[workbuddyDomestic] = append(roots[workbuddyDomestic], filepath.Join(local, "Programs", "WorkBuddy"), filepath.Join(local, "WorkBuddy"))
+		}
+		for _, key := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+			if base := strings.TrimSpace(os.Getenv(key)); base != "" {
+				roots[workbuddyInternational] = append(roots[workbuddyInternational], filepath.Join(base, "WorkBuddy AI"))
+				roots[workbuddyDomestic] = append(roots[workbuddyDomestic], filepath.Join(base, "WorkBuddy"))
+			}
+		}
+		for _, root := range roots[workbuddyInternational] {
+			installed[workbuddyInternational] = installed[workbuddyInternational] || workbuddySupportedInstall(root, "WorkBuddyAI.exe", "WorkBuddyAI-app.exe")
+		}
+		for _, root := range roots[workbuddyDomestic] {
+			installed[workbuddyDomestic] = installed[workbuddyDomestic] || workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe")
+		}
+	} else if runtime.GOOS == "darwin" {
+		for _, plist := range []string{"/Applications/WorkBuddy AI.app/Contents/Info.plist", filepath.Join(a.options.Home, "Applications", "WorkBuddy AI.app", "Contents", "Info.plist")} {
+			installed[workbuddyInternational] = installed[workbuddyInternational] || workbuddyMacBundleSupported(plist, "com.workbuddy.workbuddy-ai")
+		}
+		for _, plist := range []string{"/Applications/WorkBuddy.app/Contents/Info.plist", filepath.Join(a.options.Home, "Applications", "WorkBuddy.app", "Contents", "Info.plist")} {
+			installed[workbuddyDomestic] = installed[workbuddyDomestic] || workbuddyMacBundleSupported(plist, "com.tencent.workbuddy.mac")
+		}
+	}
+	return installed
+}
+
+func (a *App) discoveredWorkBuddyTargets() []workbuddyConfigTarget {
+	if configured := a.explicitWorkBuddyDataDir(); configured != "" {
+		return []workbuddyConfigTarget{{Name: workbuddyTargetName(filepath.Join(configured, "models.json")), Path: filepath.Join(configured, "models.json")}}
+	}
+	installed := a.workbuddyHostInstallations()
+	realHome, homeErr := os.UserHomeDir()
+	isolated := homeErr != nil || !workbuddySamePath(realHome, a.options.Home)
+	candidates := []workbuddyConfigTarget{
+		{Name: workbuddyInternational, Path: filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")},
+		{Name: workbuddyDomestic, Path: filepath.Join(a.options.Home, ".workbuddy", "models.json")},
+	}
+	targets := []workbuddyConfigTarget{}
+	for _, target := range candidates {
+		if installed[target.Name] || (isolated && workbuddyPathExists(filepath.Dir(target.Path))) {
+			targets = append(targets, target)
+		}
+	}
+	if len(targets) == 0 && isolated {
+		// Isolated homes have no host installation to inspect. Preserve the
+		// established single-target default for synthetic tests and development.
+		targets = append(targets, candidates[0])
+	}
+	return targets
+}
+
+func (a *App) workbuddyConfigTargets(journal *workbuddyConfigJournal) []workbuddyConfigTarget {
+	targets := a.discoveredWorkBuddyTargets()
+	seen := map[string]bool{}
+	for _, target := range targets {
+		seen[workbuddyPathKey(target.Path)] = true
+	}
+	if journal != nil {
+		if journal.Version < 3 {
+			path := filepath.Clean(journal.Path)
+			key := workbuddyPathKey(path)
+			if path != "." && !seen[key] {
+				targets = append(targets, workbuddyConfigTarget{Name: workbuddyTargetName(path), Path: path})
+				seen[key] = true
+			}
+		} else {
+			for name, state := range journal.Targets {
+				path := filepath.Clean(state.Path)
+				key := workbuddyPathKey(path)
+				if path != "." && !seen[key] {
+					targets = append(targets, workbuddyConfigTarget{Name: name, Path: path})
+					seen[key] = true
+				}
+			}
+		}
+	}
+	return targets
+}
+
+func (a *App) validateWorkBuddyJournalTargets(journal *workbuddyConfigJournal) error {
+	if journal == nil {
+		return nil
+	}
+	allowed := map[string]string{}
+	if configured := a.explicitWorkBuddyDataDir(); configured != "" {
+		path := filepath.Join(configured, "models.json")
+		allowed[workbuddyPathKey(path)] = workbuddyTargetName(path)
+	} else {
+		allowed[workbuddyPathKey(filepath.Join(a.options.Home, ".workbuddy-ai", "models.json"))] = workbuddyInternational
+		allowed[workbuddyPathKey(filepath.Join(a.options.Home, ".workbuddy", "models.json"))] = workbuddyDomestic
+	}
+	if journal.Version < 3 {
+		if allowed[workbuddyPathKey(journal.Path)] == "" {
+			return errors.New("WorkBuddy ownership journal does not match the active configuration")
+		}
+		return nil
+	}
+	for name, target := range journal.Targets {
+		if expected := allowed[workbuddyPathKey(target.Path)]; expected == "" || expected != name {
+			return errors.New("WorkBuddy multi-profile ownership journal does not match the active configuration")
+		}
+	}
+	return nil
+}
+
+func (a *App) workbuddyDataDir() string {
+	if targets := a.discoveredWorkBuddyTargets(); len(targets) > 0 {
+		return filepath.Dir(targets[0].Path)
+	}
 	return filepath.Join(a.options.Home, ".workbuddy-ai")
+}
+
+func validateWorkBuddyTargetPath(path string) error {
+	parent := filepath.Dir(path)
+	if info, err := os.Lstat(parent); err == nil {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("WorkBuddy profile directory is redirected")
+		}
+		// macOS exposes trusted temporary/home ancestors through aliases such as
+		// /var -> /private/var. Resolve the ancestor first, then require only the
+		// profile directory's final component to remain in place. This still
+		// rejects a .workbuddy symlink or Windows junction without rejecting the
+		// platform's canonical ancestor aliases.
+		resolvedAncestor, ancestorErr := filepath.EvalSymlinks(filepath.Dir(parent))
+		resolved, resolveErr := filepath.EvalSymlinks(parent)
+		expected := filepath.Join(resolvedAncestor, filepath.Base(parent))
+		if ancestorErr != nil || resolveErr != nil || !workbuddySamePath(resolved, expected) {
+			return errors.New("WorkBuddy profile directory is redirected")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("WorkBuddy models.json is redirected")
+		}
+		resolvedParent, parentErr := filepath.EvalSymlinks(parent)
+		resolved, resolveErr := filepath.EvalSymlinks(path)
+		expected := filepath.Join(resolvedParent, filepath.Base(path))
+		if parentErr != nil || resolveErr != nil || !workbuddySamePath(resolved, expected) {
+			return errors.New("WorkBuddy models.json is redirected")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (a *App) workbuddyConfigPath() string {
@@ -118,7 +346,36 @@ func readWorkBuddyJournal(path string) (*workbuddyConfigJournal, error) {
 	if err := json.Unmarshal(data, &journal); err != nil {
 		return nil, err
 	}
-	if (journal.Version != 1 && journal.Version != 2) || journal.Path == "" || journal.Gateway == "" || journal.Entries == nil {
+	if journal.Gateway == "" {
+		return nil, errors.New("invalid WorkBuddy ownership journal")
+	}
+	switch journal.Version {
+	case 1, 2:
+		if journal.Path == "" || journal.Entries == nil {
+			return nil, errors.New("invalid WorkBuddy ownership journal")
+		}
+	case 3:
+		if len(journal.Targets) == 0 || journal.Routes == nil {
+			return nil, errors.New("invalid WorkBuddy multi-profile ownership journal")
+		}
+		paths := map[string]bool{}
+		for name, target := range journal.Targets {
+			clean := filepath.Clean(target.Path)
+			key := workbuddyPathKey(clean)
+			if strings.TrimSpace(name) == "" || clean == "." || !strings.EqualFold(filepath.Base(clean), "models.json") || target.Entries == nil || paths[key] {
+				return nil, errors.New("invalid WorkBuddy multi-profile target journal")
+			}
+			paths[key] = true
+			if len(target.Entries) != len(journal.Routes) {
+				return nil, errors.New("incomplete WorkBuddy multi-profile route journal")
+			}
+			for client := range target.Entries {
+				if strings.TrimSpace(journal.Routes[client]) == "" {
+					return nil, errors.New("incomplete WorkBuddy multi-profile route journal")
+				}
+			}
+		}
+	default:
 		return nil, errors.New("invalid WorkBuddy ownership journal")
 	}
 	if journal.Version == 2 {
@@ -140,10 +397,13 @@ func (a *App) workbuddyCatalog(raw []object) ([]workbuddyModel, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := a.validateWorkBuddyJournalTargets(journal); err != nil {
+		return nil, err
+	}
 	if journal == nil || journal.Version < 2 {
 		return models, nil
 	}
-	if journal.Path != a.workbuddyConfigPath() || journal.Gateway != a.workbuddyGatewayURL() {
+	if journal.Gateway != a.workbuddyGatewayURL() {
 		return nil, errors.New("WorkBuddy ownership journal does not match the active configuration")
 	}
 	return assignWorkBuddyClientIDs(models, journal.Routes)
@@ -154,6 +414,47 @@ func restoreWorkBuddyBytes(path string, data []byte) error {
 		return removeOptional(path)
 	}
 	return writeAtomic(path, data)
+}
+
+func marshalWorkBuddyJournal(journal *workbuddyConfigJournal) ([]byte, error) {
+	if journal == nil {
+		return nil, nil
+	}
+	data, err := json.MarshalIndent(journal, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+func publishWorkBuddyTransaction(targets []workbuddyConfigTarget, changed map[string]bool, encoded, before map[string][]byte,
+	journalPath string, journalBefore, journalAfter []byte, publish func(string, []byte) error) error {
+	written := []string{}
+	rollback := func(commitErr error) error {
+		errs := []error{commitErr}
+		for _, path := range written {
+			errs = append(errs, restoreWorkBuddyBytes(path, before[path]))
+		}
+		errs = append(errs, restoreWorkBuddyBytes(journalPath, journalBefore))
+		return errors.Join(errs...)
+	}
+	for _, target := range targets {
+		if !changed[target.Path] {
+			continue
+		}
+		if err := publish(target.Path, encoded[target.Path]); err != nil {
+			return rollback(err)
+		}
+		written = append(written, target.Path)
+	}
+	if journalAfter == nil {
+		if err := removeOptional(journalPath); err != nil {
+			return rollback(err)
+		}
+	} else if err := publish(journalPath, journalAfter); err != nil {
+		return rollback(err)
+	}
+	return nil
 }
 
 func workbuddyLockPath(path string) string {
@@ -197,6 +498,107 @@ func withWorkBuddyLock(ctx context.Context, path string, fn func() error) error 
 		case <-timer.C:
 		}
 	}
+}
+
+func withWorkBuddyLocks(ctx context.Context, targets []workbuddyConfigTarget, fn func() error) error {
+	ordered := make([]workbuddyConfigTarget, 0, len(targets))
+	seen := map[string]bool{}
+	for _, target := range targets {
+		key := workbuddyPathKey(target.Path)
+		if !seen[key] {
+			ordered = append(ordered, target)
+			seen[key] = true
+		}
+	}
+	slices.SortFunc(ordered, func(left, right workbuddyConfigTarget) int {
+		return strings.Compare(workbuddyPathKey(left.Path), workbuddyPathKey(right.Path))
+	})
+	var acquire func(int) error
+	acquire = func(index int) error {
+		if index == len(ordered) {
+			return fn()
+		}
+		return withWorkBuddyLock(ctx, ordered[index].Path, func() error { return acquire(index + 1) })
+	}
+	return acquire(0)
+}
+
+func workbuddyJournalForTarget(journal *workbuddyConfigJournal, target workbuddyConfigTarget) *workbuddyConfigJournal {
+	if journal == nil {
+		return nil
+	}
+	if journal.Version < 3 {
+		if !workbuddySamePath(journal.Path, target.Path) {
+			return nil
+		}
+		return journal
+	}
+	state, ok := journal.Targets[target.Name]
+	if !ok || !workbuddySamePath(state.Path, target.Path) {
+		for _, candidate := range journal.Targets {
+			if workbuddySamePath(candidate.Path, target.Path) {
+				state, ok = candidate, true
+				break
+			}
+		}
+	}
+	if !ok {
+		return nil
+	}
+	return &workbuddyConfigJournal{
+		Version: 2,
+		Path:    state.Path,
+		Gateway: journal.Gateway,
+		KeyHash: state.KeyHash,
+		Entries: state.Entries,
+		Routes:  journal.Routes,
+	}
+}
+
+func cloneWorkBuddyEntries(entries []object) []object {
+	if entries == nil {
+		return nil
+	}
+	cloned := make([]object, len(entries))
+	for index, entry := range entries {
+		cloned[index] = clone(entry)
+	}
+	return cloned
+}
+
+func stabilizeWorkBuddyEntries(entries []object, documents map[string]workbuddyDocument, persistedRoutes map[string]string) ([]object, error) {
+	prepared := cloneWorkBuddyEntries(entries)
+	if prepared == nil {
+		return nil, nil
+	}
+	occupied := map[string]bool{}
+	for _, document := range documents {
+		for _, value := range document.models {
+			if !workbuddyOwned(value) {
+				if id := workbuddyModelID(value); id != "" {
+					occupied[id] = true
+				}
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, entry := range prepared {
+		id := workbuddyModelID(entry)
+		upstream := strings.TrimSpace(str(entry[workbuddyUpstreamField]))
+		if id == "" || upstream == "" || seen[id] {
+			return nil, errors.New("Kobashi generated an invalid WorkBuddy model ID")
+		}
+		if occupied[id] {
+			if persistedRoutes[id] != "" {
+				return nil, fmt.Errorf("WorkBuddy model %q is already owned by the user in another edition", id)
+			}
+			id = workbuddyAliasFallback(id, upstream, occupied)
+			entry["id"], entry["name"] = id, id
+			entry["relatedModels"] = object{"lite": id, "reasoning": id}
+		}
+		seen[id], occupied[id] = true, true
+	}
+	return prepared, nil
 }
 
 func marshalWorkBuddyDocument(document workbuddyDocument) ([]byte, error) {
@@ -332,84 +734,155 @@ func updateWorkBuddyDocument(document workbuddyDocument, entries []object, gatew
 }
 
 func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error {
-	path := a.workbuddyConfigPath()
-	if entries == nil {
-		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			return removeOptional(a.workbuddyJournalPath())
+	journal, err := readWorkBuddyJournal(a.workbuddyJournalPath())
+	if err != nil {
+		return err
+	}
+	if err := a.validateWorkBuddyJournalTargets(journal); err != nil {
+		return err
+	}
+	if journal != nil && journal.Gateway != a.workbuddyGatewayURL() {
+		return errors.New("WorkBuddy ownership journal does not match the active configuration")
+	}
+	targets := a.workbuddyConfigTargets(journal)
+	if len(targets) == 0 {
+		if entries == nil {
+			return nil
+		}
+		return errors.New("no verified WorkBuddy 5.12.3 installation or explicit profile")
+	}
+	targetNames := map[string]string{}
+	for _, target := range targets {
+		if previous := targetNames[target.Name]; previous != "" && !workbuddySamePath(previous, target.Path) {
+			return errors.New("WorkBuddy ownership journal maps one edition to multiple profiles")
+		}
+		targetNames[target.Name] = target.Path
+		if err := validateWorkBuddyTargetPath(target.Path); err != nil {
+			return err
 		}
 	}
-	return withWorkBuddyLock(ctx, path, func() error {
-		data, err := readOptional(path)
+	if entries == nil && journal == nil {
+		anyConfig := false
+		for _, target := range targets {
+			anyConfig = anyConfig || workbuddyPathExists(target.Path)
+		}
+		if !anyConfig {
+			return nil
+		}
+	}
+	return withWorkBuddyLocks(ctx, targets, func() error {
+		for _, target := range targets {
+			if err := validateWorkBuddyTargetPath(target.Path); err != nil {
+				return err
+			}
+		}
+		journalPath := a.workbuddyJournalPath()
+		journalBefore, err := readOptional(journalPath)
 		if err != nil {
 			return err
 		}
-		journalBefore, err := readOptional(a.workbuddyJournalPath())
+		// Re-read after acquiring every target lock so an external journal edit
+		// cannot redirect a transaction that was planned from stale ownership.
+		lockedJournal, err := readWorkBuddyJournal(journalPath)
 		if err != nil {
 			return err
 		}
-		document, err := readWorkBuddyDocument(data)
+		if (journal == nil) != (lockedJournal == nil) || (journal != nil && !bytes.Equal(jsonBytes(journal), jsonBytes(lockedJournal))) {
+			return errors.New("WorkBuddy ownership journal changed during update")
+		}
+
+		before := map[string][]byte{}
+		documents := map[string]workbuddyDocument{}
+		for _, target := range targets {
+			data, readErr := readOptional(target.Path)
+			if readErr != nil {
+				return readErr
+			}
+			document, decodeErr := readWorkBuddyDocument(data)
+			if decodeErr != nil {
+				return decodeErr
+			}
+			before[target.Path], documents[target.Path] = data, document
+		}
+
+		var persistedRoutes map[string]string
+		if journal != nil && journal.Version >= 2 {
+			persistedRoutes = journal.Routes
+		}
+		prepared, err := stabilizeWorkBuddyEntries(entries, documents, persistedRoutes)
 		if err != nil {
 			return err
-		}
-		journal, err := readWorkBuddyJournal(a.workbuddyJournalPath())
-		if err != nil {
-			return err
-		}
-		if journal != nil && (journal.Path != path || journal.Gateway != a.workbuddyGatewayURL()) {
-			return errors.New("WorkBuddy ownership journal does not match the active configuration")
 		}
 		desiredKeyHash := ""
-		if len(entries) > 0 {
-			if key := str(entries[0]["apiKey"]); key != "" {
+		if len(prepared) > 0 {
+			if key := str(prepared[0]["apiKey"]); key != "" {
 				desiredKeyHash = digest(key)
 			}
 		}
-		document, changed, err := updateWorkBuddyDocument(document, entries, a.workbuddyGatewayURL(), journal)
-		if err != nil || !changed {
-			if err == nil && entries == nil {
-				return removeOptional(a.workbuddyJournalPath())
+		encoded := map[string][]byte{}
+		changed := map[string]bool{}
+		for _, target := range targets {
+			document, didChange, updateErr := updateWorkBuddyDocument(
+				documents[target.Path], cloneWorkBuddyEntries(prepared), a.workbuddyGatewayURL(), workbuddyJournalForTarget(journal, target))
+			if updateErr != nil {
+				return updateErr
 			}
-			return err
-		}
-		encoded, err := marshalWorkBuddyDocument(document)
-		if err != nil {
-			return err
-		}
-		if err = writeAtomic(path, encoded); err != nil {
-			return err
-		}
-		var commitErr error
-		if entries == nil {
-			commitErr = removeOptional(a.workbuddyJournalPath())
-		} else {
-			state := workbuddyConfigJournal{Version: 2, Path: path, Gateway: a.workbuddyGatewayURL(), Entries: map[string]string{}, Routes: map[string]string{}}
-			state.KeyHash = desiredKeyHash
-			if state.KeyHash == "" && journal != nil {
-				state.KeyHash = journal.KeyHash
+			documents[target.Path] = document
+			changed[target.Path] = didChange
+			if didChange {
+				encoded[target.Path], err = marshalWorkBuddyDocument(document)
+				if err != nil {
+					return err
+				}
 			}
-			for _, entry := range entries {
+		}
+
+		var nextJournal *workbuddyConfigJournal
+		if prepared != nil {
+			nextJournal = &workbuddyConfigJournal{
+				Version: 3,
+				Gateway: a.workbuddyGatewayURL(),
+				Routes:  map[string]string{},
+				Targets: map[string]workbuddyTargetJournal{},
+			}
+			for _, entry := range prepared {
 				client := workbuddyModelID(entry)
 				upstream := strings.TrimSpace(str(entry[workbuddyUpstreamField]))
 				if client == "" || upstream == "" {
-					commitErr = errors.New("Kobashi generated an incomplete WorkBuddy model route")
-					break
+					return errors.New("Kobashi generated an incomplete WorkBuddy model route")
 				}
-				state.Entries[client] = workbuddyEntryDigest(entry)
-				state.Routes[client] = upstream
+				nextJournal.Routes[client] = upstream
 			}
-			if commitErr == nil {
-				commitErr = writeJSON(a.workbuddyJournalPath(), state)
+			for _, target := range targets {
+				targetState := workbuddyTargetJournal{Path: target.Path, KeyHash: desiredKeyHash, Entries: map[string]string{}}
+				if targetState.KeyHash == "" {
+					if previous := workbuddyJournalForTarget(journal, target); previous != nil {
+						targetState.KeyHash = previous.KeyHash
+					}
+				}
+				for _, value := range documents[target.Path].models {
+					if !workbuddyOwned(value) {
+						continue
+					}
+					model := obj(value)
+					client := workbuddyModelID(model)
+					if nextJournal.Routes[client] == "" {
+						return fmt.Errorf("WorkBuddy target %q contains an unexpected managed model %q", target.Name, client)
+					}
+					targetState.Entries[client] = workbuddyEntryDigest(model)
+				}
+				if len(targetState.Entries) != len(nextJournal.Routes) {
+					return fmt.Errorf("WorkBuddy target %q has an incomplete managed model set", target.Name)
+				}
+				nextJournal.Targets[target.Name] = targetState
 			}
 		}
-		if commitErr == nil {
-			return nil
+
+		journalAfter, err := marshalWorkBuddyJournal(nextJournal)
+		if err != nil {
+			return err
 		}
-		// models.json and its ownership journal form one logical commit. If the
-		// second publication fails, put both exact sources back while still
-		// holding WorkBuddy's compatible sidecar lock.
-		return errors.Join(commitErr,
-			restoreWorkBuddyBytes(path, data),
-			restoreWorkBuddyBytes(a.workbuddyJournalPath(), journalBefore))
+		return publishWorkBuddyTransaction(targets, changed, encoded, before, journalPath, journalBefore, journalAfter, writeAtomic)
 	})
 }
 

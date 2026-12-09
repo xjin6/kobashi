@@ -78,14 +78,14 @@ modules, never a running bridge or a real upstream account.
 | KB-004 | Native account preservation, explicit legacy preference, surgical config restore |
 | KB-005 | Claude protocol routes, model aliases, effort and Desktop managed config |
 | KB-006 | Copilot-hosted WebSearch and result citations |
-| KB-007 | Grok gateway, persisted toggle/revision and isolated profile |
+| KB-007 | Grok gateway, persisted toggle/revision, native macOS profile and identity-verified isolated Windows Grok Build profile |
 | KB-008 | Five desktop launch actions, window reuse and constrained local control |
-| KB-009 | Five cards, 400×736 content, theme, usage, icon hover and footer |
+| KB-009 | Compact five-row panel, 400×456 content, macOS material/Windows solid theme, usage, icon hover and About metadata |
 | KB-010 | Native windows, close/reopen, graceful quit, isolated builds and package checks |
 | KB-011 | Verified exact Fast sibling routes, hidden Fast endpoints and response aliases |
 | KB-012 | Image discovery/gateway, local MCP, cancellation, limits and original bytes |
 | KB-014 | Antigravity Enterprise Gateway, Copilot Gemini models, native login preservation, GenAI/Chat compatibility, hosted Web Search and client tools |
-| KB-015 | WorkBuddy additive custom models, native Responses, personal Remote coexistence and owned config restore |
+| KB-015 | Domestic WorkBuddy plus international WorkBuddy AI additive models, native Responses, personal Remote coexistence and multi-profile owned restore |
 
 ## Validation boundaries
 

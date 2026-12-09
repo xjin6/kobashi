@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -151,8 +152,9 @@ func TestWorkBuddyV1RawIDsMigrateToStableFriendlyRoutes(t *testing.T) {
 		t.Fatalf("allow-list/top-level fields changed: %#v", value)
 	}
 	journal, err := readWorkBuddyJournal(a.workbuddyJournalPath())
-	if err != nil || journal.Version != 2 || journal.Routes[client] != "gpt-6.2-sol" || journal.Entries[client] == "" {
-		t.Fatalf("v2 route journal was not published: %#v, %v", journal, err)
+	target := journal.Targets[workbuddyInternational]
+	if err != nil || journal.Version != 3 || journal.Routes[client] != "gpt-6.2-sol" || target.Entries[client] == "" {
+		t.Fatalf("v3 route journal was not published: %#v, %v", journal, err)
 	}
 
 	// A future upstream display-name change cannot change the persisted client ID.
@@ -164,7 +166,7 @@ func TestWorkBuddyV1RawIDsMigrateToStableFriendlyRoutes(t *testing.T) {
 	}
 	refresh, _ := workbuddyConfigEntries(routes, gateway, "new-plaintext")
 	if err := a.updateWorkBuddyConfig(context.Background(), refresh); err != nil {
-		t.Fatalf("v2 refresh was not idempotent: %v", err)
+		t.Fatalf("v3 refresh was not idempotent: %v", err)
 	}
 	if err := a.restoreWorkBuddy(); err != nil {
 		t.Fatal(err)
@@ -172,6 +174,164 @@ func TestWorkBuddyV1RawIDsMigrateToStableFriendlyRoutes(t *testing.T) {
 	value = obj(readWorkBuddyTestValue(t, path))
 	if len(arr(value["models"])) != 1 || workbuddyModelID(arr(value["models"])[0]) != "personal" || !reflect.DeepEqual(stringsOf(value["availableModels"]), []string{"official"}) {
 		t.Fatalf("friendly route restore touched personal config: %#v", value)
+	}
+}
+
+func TestWorkBuddyBothEditionsReceiveOneStableNativeResponsesOverlay(t *testing.T) {
+	a := testApp(t, nil)
+	international := filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")
+	domestic := filepath.Join(a.options.Home, ".workbuddy", "models.json")
+	if err := writeJSON(international, []any{object{"id": "international-personal", "url": "https://international.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(domestic, object{
+		"models":          []any{object{"id": "domestic-personal", "url": "https://domestic.example"}},
+		"availableModels": []any{"official-domestic", "domestic-personal"},
+		"domesticPolicy":  object{"keep": true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := workbuddyConfigEntries(workbuddyModels([]object{workbuddyTestModel()}), a.workbuddyGatewayURL(), "shared-local-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.updateWorkBuddyConfig(context.Background(), entries); err != nil {
+		t.Fatal(err)
+	}
+
+	intlModels := arr(readWorkBuddyTestValue(t, international))
+	cnDoc := obj(readWorkBuddyTestValue(t, domestic))
+	cnModels := arr(cnDoc["models"])
+	if len(intlModels) != 2 || len(cnModels) != 2 || workbuddyModelID(intlModels[0]) != "international-personal" || workbuddyModelID(cnModels[0]) != "domestic-personal" {
+		t.Fatalf("personal rows changed: international=%#v domestic=%#v", intlModels, cnModels)
+	}
+	intlManaged, cnManaged := obj(intlModels[1]), obj(cnModels[1])
+	if workbuddyModelID(intlManaged) != workbuddyModelID(cnManaged) || intlManaged["api"] != "openai-responses" || cnManaged["api"] != "openai-responses" ||
+		intlManaged[workbuddyUpstreamField] != "gpt-6.2-sol" || cnManaged[workbuddyUpstreamField] != "gpt-6.2-sol" {
+		t.Fatalf("editions did not receive the same native Responses route: international=%#v domestic=%#v", intlManaged, cnManaged)
+	}
+	if !reflect.DeepEqual(stringsOf(cnDoc["availableModels"]), []string{"official-domestic", "domestic-personal", workbuddyModelID(cnManaged)}) || nested(cnDoc, "domesticPolicy", "keep") != true {
+		t.Fatalf("domestic policy was not preserved: %#v", cnDoc)
+	}
+	journal, err := readWorkBuddyJournal(a.workbuddyJournalPath())
+	if err != nil || journal.Version != 3 || len(journal.Targets) != 2 || journal.Targets[workbuddyInternational].Path != international || journal.Targets[workbuddyDomestic].Path != domestic {
+		t.Fatalf("multi-profile journal was not published: %#v, %v", journal, err)
+	}
+	if err := a.restoreWorkBuddy(); err != nil {
+		t.Fatal(err)
+	}
+	intlModels = arr(readWorkBuddyTestValue(t, international))
+	cnDoc = obj(readWorkBuddyTestValue(t, domestic))
+	if len(intlModels) != 1 || workbuddyModelID(intlModels[0]) != "international-personal" || len(arr(cnDoc["models"])) != 1 || workbuddyModelID(arr(cnDoc["models"])[0]) != "domestic-personal" ||
+		!reflect.DeepEqual(stringsOf(cnDoc["availableModels"]), []string{"official-domestic", "domestic-personal"}) {
+		t.Fatalf("multi-profile restore was not surgical: international=%#v domestic=%#v", intlModels, cnDoc)
+	}
+}
+
+func TestWorkBuddyCollisionInOneEditionUsesSameAliasInBoth(t *testing.T) {
+	a := testApp(t, nil)
+	international := filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")
+	domestic := filepath.Join(a.options.Home, ".workbuddy", "models.json")
+	client := "GPT-6.2 Sol · Kobashi"
+	if err := writeJSON(international, []any{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(domestic, []any{object{"id": client, "url": "https://domestic-user.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := workbuddyConfigEntries(workbuddyModels([]object{workbuddyTestModel()}), a.workbuddyGatewayURL(), "key")
+	if err := a.updateWorkBuddyConfig(context.Background(), entries); err != nil {
+		t.Fatal(err)
+	}
+	intlManaged := obj(arr(readWorkBuddyTestValue(t, international))[0])
+	cnManaged := obj(arr(readWorkBuddyTestValue(t, domestic))[1])
+	if workbuddyModelID(intlManaged) == client || workbuddyModelID(intlManaged) != workbuddyModelID(cnManaged) || !strings.HasPrefix(workbuddyModelID(cnManaged), client+" (") {
+		t.Fatalf("cross-profile alias was not stable: international=%#v domestic=%#v", intlManaged, cnManaged)
+	}
+}
+
+func TestWorkBuddyNewEditionCannotRenamePersistedAliasOnCollision(t *testing.T) {
+	a := testApp(t, nil)
+	international := filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")
+	domestic := filepath.Join(a.options.Home, ".workbuddy", "models.json")
+	if err := writeJSON(international, []any{}); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := workbuddyConfigEntries(workbuddyModels([]object{workbuddyTestModel()}), a.workbuddyGatewayURL(), "key")
+	if err := a.updateWorkBuddyConfig(context.Background(), entries); err != nil {
+		t.Fatal(err)
+	}
+	client := workbuddyModelID(entries[0])
+	if err := writeJSON(domestic, []any{object{"id": client, "url": "https://domestic-user.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	intlBefore, _ := os.ReadFile(international)
+	cnBefore, _ := os.ReadFile(domestic)
+	journalBefore, _ := os.ReadFile(a.workbuddyJournalPath())
+	routes, err := a.workbuddyCatalog([]object{workbuddyTestModel()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh, _ := workbuddyConfigEntries(routes, a.workbuddyGatewayURL(), "key")
+	if err := a.updateWorkBuddyConfig(context.Background(), refresh); err == nil {
+		t.Fatal("new-edition collision silently renamed a persisted WorkBuddy alias")
+	}
+	for path, expected := range map[string][]byte{international: intlBefore, domestic: cnBefore, a.workbuddyJournalPath(): journalBefore} {
+		actual, readErr := os.ReadFile(path)
+		if readErr != nil || !bytes.Equal(actual, expected) {
+			t.Fatalf("collision changed %s: %q, %v", path, actual, readErr)
+		}
+	}
+}
+
+func TestWorkBuddyV2JournalMigratesWhileAddingDomesticProfile(t *testing.T) {
+	a := testApp(t, nil)
+	international := filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")
+	domestic := filepath.Join(a.options.Home, ".workbuddy", "models.json")
+	entry := workbuddyTestEntry("gpt-6.2-sol", a.workbuddyGatewayURL(), "key")
+	if err := writeJSON(international, []any{entry}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(domestic, []any{}); err != nil {
+		t.Fatal(err)
+	}
+	v2 := workbuddyConfigJournal{
+		Version: 2, Path: international, Gateway: a.workbuddyGatewayURL(), KeyHash: digest("key"),
+		Entries: map[string]string{"gpt-6.2-sol": workbuddyEntryDigest(entry)}, Routes: map[string]string{"gpt-6.2-sol": "gpt-6.2-sol"},
+	}
+	if err := writeJSON(a.workbuddyJournalPath(), v2); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.updateWorkBuddyConfig(context.Background(), []object{entry}); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := readWorkBuddyJournal(a.workbuddyJournalPath())
+	if err != nil || journal.Version != 3 || len(journal.Targets) != 2 || len(arr(readWorkBuddyTestValue(t, domestic))) != 1 {
+		t.Fatalf("v2 journal/domestic profile did not migrate together: %#v, %v", journal, err)
+	}
+}
+
+func TestWorkBuddyV3JournalRejectsDuplicateTargetPaths(t *testing.T) {
+	a := testApp(t, nil)
+	path := filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")
+	duplicate := path
+	if runtime.GOOS == "windows" {
+		duplicate = strings.ToUpper(path)
+	}
+	journal := workbuddyConfigJournal{
+		Version: 3,
+		Gateway: a.workbuddyGatewayURL(),
+		Routes:  map[string]string{"managed": "upstream"},
+		Targets: map[string]workbuddyTargetJournal{
+			workbuddyInternational: {Path: path, Entries: map[string]string{"managed": "digest"}},
+			workbuddyDomestic:      {Path: duplicate, Entries: map[string]string{"managed": "digest"}},
+		},
+	}
+	if err := writeJSON(a.workbuddyJournalPath(), journal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readWorkBuddyJournal(a.workbuddyJournalPath()); err == nil {
+		t.Fatal("duplicate WorkBuddy journal paths were accepted")
 	}
 }
 
@@ -376,6 +536,139 @@ func TestWorkBuddyConfigAndOwnershipJournalPublishAsOneLogicalCommit(t *testing.
 	}
 	if _, err := os.Stat(a.workbuddyJournalPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial ownership journal remained: %v", err)
+	}
+}
+
+func TestWorkBuddySecondEditionPublicationFailureRollsBackFirstExactly(t *testing.T) {
+	root := t.TempDir()
+	international := filepath.Join(root, ".workbuddy-ai", "models.json")
+	domestic := filepath.Join(root, ".workbuddy", "models.json")
+	journal := filepath.Join(root, ".kobashi", "workbuddy-config-state.json")
+	intlBefore := []byte("[\n  {\"id\":\"international-personal\"}\n]\n")
+	cnBefore := []byte("{\"models\":[{\"id\":\"domestic-personal\"}]}\n")
+	journalBefore := []byte("{\"version\":2}\n")
+	for path, data := range map[string][]byte{international: intlBefore, domestic: cnBefore, journal: journalBefore} {
+		if err := writeAtomic(path, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	targets := []workbuddyConfigTarget{{Name: workbuddyInternational, Path: international}, {Name: workbuddyDomestic, Path: domestic}}
+	changed := map[string]bool{international: true, domestic: true}
+	encoded := map[string][]byte{international: []byte("international-after"), domestic: []byte("domestic-after")}
+	before := map[string][]byte{international: intlBefore, domestic: cnBefore}
+	injected := errors.New("synthetic second-edition publication failure")
+	err := publishWorkBuddyTransaction(targets, changed, encoded, before, journal, journalBefore, []byte("journal-after"), func(path string, data []byte) error {
+		if path == domestic {
+			return injected
+		}
+		return writeAtomic(path, data)
+	})
+	if !errors.Is(err, injected) {
+		t.Fatalf("second-edition failure was not returned: %v", err)
+	}
+	for path, expected := range map[string][]byte{international: intlBefore, domestic: cnBefore, journal: journalBefore} {
+		actual, readErr := os.ReadFile(path)
+		if readErr != nil || !bytes.Equal(actual, expected) {
+			t.Fatalf("transaction did not restore %s exactly: %q, %v", path, actual, readErr)
+		}
+	}
+}
+
+func TestWorkBuddyInstallDetectionRequiresVerified5123Layout(t *testing.T) {
+	root := t.TempDir()
+	launcher := filepath.Join(root, "WorkBuddy.exe")
+	if err := os.WriteFile(launcher, []byte("launcher"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"5.12.2", "5.12.4"} {
+		runtimePath := filepath.Join(root, "versions", version, "WorkBuddy-app.exe")
+		if err := os.MkdirAll(filepath.Dir(runtimePath), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(runtimePath, []byte("runtime"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
+		t.Fatal("an unreviewed WorkBuddy version was accepted")
+	}
+	verified := filepath.Join(root, "versions", "5.12.3", "WorkBuddy-app.exe")
+	if err := os.MkdirAll(filepath.Dir(verified), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verified, []byte("runtime"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "activation.record"), []byte("WB-ACTIVATION-1\n1\nhealthy\n5.12.4\n-\n0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
+		t.Fatal("a retained 5.12.3 directory overrode the active future version")
+	}
+	if err := os.WriteFile(filepath.Join(root, "activation.record"), []byte("WB-ACTIVATION-1\n1\nhealthy\n5.12.3\n-\n0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
+		t.Fatal("the reviewed WorkBuddy 5.12.3 layout was not detected")
+	}
+}
+
+func TestWorkBuddyRejectsRedirectedEditionDirectoryBeforeWritingEitherTarget(t *testing.T) {
+	a := testApp(t, nil)
+	international := filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")
+	outside := t.TempDir()
+	redirect := filepath.Join(a.options.Home, ".workbuddy")
+	if err := writeJSON(international, []any{object{"id": "personal", "url": "https://personal.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(international)
+	linkErr := os.Symlink(outside, redirect)
+	if linkErr != nil && runtime.GOOS == "windows" {
+		output, err := exec.Command("cmd.exe", "/c", "mklink", "/J", redirect, outside).CombinedOutput()
+		if err != nil {
+			t.Skipf("cannot create an isolated Windows junction: %v (%s)", err, output)
+		}
+		linkErr = nil
+	}
+	if linkErr != nil {
+		t.Skipf("cannot create an isolated profile symlink: %v", linkErr)
+	}
+	t.Cleanup(func() { _ = os.Remove(redirect) })
+	entries := []object{workbuddyTestEntry("gpt-6.2-sol", a.workbuddyGatewayURL(), "key")}
+	if err := a.updateWorkBuddyConfig(context.Background(), entries); err == nil || !strings.Contains(err.Error(), "redirected") {
+		t.Fatalf("redirected WorkBuddy profile was accepted: %v", err)
+	}
+	after, readErr := os.ReadFile(international)
+	if readErr != nil || !bytes.Equal(after, before) {
+		t.Fatalf("safe edition changed before redirect rejection: %q, %v", after, readErr)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "models.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("redirect target was written: %v", err)
+	}
+}
+
+func TestWorkBuddyAllowsTrustedAncestorAliasWithoutAllowingProfileRedirect(t *testing.T) {
+	container := t.TempDir()
+	realRoot := t.TempDir()
+	alias := filepath.Join(container, "canonical-home-alias")
+	linkErr := os.Symlink(realRoot, alias)
+	if linkErr != nil && runtime.GOOS == "windows" {
+		output, err := exec.Command("cmd.exe", "/c", "mklink", "/J", alias, realRoot).CombinedOutput()
+		if err != nil {
+			t.Skipf("cannot create an isolated Windows ancestor junction: %v (%s)", err, output)
+		}
+		linkErr = nil
+	}
+	if linkErr != nil {
+		t.Skipf("cannot create an isolated ancestor symlink: %v", linkErr)
+	}
+	t.Cleanup(func() { _ = os.Remove(alias) })
+	path := filepath.Join(alias, ".workbuddy-ai", "models.json")
+	if err := writeJSON(path, []any{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateWorkBuddyTargetPath(path); err != nil {
+		t.Fatalf("trusted ancestor alias was mistaken for a redirected profile: %v", err)
 	}
 }
 

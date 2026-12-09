@@ -1,68 +1,119 @@
 package bridge
 
-// WorkBuddy AI is a standalone Electron desktop on Windows. The script only
-// discovers exact known executable names, focuses an existing top-level window
-// or starts the selected executable; it never stops another instance.
+// The domestic WorkBuddy and international WorkBuddy AI clients are separate
+// Electron products. Discover only their exact launch/runtime identities,
+// prefer the topmost existing window across both editions, and otherwise keep
+// the established international-first launch order. Never stop either client.
 const windowsWorkBuddyOpen = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $local = [Environment]::GetFolderPath('LocalApplicationData')
-$roots = @(
-  (Join-Path $local 'Programs\WorkBuddy AI'),
-  (Join-Path $local 'Programs\WorkBuddyAI'),
-  (Join-Path $local 'WorkBuddy AI')
+$specs = @(
+  [pscustomobject]@{
+    Variant = 'international'
+    Roots = @(
+      (Join-Path $local 'Programs\WorkBuddy AI'),
+      (Join-Path $local 'Programs\WorkBuddyAI'),
+      (Join-Path $local 'WorkBuddy AI')
+    )
+    Launcher = 'WorkBuddyAI.exe'
+    Runtime = 'WorkBuddyAI-app.exe'
+    ProcessNames = @('WorkBuddyAI', 'WorkBuddyAI-app')
+  },
+  [pscustomobject]@{
+    Variant = 'domestic'
+    Roots = @(
+      (Join-Path $local 'Programs\WorkBuddy'),
+      (Join-Path $local 'WorkBuddy')
+    )
+    Launcher = 'WorkBuddy.exe'
+    Runtime = 'WorkBuddy-app.exe'
+    ProcessNames = @('WorkBuddy', 'WorkBuddy-app')
+  }
 )
 foreach ($programs in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
   if ($programs) {
-    $roots += (Join-Path $programs 'WorkBuddy AI')
+    $specs[0].Roots += (Join-Path $programs 'WorkBuddy AI')
+    $specs[1].Roots += (Join-Path $programs 'WorkBuddy')
   }
 }
-$names = @('WorkBuddyAI.exe')
-$paths = @()
-foreach ($root in $roots) {
-  foreach ($name in $names) {
-    $candidate = Join-Path $root $name
-    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $paths += $candidate }
-  }
-  Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
-    Where-Object Name -Match '^app-' | ForEach-Object {
-      foreach ($name in $names) {
-        $candidate = Join-Path $_.FullName $name
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $paths += $candidate }
+$apps = @()
+foreach ($spec in $specs) {
+  foreach ($root in $spec.Roots) {
+    $launcher = Join-Path $root $spec.Launcher
+    if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { continue }
+    $runtimePaths = @($launcher)
+    foreach ($container in @((Join-Path $root 'versions'), $root)) {
+      Get-ChildItem -LiteralPath $container -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $container -ne $root -or $_.Name -Match '^app-' } | ForEach-Object {
+          $runtime = Join-Path $_.FullName $spec.Runtime
+          if (Test-Path -LiteralPath $runtime -PathType Leaf) { $runtimePaths += $runtime }
+        }
+    }
+    if (!($apps.LauncherPath -contains $launcher)) {
+      $apps += [pscustomobject]@{
+        Variant = $spec.Variant
+        LauncherPath = $launcher
+        RuntimePaths = @($runtimePaths | Select-Object -Unique)
+        ProcessNames = $spec.ProcessNames
       }
     }
+    }
 }
-$paths = @($paths | Select-Object -Unique)
-if (!$paths.Count) { 'desktop_not_found'; return }
-function DesktopWindows($candidates) {
-  Get-Process -Name WorkBuddyAI,WorkBuddy,'WorkBuddy-app' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $candidates -contains $_.Path -and $_.MainWindowHandle -ne [IntPtr]::Zero }
-}
-$before = @(DesktopWindows $paths)
-$exe = if ($before.Count) { $before[0].Path } else { $paths[0] }
-if ($before.Count) {
-  Add-Type -TypeDefinition @'
+if (!$apps.Count) { 'desktop_not_found'; return }
+Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class KobashiWorkBuddyActivation {
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr handle);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr handle, int command);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetTopWindow(IntPtr handle);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr handle, uint command);
 }
 '@
-  $window = $before[0].MainWindowHandle
+function DesktopWindows($app) {
+  Get-Process -Name $app.ProcessNames -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $app.RuntimePaths -contains $_.Path -and $_.MainWindowHandle -ne [IntPtr]::Zero }
+}
+function WindowRank([IntPtr]$handle) {
+  $current = [KobashiWorkBuddyActivation]::GetTopWindow([IntPtr]::Zero)
+  for ($rank = 0; $current -ne [IntPtr]::Zero -and $rank -lt 10000; $rank++) {
+    if ($current -eq $handle) { return $rank }
+    $current = [KobashiWorkBuddyActivation]::GetWindow($current, 2)
+  }
+  return 10000
+}
+$running = @()
+foreach ($app in $apps) {
+  foreach ($process in @(DesktopWindows $app)) {
+    $running += [pscustomobject]@{ App = $app; Process = $process; Rank = (WindowRank $process.MainWindowHandle) }
+  }
+}
+if ($running.Count) {
+  $selected = @($running | Sort-Object Rank)[0]
+  $window = $selected.Process.MainWindowHandle
   if ([KobashiWorkBuddyActivation]::IsIconic($window)) {
     [void][KobashiWorkBuddyActivation]::ShowWindowAsync($window, 9)
   }
-  [void][KobashiWorkBuddyActivation]::SetForegroundWindow($window)
+  $requested = [KobashiWorkBuddyActivation]::SetForegroundWindow($window)
+  for ($attempt = 0; $attempt -lt 10; $attempt++) {
+    if ([KobashiWorkBuddyActivation]::GetForegroundWindow() -eq $window) { 'already_running'; return }
+    Start-Sleep -Milliseconds 50
+  }
+  if (!$requested) { 'launch_failed'; return }
+  'launch_failed'
+  return
 } else {
-  Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe)
+  $selected = $apps[0]
+  Start-Process -FilePath $selected.LauncherPath -WorkingDirectory (Split-Path -Parent $selected.LauncherPath)
 }
 $deadline = [DateTime]::UtcNow.AddSeconds(8)
 do {
-  $after = @(DesktopWindows @($exe))
+  $after = @(DesktopWindows $selected)
   if ($after.Count) {
-    if (@($after | Where-Object { $before.Id -contains $_.Id }).Count) { 'already_running' } else { 'opened' }
+    'opened'
     return
   }
   Start-Sleep -Milliseconds 200

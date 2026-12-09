@@ -5,9 +5,13 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 
 final class DeferredStatusDelegate: AppDelegate {
     var pending: (([String:Any]?,String?)->Void)?
+    var launchPending: (([String:Any]?,String?)->Void)?
+    var announcements:[String]=[]
+    override func postProviderAnnouncement(_ message:String,element:NSView) {announcements.append(message)}
     override func request(_ path: String, body: [String:Any]? = nil, completion: @escaping ([String:Any]?,String?)->Void) {
         if path=="/api/status" {pending=completion}
         else if path=="/api/toggle-codex" {completion(["codexEnabled":true],nil)}
+        else if path=="/api/claude/open" {launchPending=completion}
         else if path=="/api/settings" {completion(["startAtLogin":false,"closeToTray":true],nil)}
         else {completion(nil,"Unexpected test request")}
     }
@@ -31,6 +35,32 @@ check(subject.status["codexEnabled"] as? Bool == true && subject.status["claudeE
 check(!subject.refreshing,"Discarded refresh releases the polling guard")
 check(nextThemeMode(currentDark:true,systemDark:false)=="system" && nextThemeMode(currentDark:false,systemDark:true)=="system","Switching back to the system theme restores automatic following")
 check(nextThemeMode(currentDark:true,systemDark:true)=="light" && nextThemeMode(currentDark:false,systemDark:false)=="dark","Switching away from the system theme creates the intended manual choice")
+subject.status=["connected":true,"claudeEnabled":true,"codexEnabled":true,"grokEnabled":true,"antigravityEnabled":true,"workbuddyEnabled":true,
+                "claudeDesktopLaunchSupported":true,"desktopLaunchSupported":true,"grokDesktopLaunchSupported":true,
+                "antigravityDesktopLaunchSupported":true,"workbuddyDesktopLaunchSupported":true]
+subject.currentView="connected";subject.render();subject.openClaude()
+check(subject.providerLaunchStatus["claude"] == .opening && subject.notice.isEmpty &&
+      subject.providerLaunchStatus["codex"] == nil && subject.controls["notice"]?.frame == .zero,
+      "Opening a desktop app replaces only that platform row's Active value")
+check((subject.controls["claude"] as? NativeButton)?.accessibilityValue() as? String == "Opening…" &&
+      (subject.controls["claudeLaunch"] as? NativeButton)?.accessibilityValue() as? String == "Opening…" &&
+      (subject.controls["claudeLaunch"] as? NativeButton)?.accessibilityHelp()?.contains("Opening") == true &&
+      subject.announcements.last == "Claude: Opening…",
+      "VoiceOver receives the row-local Opening status on both switch and launcher")
+subject.launchPending?(nil,"Synthetic launch failure")
+check(subject.providerLaunchStatus["claude"] == .failed && subject.notice.isEmpty &&
+      (subject.controls["claudeLaunch"] as? NativeButton)?.failed == true,
+      "Launch failure stays on the Claude row and launcher instead of a header notice")
+check((subject.controls["claude"] as? NativeButton)?.accessibilityValue() as? String == "Open failed" &&
+      subject.announcements.last == "Claude: Open failed",
+      "VoiceOver announces the row-local launch failure")
+subject.setProviderLaunchStatus("claude",nil)
+subject.openClaude();subject.launchPending?(["state":"already_running"],nil)
+check(subject.providerLaunchStatus["claude"] == nil && subject.notice.isEmpty,
+      "Successful launch restores the row to its confirmed Active state")
+check((subject.controls["claude"] as? NativeButton)?.accessibilityValue() as? String == "Active" &&
+      subject.announcements.last == "Claude: Active",
+      "VoiceOver receives the confirmed Active state after launch")
 subject.currentView="device";subject.notice="";subject.render()
 subject.showCopiedState()
 check(subject.copied && (subject.controls["copy"] as? NSButton)?.title=="Copied!" && subject.notice.isEmpty,"Copy success updates only its button and preserves waiting text")
@@ -47,7 +77,7 @@ if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
     toggle.toggleStart=CACurrentMediaTime()-0.15
     toggle.transitionFrame()
     check((toggle.toggleAmount ?? 0)>0 && (toggle.toggleAmount ?? 1)<1,"Switch knob and color interpolate during the original 0.3 seconds")
-    check(subject.dither.timer==nil,"A switch transition does not wake the paused ambient field")
+    check(subject.dither.timer==nil,"A switch transition does not wake the paused status ticker")
     toggle.toggleStart=CACurrentMediaTime()-0.4
     toggle.transitionFrame()
     check(toggle.toggleAmount==1 && toggle.transitionTimer==nil,"Completed switch transition stops its private timer")

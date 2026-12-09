@@ -56,6 +56,11 @@ const (
 	idOpenWorkBuddy
 )
 
+const (
+	idStartingTitle  = 14
+	idStartingDetail = 15
+)
+
 type point struct{ X, Y int32 }
 type rect struct{ Left, Top, Right, Bottom int32 }
 type message struct {
@@ -120,6 +125,8 @@ type Window struct {
 	usageFrom, usageTarget                                                                     float64
 	usageAt                                                                                    time.Time
 	launchErrorID                                                                              int
+	launchRestartID                                                                            int
+	aboutVersion, aboutReleaseDate                                                             string
 	pendingLaunchID                                                                            int
 	staticSurface                                                                              *image.NRGBA
 	tokenErrorShift, tokenErrorHeight                                                          int
@@ -151,7 +158,6 @@ type Window struct {
 	palette                                                                                    palette
 	artwork                                                                                    map[string]image.Image
 	scaledArtwork                                                                              map[artworkKey]*image.NRGBA
-	backgrounds                                                                                [2]*image.NRGBA
 	smallIcon                                                                                  uintptr
 	taskbar                                                                                    uint32
 	animation                                                                                  bool
@@ -159,11 +165,11 @@ type Window struct {
 	noticeUntil                                                                                time.Time
 	stateRevision                                                                              uint64
 	tokenInvalid                                                                               bool
-	backdrop, surface                                                                          *image.NRGBA
-	backdropDark                                                                               bool
+	surface                                                                                    *image.NRGBA
 	toggleTransitions                                                                          [5]visualTransition
 	lastToggle                                                                                 [5]bool
 	visualInitialized                                                                          bool
+	keyboardFocus                                                                              bool
 	badgeFont, valueFont, footerFont, smallBold, tinyBold                                      uintptr
 }
 
@@ -217,6 +223,15 @@ func (w *Window) setText(id int, text string) {
 		proc("NotifyWinEvent", 2, h, ^uintptr(3), 0)
 	}
 }
+
+func (w *Window) captureAboutMetadata(value map[string]any) {
+	if version := text(value["version"]); version != "" {
+		w.aboutVersion = version
+	}
+	if date := text(value["releaseDate"]); date != "" {
+		w.aboutReleaseDate = date
+	}
+}
 func (w *Window) add(class, title, view string, id, x, y, width, height int, style uintptr) error {
 	h, _, err := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(wide(class))), uintptr(unsafe.Pointer(wide(title))), 0x50000000|style, uintptr(x*w.dpi/96), uintptr(y*w.dpi/96), uintptr(width*w.dpi/96), uintptr(height*w.dpi/96), w.Handle, uintptr(id), 0, 0)
 	if h == 0 {
@@ -241,39 +256,39 @@ func (w *Window) build() error {
 	}{
 		{"STATIC", "Kobashi", "all", 1, 28, 20, 170, 28, 0},
 		{"BUTTON", "Toggle light/dark &mode", "all", idTheme, 336, 19, 32, 32, 0x10000},
-		{"STATIC", "Connect your AI apps through\r\nyour GitHub Copilot subscription", "all", 13, 32, 60, 336, 34, 0},
-		{"BUTTON", "Connect with &GitHub", "sign-in", idConnect, 80, 300, 240, 42, 0x10000 | 1},
-		{"STATIC", "Have an access token?", "idle", 3, 99, 359, 119, 24, 0},
-		{"BUTTON", "Paste it instead", "idle", idTokenView, 218, 355, 91, 24, 0x10000},
-		{"STATIC", "Access token", "token", 4, 60, 293, 280, 12, 0},
-		{"EDIT", "", "token", idToken, 74, 323, 252, 16, 0x10000 | 0x80 | 0x20},
-		{"BUTTON", "Connect", "token", idLogin, 60, 360, 280, 41, 0x10000 | 1},
-		{"STATIC", "Enter this code at GitHub", "device", 5, 53, 251, 294, 15, 1},
-		{"BUTTON", "Open GitHub", "device", idBrowser, 53, 276, 294, 18, 0x10000},
-		{"STATIC", "", "device", 6, 53, 306, 294, 38, 1},
-		{"BUTTON", "&Copy", "device", idCopy, 165, 354, 70, 23, 0x10000},
-		{"STATIC", "", "connected", 7, 51, 129, 175, 27, 0},
-		{"BUTTON", "&Disconnect", "connected", idDisconnect, 252, 128, 97, 29, 0x10000},
-		{"STATIC", "", "connected", 8, 51, 171, 298, 12, 0},
-		{"BUTTON", "C&laude Bridge", "connected", idClaude, 305, 240, 44, 24, 0x10000 | 3},
-		{"BUTTON", "&Codex Bridge", "connected", idCodex, 305, 320, 44, 24, 0x10000 | 3},
-		{"BUTTON", "&Grok Bridge", "connected", idGrok, 305, 400, 44, 24, 0x10000 | 3},
-		{"BUTTON", "Open Claude", "connected", idOpenClaude, 51, 236, 32, 32, 0x10000},
-		{"BUTTON", "Open Codex", "connected", idOpenCodex, 51, 316, 32, 32, 0x10000},
-		{"BUTTON", "Open Grok", "connected", idOpenGrok, 51, 396, 32, 32, 0x10000},
-		{"BUTTON", "Antigravity Bridge", "connected", idAntigravity, 305, 480, 44, 24, 0x10000 | 3},
-		{"BUTTON", "Open Antigravity", "connected", idOpenAntigravity, 51, 476, 32, 32, 0x10000},
-		{"BUTTON", "WorkBuddy Bridge", "connected", idWorkBuddy, 305, 560, 44, 24, 0x10000 | 3},
-		{"BUTTON", "Open WorkBuddy", "connected", idOpenWorkBuddy, 51, 556, 32, 32, 0x10000},
-		{"STATIC", "Settings", "settings", 9, 32, 70, 260, 32, 0},
-		{"BUTTON", "&Start at login", "settings", idStartup, 32, 118, 336, 88, 0x10000 | 3},
-		{"STATIC", "Start Kobashi when you sign in to your computer.", "settings", 10, 48, 156, 268, 34, 0x100},
-		{"BUTTON", "&Close to system tray", "settings", idTray, 32, 218, 336, 88, 0x10000 | 3},
-		{"STATIC", "Keep bridges running when the window is closed.", "settings", 11, 48, 256, 268, 34, 0x100},
+		{"STATIC", "Starting Kobashi…", "starting", idStartingTitle, 32, 215, 336, 20, 1},
+		{"STATIC", "Restoring your saved connection.", "starting", idStartingDetail, 32, 243, 336, 18, 1},
+		{"BUTTON", "Connect with &GitHub", "sign-in", idConnect, 80, 230, 240, 42, 0x10000 | 1},
+		{"STATIC", "Have an access token?", "idle", 3, 99, 292, 119, 24, 0},
+		{"BUTTON", "Paste it instead", "idle", idTokenView, 218, 292, 91, 24, 0x10000},
+		{"STATIC", "Access token", "token", 4, 60, 270, 280, 12, 0},
+		{"EDIT", "", "token", idToken, 74, 300, 252, 16, 0x10000 | 0x80 | 0x20},
+		{"BUTTON", "Connect", "token", idLogin, 60, 339, 280, 41, 0x10000 | 1},
+		{"STATIC", "Enter this code at GitHub", "device", 5, 53, 174, 294, 15, 1},
+		{"BUTTON", "Open GitHub", "device", idBrowser, 53, 200, 294, 18, 0x10000},
+		{"STATIC", "", "device", 6, 53, 229, 294, 38, 1},
+		{"BUTTON", "&Copy", "device", idCopy, 165, 277, 70, 23, 0x10000},
+		{"STATIC", "", "connected", 7, 51, 76, 175, 27, 0},
+		{"BUTTON", "&Disconnect", "connected", idDisconnect, 252, 75, 97, 29, 0x10000},
+		{"STATIC", "", "connected", 8, 51, 117, 298, 12, 0},
+		{"BUTTON", "Claude", "connected", idClaude, 312, 179, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Codex", "connected", idCodex, 312, 231, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Grok", "connected", idGrok, 312, 283, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open Claude", "connected", idOpenClaude, 45, 175, 32, 32, 0x10000},
+		{"BUTTON", "Open Codex", "connected", idOpenCodex, 45, 227, 32, 32, 0x10000},
+		{"BUTTON", "Open Grok", "connected", idOpenGrok, 45, 279, 32, 32, 0x10000},
+		{"BUTTON", "Antigravity", "connected", idAntigravity, 312, 335, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open Antigravity", "connected", idOpenAntigravity, 45, 331, 32, 32, 0x10000},
+		{"BUTTON", "WorkBuddy", "connected", idWorkBuddy, 312, 387, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open WorkBuddy", "connected", idOpenWorkBuddy, 45, 383, 32, 32, 0x10000},
+		{"STATIC", "Settings", "settings", 9, 32, 60, 260, 32, 0},
+		{"BUTTON", "&Start at login", "settings", idStartup, 32, 100, 336, 88, 0x10000 | 3},
+		{"STATIC", "Start Kobashi when you sign in to your computer.", "settings", 10, 48, 138, 268, 34, 0x100},
+		{"BUTTON", "&Close to system tray", "settings", idTray, 32, 200, 336, 88, 0x10000 | 3},
+		{"STATIC", "Keep bridges running when the window is closed.", "settings", 11, 48, 238, 268, 34, 0x100},
 		{"STATIC", "", "all", 12, 32, 373, 336, 42, 0},
-		{"BUTTON", "&Done", "settings", idDone, 32, 372, 336, 38, 0x10000},
-		{"BUTTON", "&Quit Kobashi", "settings", idQuit, 144, 418, 112, 24, 0x10000},
-		{"BUTTON", "Version", "all", idProject, 32, 626, 336, 16, 0x10000},
+		{"BUTTON", "&Done", "settings", idDone, 32, 326, 336, 38, 0x10000},
+		{"BUTTON", "&Quit Kobashi", "settings", idQuit, 144, 372, 112, 24, 0x10000},
 	}
 	for _, item := range items {
 		if err := w.add(item.class, item.title, item.view, item.id, item.x, item.y, item.width, item.height, item.style); err != nil {
@@ -314,7 +329,7 @@ func (w *Window) fonts() {
 			f = w.codeFont
 		} else if c.id == idToken {
 			f = w.inputFont
-		} else if c.id == 3 || c.id == 5 || c.id == 10 || c.id == 11 || c.id == 12 {
+		} else if c.id == 3 || c.id == 5 || c.id == 10 || c.id == 11 || c.id == 12 || c.id == idStartingDetail {
 			f = w.small
 		}
 		proc("SendMessageW", c.handle, 0x30, f, 1)
@@ -406,6 +421,7 @@ func (w *Window) post(path string, value map[string]any) {
 	w.noticeUntil = time.Time{}
 	if name := launchName(path); name != "" {
 		w.launchErrorID = 0
+		w.launchRestartID = 0
 		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[path]
 		w.notice = "Opening " + name + "…"
 	}
@@ -476,16 +492,10 @@ func (w *Window) render() {
 		if c.id == 4 {
 			show = false
 		}
-		if c.id == idProject && text(w.status["version"]) == "" {
-			show = false
-		}
-		if c.id == 13 {
-			show = w.view != "settings" && (w.view != "connected" || (w.notice == "" && text(w.status["error"]) == ""))
-		}
 		if c.id == 12 {
 			// An empty STATIC still paints its background. On the connected
-			// page it occupies the same header slot as the route description.
-			show = w.notice != "" || text(w.status["error"]) != "" || w.view == "starting" || w.view == "settings" || w.view == "device"
+			// page status belongs to the affected provider row, never a header.
+			show = w.view != "connected" && w.view != "starting" && (w.notice != "" || text(w.status["error"]) != "" || w.view == "bridge-error" || w.view == "settings" || w.view == "device")
 		}
 		visible := uintptr(0)
 		if show {
@@ -505,12 +515,8 @@ func (w *Window) render() {
 			if c.id == idLogin && w.tokenValue() == "" {
 				enabled = 0
 			}
-			for _, launch := range []struct {
-				id    int
-				field string
-				grok  bool
-			}{{idOpenCodex, "desktopLaunchSupported", false}, {idOpenClaude, "claudeDesktopLaunchSupported", false}, {idOpenGrok, "grokDesktopLaunchSupported", true}, {idOpenAntigravity, "antigravityDesktopLaunchSupported", false}, {idOpenWorkBuddy, "workbuddyDesktopLaunchSupported", false}} {
-				if c.id == launch.id && (w.status["connected"] != true || w.status[launch.field] != true || (launch.grok && w.status["grokEnabled"] != true) || (c.id == idOpenAntigravity && w.status["antigravityEnabled"] != true) || (c.id == idOpenWorkBuddy && w.status["workbuddyEnabled"] != true)) {
+			for _, launch := range dashboardBridges {
+				if c.id == launch.openID && !w.bridgeLauncherEnabled(c.id) {
 					enabled = 0
 				}
 			}
@@ -533,6 +539,7 @@ func (w *Window) render() {
 	check(idGrok, w.status["grokEnabled"])
 	check(idAntigravity, w.status["antigravityEnabled"])
 	check(idWorkBuddy, w.status["workbuddyEnabled"])
+	w.syncBridgeAccessibility()
 	check(idStartup, w.settings["startAtLogin"])
 	check(idTray, w.settings["closeToTray"])
 	w.setText(6, w.code)
@@ -566,11 +573,6 @@ func (w *Window) render() {
 		notice = "Waiting for authorization..."
 	}
 	w.setText(12, notice)
-	footer := "xjin6 · v" + text(w.status["version"])
-	if date := text(w.status["releaseDate"]); date != "" {
-		footer += " · " + date
-	}
-	w.setText(idProject, footer)
 	w.applyTheme()
 	w.syncAnimation()
 	proc("RedrawWindow", w.Handle, 0, 0, 0x85)
@@ -596,6 +598,7 @@ func (w *Window) accept(e event) {
 		}
 		if e.value != nil {
 			w.status = e.value
+			w.captureAboutMetadata(e.value)
 			w.view = dashboardViewForStatus(w.view, w.status)
 		}
 		if e.settings != nil {
@@ -682,6 +685,7 @@ func (w *Window) accept(e event) {
 		w.notice = "Settings saved."
 	case "/api/disconnect":
 		w.launchErrorID = 0
+		w.launchRestartID = 0
 		w.view = "idle"
 		w.focus = w.control(idConnect)
 		if text(e.value["next"]) == "token" {
@@ -707,6 +711,8 @@ func (w *Window) accept(e event) {
 	}
 	if e.value["restartRequired"] == true {
 		w.notice = launchMessages["antigravity_restart_required"]
+		w.launchErrorID = 0
+		w.launchRestartID = idOpenAntigravity
 		w.noticeUntil = time.Now().Add(10 * time.Second)
 	}
 	w.render()
@@ -772,15 +778,25 @@ func (w *Window) command(id int) {
 	case idWorkBuddy:
 		w.post("/api/toggle-workbuddy", map[string]any{})
 	case idOpenClaude:
-		w.post("/api/claude/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenClaude) {
+			w.post("/api/claude/open", map[string]any{})
+		}
 	case idOpenCodex:
-		w.post("/api/codex/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenCodex) {
+			w.post("/api/codex/open", map[string]any{})
+		}
 	case idOpenGrok:
-		w.post("/api/grok/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenGrok) {
+			w.post("/api/grok/open", map[string]any{})
+		}
 	case idOpenAntigravity:
-		w.post("/api/antigravity/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenAntigravity) {
+			w.post("/api/antigravity/open", map[string]any{})
+		}
 	case idOpenWorkBuddy:
-		w.post("/api/workbuddy/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenWorkBuddy) {
+			w.post("/api/workbuddy/open", map[string]any{})
+		}
 	case idDisconnect:
 		w.post("/api/disconnect", map[string]any{})
 	case idSettings:
@@ -1012,17 +1028,14 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 					proc("RedrawWindow", hwnd, 0, 0, 0x85)
 				} else {
 					_, _, usage := w.usage()
-					host, _ := dashboardFooter(w.view, usage)
-					region := rect{int32(host.X * float64(w.dpi) / 96), int32(host.Y * float64(w.dpi) / 96), int32((host.X + host.W) * float64(w.dpi) / 96), int32((host.Y + host.H) * float64(w.dpi) / 96)}
-					proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&region)), 0)
 					if w.view == "connected" {
-						for i := 0; i < 4; i++ {
+						for i := 0; i < len(dashboardBridges); i++ {
 							y := int(dashboardPanelTop(i, usage))
-							r := rect{int32(82 * w.dpi / 96), int32((y + 28) * w.dpi / 96), int32(116 * w.dpi / 96), int32((y + 62) * w.dpi / 96)}
+							r := rect{int32(80 * w.dpi / 96), int32((y + 22) * w.dpi / 96), int32(115 * w.dpi / 96), int32((y + 45) * w.dpi / 96)}
 							proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
 						}
 					} else if w.view == "device" {
-						r := rect{int32(32 * w.dpi / 96), int32(464 * w.dpi / 96), int32(47 * w.dpi / 96), int32(481 * w.dpi / 96)}
+						r := rect{int32(32 * w.dpi / 96), int32(354 * w.dpi / 96), int32(47 * w.dpi / 96), int32(371 * w.dpi / 96)}
 						proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
 					}
 				}
@@ -1032,6 +1045,7 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		if w.view != "quitting" {
 			if !w.noticeUntil.IsZero() && time.Now().After(w.noticeUntil) {
 				w.launchErrorID = 0
+				w.launchRestartID = 0
 				w.notice = ""
 				w.noticeUntil = time.Time{}
 				w.render()
@@ -1116,7 +1130,7 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 			return w.brush
 		}
-	case 0x1a:
+	case 0x1a, 0x31a: // WM_SETTINGCHANGE / WM_THEMECHANGED
 		w.applyTheme()
 		w.syncAnimation()
 	case 0x06, 0x18, 0x05:
@@ -1150,6 +1164,9 @@ func Run(app *bridge.App, hidden bool) error {
 		proc("SetProcessDPIAware")
 	}
 	w := &Window{app: app, view: "starting", dpi: 96, events: make(chan event, 32), status: map[string]any{}, settings: map[string]any{"startAtLogin": false, "closeToTray": true}, client: &http.Client{Transport: &http.Transport{Proxy: nil}}}
+	if status, statusErr := w.request("/api/status", nil); statusErr == nil {
+		w.captureAboutMetadata(status)
+	}
 	if err := w.loadArtwork(); err != nil {
 		return err
 	}
@@ -1203,6 +1220,9 @@ func Run(app *bridge.App, hidden bool) error {
 		if msg.Message == 0x100 && msg.WParam == 0x1b && (w.view == "settings" || w.view == "token" || w.view == "device") {
 			w.command(idDone)
 			continue
+		}
+		if keyboardNavigationMessage(msg.Message, msg.WParam) {
+			w.setKeyboardFocus(true)
 		}
 		if msg.Message == 0x100 && msg.WParam == 0xd {
 			focus := proc("GetFocus")

@@ -31,18 +31,19 @@ subject.setUpMainMenu()
 let aboutItem = NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "About Kobashi")
 check(aboutItem?.target === subject && aboutItem?.action == #selector(AppDelegate.showAbout),
       "The About menu opens the version-aware standard panel")
-let sampleBundle = ["KobashiVersion": "3.0.0-beta.3", "CFBundleShortVersionString": "3.0.0", "CFBundleVersion": "3.0.0"]
+let sampleBundle = ["KobashiVersion":"3.0.0-beta.3","CFBundleShortVersionString":"3.0.0","CFBundleVersion":"3.0.0","KobashiBuildDate":"2026-12-09"]
 let startingAbout = subject.aboutPanelOptions(bundleInfo: sampleBundle)
 check(startingAbout[.applicationVersion] as? String == "3.0.0-beta.3" &&
-      startingAbout[.version] as? String == "" && startingAbout[.credits] == nil,
-      "About shows the full release version once before the core connects")
+      startingAbout[.version] as? String == "" &&
+      (startingAbout[.credits] as? NSAttributedString)?.string == "xjin6 · 2026-12-09",
+      "About shows the full release version and developer outside the main window")
 subject.status["version"] = "3.0.0-beta.3"
-check(subject.aboutPanelOptions(bundleInfo: sampleBundle)[.credits] == nil,
+check((subject.aboutPanelOptions(bundleInfo: sampleBundle)[.credits] as? NSAttributedString)?.string == "xjin6 · 2026-12-09",
       "About omits a duplicate matching core version")
 subject.status["version"] = "2.4.3"
 let mismatchAbout = subject.aboutPanelOptions(bundleInfo: sampleBundle)
 check(mismatchAbout[.applicationVersion] as? String == "3.0.0-beta.3" &&
-      (mismatchAbout[.credits] as? NSAttributedString)?.string == "Core 2.4.3",
+      (mismatchAbout[.credits] as? NSAttributedString)?.string == "xjin6 · 2026-12-09 · Core 2.4.3",
       "About identifies a different running core separately")
 subject.status.removeValue(forKey: "version")
 let service = Process()
@@ -59,13 +60,26 @@ defer {
 }
 subject.setUpStatusItem()
 check(subject.createWindow(), "The native window loads its existing brand artwork")
+check(subject.materialView.material == .underWindowBackground &&
+      subject.materialView.blendingMode == .behindWindow,
+      "The native window uses a behind-window under-background material")
+subject.forcedReduceTransparency=false;subject.forcedIncreaseContrast=false;subject.syncMaterial()
+check(subject.materialIsActive && !subject.materialView.isHidden && !subject.window.isOpaque,
+      "The restrained material keeps only the window background translucent")
+subject.forcedReduceTransparency=true;subject.syncMaterial()
+check(!subject.materialIsActive && subject.materialView.isHidden && subject.window.isOpaque,
+      "Reduce Transparency restores the fully opaque fallback")
+subject.forcedReduceTransparency=false;subject.forcedIncreaseContrast=true;subject.syncMaterial()
+check(!subject.materialIsActive && subject.materialView.isHidden && subject.window.isOpaque,
+      "Increase Contrast also restores the fully opaque fallback")
+subject.forcedIncreaseContrast=false;subject.syncMaterial()
 check(subject.currentView=="starting" && subject.controls["connect"]?.isHidden==true && subject.notice.isEmpty,
       "The first frame is neutral loading, never a guessed signed-out screen")
 subject.startupState = .ready
 subject.currentView="idle"
 subject.render()
-check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 736),
-      "The compact window has a fixed 400 by 736 content area")
+check(subject.window.contentView?.bounds.size == NSSize(width:400,height:456),
+      "The compact window has a fixed 400 by 456 content area")
 check(!subject.window.styleMask.contains(.resizable), "The window cannot be resized")
 check(subject.statusItem?.button?.title.isEmpty == true &&
       subject.statusItem?.button?.image?.isTemplate == true,
@@ -74,6 +88,11 @@ check(subject.statusItem?.button?.accessibilityLabel() == "Kobashi",
       "The Kobashi status item keeps its accessible name")
 subject.status = ["connected":true,"claudeEnabled":true,"codexEnabled":false,"grokEnabled":true,"antigravityEnabled":false,"workbuddyEnabled":true]
 subject.render()
+check((subject.controls["claude"] as? NativeButton)?.accessibilityValue() as? String == "Active" &&
+      (subject.controls["codex"] as? NativeButton)?.accessibilityValue() as? String == "Paused" &&
+      (subject.controls["claudeLaunch"] as? NativeButton)?.accessibilityHelp()?.contains("Active") == true &&
+      (subject.controls["codexLaunch"] as? NativeButton)?.accessibilityHelp()?.contains("Paused") == true,
+      "Provider switches and launchers expose accurate Active and Paused values")
 check(subject.statusBridgeItems.values.allSatisfy {!$0.isHidden && $0.isEnabled} &&
       subject.statusBridgeItems["claudeEnabled"]?.title == "Claude" &&
       subject.statusBridgeItems["codexEnabled"]?.title == "Codex" &&
@@ -152,7 +171,7 @@ subject.backendExited = false
 subject.window.performClose(nil)
 check(!subject.window.isVisible, "The red close action hides the window")
 check(application.activationPolicy() == .regular, "Closing preserves the Dock entry")
-check(subject.dither.timer == nil, "Closing suspends the footer animation")
+check(subject.dither.timer == nil, "Closing suspends the status animation ticker")
 check(!subject.applicationShouldTerminateAfterLastWindowClosed(application),
       "Closing the last window does not terminate the application")
 
@@ -197,10 +216,8 @@ check(subject.controls["startup"] is NSButton &&
 check((subject.controls["startup"] as? NSButton)?.accessibilityRole() == .checkBox,
       "Custom styling preserves native checkbox accessibility")
 check(subject.controls["settings"] == nil, "Migration does not silently expose additional startup settings")
-check(subject.controls["subtitle"] is NativeLabel, "The current routing description is preserved")
-check(subject.controls["subtitle"]?.acceptsFirstResponder == false &&
-      subject.controls["subtitle"]?.accessibilityRole() == .staticText,
-      "Static labels cannot install a second AppKit field-editor drawing path")
+check(subject.controls["subtitle"] == nil,
+      "The compact main window no longer reserves a global routing subtitle")
 check(NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil) != nil,
       "The standard Settings gear is available")
 for (key, title, action) in [
@@ -214,17 +231,28 @@ for (key, title, action) in [
           (subject.controls[key] as? NSButton)?.accessibilityRole() == .button,
           "The \(key) status retains its native accessible name and action")
 }
-check(subject.controls["claude"]?.frame == NSRect(x:32,y:213,width:336,height:68) &&
-      subject.controls["codex"]?.frame == NSRect(x:32,y:293,width:336,height:68) &&
-      subject.controls["grok"]?.frame == NSRect(x:32,y:373,width:336,height:68) &&
-      subject.controls["antigravity"]?.frame == NSRect(x:32,y:453,width:336,height:68) &&
-      subject.controls["workbuddy"]?.frame == NSRect(x:32,y:533,width:336,height:68),
-      "The fifth bridge preserves the existing card layout and order")
-check(subject.controls["startup"]?.frame == NSRect(x: 32, y: 118, width: 336, height: 88) &&
-      subject.controls["tray"]?.frame == NSRect(x: 32, y: 218, width: 336, height: 88),
+check(subject.controls["claude"]?.frame == NSRect(x:32,y:165,width:336,height:52) &&
+      subject.controls["codex"]?.frame == NSRect(x:32,y:217,width:336,height:52) &&
+      subject.controls["grok"]?.frame == NSRect(x:32,y:269,width:336,height:52) &&
+      subject.controls["antigravity"]?.frame == NSRect(x:32,y:321,width:336,height:52) &&
+      subject.controls["workbuddy"]?.frame == NSRect(x:32,y:373,width:336,height:52),
+      "Five platforms occupy one continuous panel of 52-point rows")
+check(subject.controls["workbuddy"]?.frame.maxY == 425 &&
+      (subject.window.contentView?.bounds.height ?? 0)-425 == 31,
+      "The five-row panel keeps the intended 31-point bottom breathing room")
+for name in ["claude","codex","grok","antigravity","workbuddy"] {
+    let title=(subject.controls[name] as? NSButton)?.title ?? ""
+    check(!title.contains("Bridge") && (subject.controls[name] as? NSButton)?.accessibilityLabel()==title,
+          "The \(name) row exposes only its platform name")
+}
+check(subject.controls["account"]?.frame == NSRect(x:78,y:81.5,width:140,height:16) &&
+      subject.controls["disconnect"]?.frame == NSRect(x:252.375,y:75,width:96.625,height:29),
+      "The account card remains 336 by 93 directly below the title")
+check(subject.controls["startup"]?.frame == NSRect(x:32,y:100,width:336,height:88) &&
+      subject.controls["tray"]?.frame == NSRect(x:32,y:200,width:336,height:88),
       "Settings uses consistently padded cards")
-check(subject.controls["done"]?.frame == NSRect(x: 32, y: 372, width: 336, height: 38) &&
-      subject.controls["quit"]?.frame == NSRect(x: 144, y: 418, width: 112, height: 24),
+check(subject.controls["done"]?.frame == NSRect(x:32,y:326,width:336,height:38) &&
+      subject.controls["quit"]?.frame == NSRect(x:144,y:372,width:112,height:24),
       "Quit is a centered text action beneath the full-width Done button")
 check((subject.controls["done"] as? NSButton)?.title == "Done" &&
       (subject.controls["done"] as? NSButton)?.action == #selector(AppDelegate.done),
@@ -260,15 +288,14 @@ check(subject.controls["usageLabel"]?.isHidden == true && subject.controls["usag
 for appearance in ["light", "dark"] {
     subject.status["appearance"] = appearance
     subject.render()
-    check(subject.window.contentView?.bounds.size == NSSize(width: 400, height: 736),
+    check(subject.window.contentView?.bounds.size == NSSize(width:400,height:456),
           "The \(appearance) appearance keeps the original fixed dimensions")
 }
 subject.status["username"] = "xjin6"
 subject.status["version"] = "2.1.6"
 subject.render()
-check((subject.controls["project"] as? NSButton)?.title == "xjin6 · v2.1.6" &&
-      (subject.controls["project"] as? NSButton)?.accessibilityRole() == .button,
-      "The footer preserves project attribution and version")
+check(subject.controls["project"] == nil,
+      "Project attribution, version and release date no longer occupy the main window")
 check((subject.controls["account"] as? NativeLabel)?.stringValue == "@xjin6",
       "Removing author attribution preserves the signed-in username")
 
@@ -335,26 +362,44 @@ for name in ["claude", "codex", "grok", "antigravity", "workbuddy"] {
     check(subject.requests == ["/api/\(name)/open"], "\(name) icon sends only a launch request")
     check((subject.controls[name] as! NSButton).state == before, "Launching \(name) does not toggle its bridge")
 }
+for name in ["claude", "codex", "grok", "antigravity", "workbuddy"] {
+    subject.status[name + "Enabled"] = false
+    subject.render()
+    check((subject.controls[name + "Launch"] as? NSButton)?.isEnabled == false,
+          "\(name) launch waits for its matching bridge")
+    subject.status[name + "Enabled"] = true
+}
+subject.render()
 subject.status["grokEnabled"] = false
-subject.render()
-check((subject.controls["grokLaunch"] as? NSButton)?.isEnabled == false, "Grok launch waits for its bridge")
-subject.status["workbuddyEnabled"] = false
-subject.render()
-check((subject.controls["workbuddyLaunch"] as? NSButton)?.isEnabled == false, "WorkBuddy launch waits for its bridge")
 subject.toggleGrok()
 check(subject.status["grokEnabled"] as? Bool == true && subject.status["codexEnabled"] as? Bool == true && subject.status["claudeEnabled"] as? Bool == true, "One toggle response preserves the other bridge states")
 for field in ["claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"] { subject.status[field] = false }
 subject.render()
-check(subject.dither.timer == nil && !subject.dither.active, "All paused bridges freeze and dim the footer")
+check(subject.dither.timer == nil && !subject.dither.active, "All paused platforms stop the status animation ticker")
 check(abs(cssPulse(1.25)-0.5645808)<0.00001,"Pulse uses the CSS ease-in-out curve, not a cosine approximation")
 subject.status["usage"]=["creditsUsed":1200.5,"entitlement":1000000]
 subject.render()
-check(subject.controls["claude"]?.frame.minY==218 && subject.controls["grok"]?.frame.minY==378 && subject.controls["workbuddy"]?.frame.minY==538,"Usage expands the account to 93 points and shifts every card by five")
-check(subject.dither.frame==NSRect(x:32,y:606,width:336,height:84) && subject.dither.padding==20,"Connected dither follows the five-card footer and keeps the original host padding")
+check(subject.controls["claude"]?.frame.minY==165 && subject.controls["grok"]?.frame.minY==269 && subject.controls["workbuddy"]?.frame.minY==373,
+      "Usage stays inside the fixed 93-point account card without moving platform rows")
+check(subject.dither.frame == .zero,
+      "The animation ticker paints no dither, feather or bottom rule")
 subject.currentView="token";subject.tokenInvalid=true;subject.notice="That token isn't valid. Check you copied the whole thing."
 subject.render()
 check(subject.tokenErrorHeight==56 && subject.tokenShift==33,"The original token error panel recenters the whole form")
-check(subject.controls["connect"]?.frame.minY==262 && subject.controls["login"]?.frame.minY==367,"Token error preserves the five-card form geometry")
+check(subject.controls["connect"]?.frame.minY==217 && subject.controls["login"]?.frame.minY==306,
+      "Token error keeps the shortened form fully inside the 456-point window")
+check(disconnectBorderAlpha(0)==0.24 && disconnectBorderAlpha(1)==0.60 && disconnectFillAlpha(1)==0.055,
+      "Disconnect keeps a restrained default and hover border while retaining danger colour")
+subject.currentView="connected";subject.render()
+for key in ["claude","claudeLaunch","disconnect"] {
+    guard let button=subject.controls[key] as? NativeButton else {check(false,"\(key) supports focus checks");continue}
+    button.isEnabled=true;button.keyboardFocus=true;button.prepareForPointerActivation()
+    check(subject.controls.values.compactMap{$0 as? NativeButton}.allSatisfy{!$0.keyboardFocus},
+          "Mouse activation of \(key) clears every keyboard-only focus ring")
+    _=subject.window.makeFirstResponder(button);button.prepareForKeyboardActivation()
+    check(subject.window.firstResponder === button && button.keyboardFocus,
+          "Keyboard navigation still shows the focus ring on \(key)")
+}
 subject.tokenInvalid=false;subject.notice=""
 
 if let directory = ProcessInfo.processInfo.environment["KOBASHI_UI_SNAPSHOT_DIR"] {

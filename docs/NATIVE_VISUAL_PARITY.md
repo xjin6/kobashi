@@ -4,15 +4,16 @@ The v2.4.3 `assets/ui.html` is the visual specification. Native beta.1 preserved
 the screens and actions but approximated several dimensions, colors and effects;
 it did not establish visual equivalence. Beta.2 corrects those differences.
 
-For the 3.1.1 WorkBuddy composition, the native screen grows to five bridge
-cards and a 400×736 viewport. The retained HTML remains unchanged as the style
-baseline; `visual-reference.swift` composes the fourth and fifth cards from its existing card
-markup, adds the shared Antigravity and WorkBuddy artwork, and expands the viewport. The native
-renderers retain 68-point cards and 12-point gaps, with centered sign-in/device
-content and the footer shifted for the additional height. Historical beta.2
-image-error measurements below describe the former 400×576 composition, not the
-new five-card screen. This Mac comparison is rerun after each visual change;
-the latest WorkBuddy result is recorded below.
+For the unreleased 3.1.2 compact composition, the native screen uses a 400×456
+viewport. The retained HTML remains the historical style baseline;
+`visual-reference.swift` composes Antigravity and WorkBuddy, then applies the
+reviewed compact geometry: a fixed 336×93 account card, one continuous five-row
+platform panel with 52-point rows and 31 points of bottom breathing room. The former
+Dither Crossing and both of its feather layers are absent. The main-window
+subtitle and metadata footer are absent; version, date and developer metadata live
+in About. Historical beta.2 and 3.1.1 image-error measurements below describe the
+former 400×576 and 400×736 compositions, not the current compact screen. This Mac
+comparison is rerun after each visual change.
 
 The 2026-12-09 WorkBuddy follow-up pins LobeHub 2.13.0's full-canvas green
 `dark/workbuddy-color.png` as bundled `assets/workbuddy.png` inside the 32×32
@@ -25,6 +26,20 @@ deriving a menu mask from the color icon. On the updated 20-pair run, connected
 dark/light MAE was **0.519 / 0.676** of 255 and the dedicated WorkBuddy-hover
 pair was **0.516 / 0.679**; every pair remained above **98.26%** of pixels within
 8 levels. These numbers describe raster similarity only, not functional correctness.
+
+The previous no-Dither 400×438 compact 20-pair run produced connected dark/light MAE of
+**3.108 / 3.944** and **95.89% / 94.74%** of pixels within 8 levels. Both screenshot
+renderers deliberately force the solid accessibility fallback so their backdrop
+is deterministic; the real Cocoa material and its Reduce Transparency fallback
+are covered by the lifecycle harness instead. The remaining raster difference is
+native font/control/background compositing versus WebKit. Manual review confirmed
+the same 400×438 geometry, five rows, account card, status placement and empty
+bottom margin; the metric is not treated as proof of interaction behavior. The
+400×456 packaging workflow reruns the same 20-pair comparison rather than carrying
+these pre-inset numbers forward as current evidence.
+Windows intentionally no longer participates in the material comparison: its
+production canvas and primary surfaces are fully opaque theme colors with no
+Mica, DWM frame extension, AlphaBlend, radial backdrop or simulated blur.
 
 ## Reproducible evidence
 
@@ -40,7 +55,7 @@ Cocoa renderer exercises the production views with a synthetic delegate. Neither
 starts the bridge, reads credentials, or changes client settings. WebKit, Node and
 Pillow are development tools here and are not packaged in the native app.
 
-Use the same 400×736 viewport, 800×1472 raster, synthetic account/usage/bridge
+Use the same 400×456 viewport, 800×912 raster, synthetic account/usage/bridge
 state, build label, theme and animation time for each pair. PNG ICC profiles must
 be converted to sRGB before comparison: AppKit can capture in the monitor's color
 space while WebKit captures sRGB. Comparing the encoded RGB samples without that
@@ -64,22 +79,23 @@ and lifecycle harnesses also passed separately from the screenshot comparison.
 
 | Area | Retained specification |
 | --- | --- |
-| Background | Three radial color layers, 20 px backdrop blur, then the theme's translucent card color |
-| Header | 28×28 original vector mark, 20 px bold gradient title, subtitle at y=60, theme button at y=19 |
-| Account card | y=113; height 93 with quota, 88 without quota; independent badge and disconnect border colors |
-| Bridge cards | 68 high, 12 gap; a 5 px flow adjustment when quota is present |
+| Background | macOS retains the reviewed radial/material composition; Windows uses one opaque theme canvas and opaque primary surfaces, without blur or glass simulation |
+| Header | 28×28 original vector mark, 20 px bold gradient title and theme button at y=19; no main-window subtitle |
+| Account card | y=60; fixed 336×93 with independent badge and disconnect border colors |
+| Platform list | One continuous panel at y=165; five 52-point rows, weak theme-aware dividers and no scrollbar |
 | Launcher | Original 32×32 tile, independent launch action, blue hover glow and theme-specific border |
 | Switch | Original 44×24 target; 18 px knob, 0.3 s motion/color transition and active glow |
-| Status | Separate active/paused colors, active glow and 2 s CSS ease-in-out pulse |
+| Status | Active/Paused plus launcher Opening/Open failed/Restart required in the affected row; active glow and pulse |
 | Quota | Bold used value, normal total, gradient fill and original tiny-value rule |
-| Footer | 10 px right-aligned text at 0.65 opacity, including the build date |
-| Dither | Original 4 px grid, 8×8 Bayer threshold, 48 hues, 13 alpha steps and two composited edge fades |
+| Metadata | Removed from the main window; semantic version, date, developer and optional Core difference are in About |
+| Bottom | No Dither, feather or footer; the platform panel ends at y=425 with 31 points of clear shell below, matching the 32-point side inset optically |
+| Material | macOS uses the under-window visual effect with 86–94% tints and an accessibility solid fallback; Windows deliberately has no material/transparency path |
 | Theme icons | Exact sun/moon SVG paths extracted from the HTML, rendered as shared alpha assets |
 | Dock icon | 804×1024 source fitted to 518×660, original optical offset and white rounded backing |
 
-Animations must stop when hidden or when motion is reduced. All-paused stops and
-dims the dither; any switch transition already in progress can finish before its
-timer stops. Press scaling applies to the original `.btn` controls, not to every
+Animations must stop when hidden or when motion is reduced. All-paused stops the
+status pulse ticker; any switch transition already in progress can finish before
+its timer stops. Press scaling applies to the original `.btn` controls, not to every
 native button. Keyboard focus remains visible, while mouse activation does not
 add an unrelated persistent focus outline.
 

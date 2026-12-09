@@ -10,7 +10,7 @@ rule files. Other documents may explain architecture, specifications and
 validation history, but must link here for working conventions.
 
 Kobashi is a native local bridge that proxies inference for Codex, Claude Desktop,
-Grok, Antigravity and WorkBuddy AI. The shared core is Go; macOS uses Cocoa/Swift and Windows uses Win32/Go.
+Grok, Antigravity, WorkBuddy and WorkBuddy AI. The shared core is Go; macOS uses Cocoa/Swift and Windows uses Win32/Go.
 Native packages contain no Node.js runtime, browser engine or HTML interface.
 JavaScript files retained under `legacy/` are development references for the v2.4.3 migration
 baseline. Use the current [feature ledger](docs/FEATURE_UPDATES.md) and that retained
@@ -97,7 +97,7 @@ finished Windows artifact, and relaunches. Do not perform that restart for them.
 - `18923` — Claude gateway (`~/.claude/settings.json`, Claude Desktop managed config)
 - `18924` — Grok gateway (managed profile, local gateway key)
 - `18925` — Antigravity Enterprise Gateway (Chat Completions and GenAI, local key)
-- `18926` — WorkBuddy AI Responses gateway (local key)
+- `18926` — WorkBuddy / WorkBuddy AI Responses gateway (local key)
 - `18922` — authenticated native window control API
 
 Client configuration is written at startup and restored on exit. A busy port is
@@ -132,6 +132,18 @@ separate mechanism). `App.initialize()` migrates the legacy
 `~/.codex/ccb-session.json`; do not put Kobashi state back in the client directory.
 Preserve persisted Grok toggle/revision and gateway key paths across upgrades.
 
+Grok desktop identity differs by platform. macOS uses the native Grok app and
+its managed `GROK_APP_HOME` / `GROK_HOME`. The Windows product named Grok Build
+is an Anysphere-signed Cursor shell whose executable and AppUserModel identity
+remain Cursor. Treat it as Grok Build only when the executable metadata,
+Authenticode signer and bundled `product.json` branding all match the reviewed
+identity. Launch it with a Kobashi-owned `--user-data-dir`, extensions directory,
+HOME/USERPROFILE and `CURSOR_PRIVATE_INFERENCE_CONFIG`; pass the loopback key via
+the declared `env_key`, never a literal TOML secret. Never attach the managed
+configuration to, reuse, foreground or modify a personal Cursor/Grok Build
+profile. The two desktop contracts may use different native configuration
+shapes while publishing the same account-visible xAI models and gateway behavior.
+
 Antigravity owns its Google login/keychain and personal conversations. The default
 Antigravity profile must remain untouched. Kobashi writes `gateway` and `models`
 only inside `~/.kobashi/antigravity-profile` and launches a distinct Electron
@@ -162,16 +174,28 @@ source link in the final answer.
 Keep real-account acceptance separate from automated tests and within the
 user-authorized request budget.
 
-WorkBuddy AI owns its personal login, official models, conversations, workspaces,
-plugins, MCP configuration, Remote Host state and Electron data. Kobashi must not
-read, copy, replace or delete those stores. The WorkBuddy bridge is an additive
-custom-model overlay in the existing personal profile: it writes only owned model
-entries to `models.json` (normally `~/.workbuddy-ai/models.json`) and uses the
-client's native `openai-responses` contract so instructions, input, tool calls and
-results, images, encrypted reasoning and SSE events remain on WorkBuddy's harness.
-Do not create a second profile or replace WorkBuddy's official endpoint/authentication.
-Only a random loopback gateway key belongs in WorkBuddy configuration; GitHub and
-Copilot credentials remain in Kobashi.
+WorkBuddy and WorkBuddy AI own their personal logins, official models,
+conversations, workspaces, plugins, MCP configuration, Remote Host state and
+Electron data. Kobashi must not read, copy, replace or delete those stores. They
+are separate products and profiles: the domestic client normally uses
+`~/.workbuddy/models.json`; the international client normally uses
+`~/.workbuddy-ai/models.json`. One Kobashi WorkBuddy toggle manages an additive
+custom-model overlay in every installed or already-created supported profile,
+without merging the profiles or adding another product row. Write only owned
+model entries and use each 5.12.3 client's native `openai-responses` contract so
+instructions, input, tool calls and results, images, encrypted reasoning and SSE
+events remain on that client's harness. Do not create a second Electron profile
+or replace either product's official endpoint/authentication. Only a random
+loopback gateway key belongs in WorkBuddy configuration; GitHub and Copilot
+credentials remain in Kobashi.
+Automatic dual-edition discovery requires the exact reviewed 5.12.3 healthy
+active-version record plus runtime on Windows (and exact bundle/version on macOS);
+a leftover runtime/profile directory
+alone does not opt an unknown client version into writes. An explicit config-dir
+override is a deliberate single-target opt-in. Profiles already present in an
+ownership journal remain eligible for surgical refresh/restore so upgrades or
+uninstalls do not orphan owned rows, but that does not expand the verified client
+contract.
 
 Keep the WorkBuddy-facing wire native Responses even when a permitted Google
 Gemini/Neon model is Chat-only upstream. The internal Responses↔Chat façade must
@@ -195,14 +219,15 @@ messages. The WorkBuddy color launcher occupies `(1,1,30,30)` inside the existin
 visible on Cocoa and Win32; the menu continues to use the separate template asset.
 WorkBuddy renders custom labels as `name:id` and has no supported hide-ID field.
 Owned entries therefore use the same stable friendly string for both client `id`
-and `name`; the real Copilot ID lives in Kobashi's semantic model field and v2
+and `name`; the real Copilot ID lives in Kobashi's semantic model field and the
 ownership journal route map. Keep the display alias colon-free, deterministic and
 collision-safe, keep `relatedModels` on that alias, and map to the real ID only at
 the gateway boundary. Responses/Chat response model fields must be mapped back to
 the exact client ID used by the request. Continue accepting the prior raw IDs for
 old conversations, while keeping reasoning envelopes/signature history bound to
-the real upstream ID. A v1→v2 migration must inherit WorkBuddy's encrypted key,
-update only managed non-empty allow-list IDs and preserve external edits.
+the real upstream ID. A v1/v2→v3 migration must inherit each profile's encrypted
+key, keep one stable route map across both editions, update only managed non-empty
+allow-list IDs and preserve external edits.
 
 Coordinate `models.json` updates with WorkBuddy's
 `.models.json.workbuddy.lock`, retain array/object shape, unrelated models and
@@ -214,9 +239,17 @@ an external-edit conflict. On conflict, preserve the entry and ownership journal
 instead of overwriting or deleting it. Enterprise custom-model policy remains a
 WorkBuddy entitlement and must not be bypassed. The model file is hot-loaded;
 Kobashi never stops or restarts WorkBuddy to apply it.
-The verified client is the international WorkBuddy AI Responses product. Do not
-silently target the older Tencent WorkBuddy `~/.workbuddy` Chat-only profile;
-its reasoning/signature behavior is a separate compatibility scope.
+When both editions are updated, acquire their locks in a deterministic order and
+treat both model files plus the v3 journal as one logical transaction. A later
+target or journal failure must restore the exact bytes written earlier in that
+transaction. The verified domestic and international contracts are 5.12.3;
+future or older variants that do not satisfy the same native Responses contract
+remain a separate compatibility scope and must fail closed rather than silently
+falling back to a bare Chat overlay.
+Default and explicit target directories plus `models.json` must not be symlinks,
+junctions or other redirected paths. Validate with `Lstat` and resolved-path
+comparison before locking and again while locked; a journal's lexical path match
+alone is not ownership evidence.
 
 ## Build and validation
 
@@ -242,6 +275,9 @@ and `SHA256SUMS.txt` go in `dist`; provenance goes in ignored `output`. Keep com
 output, `.app` bundles and intermediate binaries outside the synced checkout.
 `KOBASHI_BUILD_TMPDIR` may select another local scratch directory outside OneDrive
 and the checkout.
+Every packaging run replaces the three canonical files already in `dist`; do not
+retain versioned installers, `.old` files or prior-package backups there. Atomic
+publication may use temporary backups in staging, but remove them after success.
 
 macOS uses `ditto`, followed by extraction, verification of every executable's
 mode (755), Apple Silicon architecture, full bundle signature and a no-side-effect

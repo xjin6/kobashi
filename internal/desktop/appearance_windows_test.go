@@ -98,8 +98,8 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	if err := w.build(); err != nil {
 		t.Fatal(err)
 	}
-	if w.control(13) == 0 || w.control(idSettings) != 0 {
-		t.Fatal("route description or current header controls changed")
+	if w.control(13) != 0 || w.control(idProject) != 0 || w.control(idSettings) != 0 {
+		t.Fatal("compact header restored removed subtitle/footer controls")
 	}
 	dc := proc("GetDC", w.Handle)
 	for font, want := range map[uintptr]string{w.font: "Segoe UI", w.bold: "Segoe UI", w.heading: "Segoe UI", w.symbolFont: "Segoe MDL2 Assets"} {
@@ -214,9 +214,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 			}
 			screenshot := captureClient(t, w.Handle, 400, dashboardHeight)
 			background := screenshot.NRGBAAt(5, 5)
-			// The retained UI has position-dependent radial layers, not a
-			// flat palette swatch (the old assertion was never run on Windows).
-			want := dashboardBackground(theme == "dark").NRGBAAt(5, 5)
+			want := visualNRGBA(w.visualTheme().Base, 1)
 			if background != want {
 				t.Fatalf("%s/%s has an incorrect composited background: %v, want %v", theme, view, background, want)
 			}
@@ -239,9 +237,9 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	}
 	for id, want := range map[int]rect{
 		idTheme:  {336, 19, 368, 51},
-		idClaude: {305, 240, 349, 264}, idCodex: {305, 320, 349, 344}, idGrok: {305, 400, 349, 424}, idAntigravity: {305, 480, 349, 504}, idWorkBuddy: {305, 560, 349, 584},
-		idStartup: {32, 118, 368, 206}, idTray: {32, 218, 368, 306},
-		idDone: {32, 372, 368, 410}, idQuit: {144, 418, 256, 442},
+		idClaude: {312, 179, 356, 203}, idCodex: {312, 231, 356, 255}, idGrok: {312, 283, 356, 307}, idAntigravity: {312, 335, 356, 359}, idWorkBuddy: {312, 387, 356, 411},
+		idStartup: {32, 100, 368, 188}, idTray: {32, 200, 368, 288},
+		idDone: {32, 326, 368, 364}, idQuit: {144, 372, 256, 396},
 	} {
 		var got rect
 		proc("GetWindowRect", w.control(id), uintptr(unsafe.Pointer(&got)))
@@ -250,9 +248,71 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 			t.Fatal("control does not match old UI geometry", id, got, want)
 		}
 	}
+	controlBounds := func(id int) rect {
+		var got rect
+		proc("GetWindowRect", w.control(id), uintptr(unsafe.Pointer(&got)))
+		proc("MapWindowPoints", 0, w.Handle, uintptr(unsafe.Pointer(&got)), 2)
+		return got
+	}
+	w.view = "starting"
+	w.render()
+	if got := controlBounds(idStartingTitle); got != (rect{32, 215, 368, 235}) {
+		t.Fatal("starting title does not match compact Cocoa layout", got)
+	}
+	if got := controlBounds(idStartingDetail); got != (rect{32, 243, 368, 261}) {
+		t.Fatal("starting detail does not match compact Cocoa layout", got)
+	}
+	w.view = "idle"
+	w.render()
+	if got := controlBounds(idConnect); got.Top != 230 || got.Bottom != 272 {
+		t.Fatal("idle connect button retained old tall-window position", got)
+	}
+	w.view = "token"
+	w.tokenInvalid = false
+	w.notice = ""
+	w.render()
+	if got := controlBounds(idToken); got.Top != 300 || got.Bottom != 316 {
+		t.Fatal("token field retained old tall-window position", got)
+	}
+	if got := controlBounds(idLogin); got != (rect{60, 339, 340, 380}) {
+		t.Fatal("token login retained old tall-window position", got)
+	}
+	w.view = "device"
+	w.render()
+	for id, want := range map[int]rect{
+		5: {53, 174, 347, 189}, idBrowser: {53, 200, 347, 218}, 6: {53, 229, 347, 267},
+	} {
+		if got := controlBounds(id); got != want {
+			t.Fatalf("device control %d does not match compact Cocoa layout: got=%v want=%v", id, got, want)
+		}
+	}
+	if got := controlBounds(idCopy); got.Top != 277 || got.Bottom != 300 {
+		t.Fatal("device copy retained old tall-window position", got)
+	}
+	if got := controlBounds(12); got != (rect{54, 352, 368, 368}) {
+		t.Fatal("device status retained old tall-window position", got)
+	}
+	w.view, w.notice = "bridge-error", "Synthetic bridge startup failure"
+	w.render()
+	if got := controlBounds(12); got != (rect{32, 160, 368, 250}) || proc("GetWindowLongW", w.control(12), ^uintptr(15))&0x10000000 == 0 {
+		t.Fatal("bridge error does not fit compact error view", got)
+	}
+	w.notice = ""
 	for _, id := range []int{idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy, idStartup, idTray} {
 		if proc("GetWindowLongW", w.control(id), ^uintptr(15))&0xf != 3 {
 			t.Fatal("custom appearance discarded native checkbox semantics", id)
+		}
+	}
+	for _, row := range dashboardBridges {
+		if strings.Contains(row.name, "Bridge") {
+			t.Fatalf("visible provider name restored Bridge suffix: %q", row.name)
+		}
+	}
+	for id, want := range map[int]string{idClaude: "Claude, Active", idCodex: "Codex, Paused", idGrok: "Grok, Paused", idAntigravity: "Antigravity, Paused", idWorkBuddy: "WorkBuddy, Paused"} {
+		value := make([]uint16, 32)
+		proc("GetWindowTextW", w.control(id), uintptr(unsafe.Pointer(&value[0])), uintptr(len(value)))
+		if got := syscall.UTF16ToString(value); got != want {
+			t.Fatalf("provider control lost accessible status: id=%d got=%q want=%q", id, got, want)
 		}
 	}
 	w.view = "idle"
@@ -353,7 +413,7 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 			proc("MapWindowPoints", 0, w.Handle, uintptr(unsafe.Pointer(&doneBounds)), 2)
 			proc("MapWindowPoints", 0, w.Handle, uintptr(unsafe.Pointer(&quitBounds)), 2)
 			if int(quitBounds.Top-doneBounds.Bottom) < 8*dpi/96-1 ||
-				int(quitBounds.Bottom) > 446*dpi/96 ||
+				int(quitBounds.Bottom) > 400*dpi/96 ||
 				int(quitBounds.Bottom-quitBounds.Top) < 24*dpi/96 {
 				t.Errorf("%s/%d DPI overlaps or clips the Quit link", theme, dpi)
 			}
@@ -387,18 +447,15 @@ func TestNativeAppearanceMatchesExistingInterface(t *testing.T) {
 	w.view = "connected"
 	w.status["username"] = "xjin6"
 	w.render()
-	for id, want := range map[int]string{idProject: "xjin6 · v3.0.0-beta.1", 7: "@xjin6"} {
+	for id, want := range map[int]string{7: "@xjin6"} {
 		buffer := make([]uint16, 128)
 		proc("GetWindowTextW", w.control(id), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
 		if syscall.UTF16ToString(buffer) != want {
 			t.Fatal("author removal changed the native accessible label or signed-in identity", id)
 		}
 	}
-	w.view = "settings"
-	w.render()
-	if proc("GetNextDlgTabItem", w.Handle, w.control(idQuit), 0) != w.control(idProject) ||
-		proc("GetNextDlgTabItem", w.Handle, w.control(idProject), 1) != w.control(idQuit) {
-		t.Fatal("version link lost forward or reverse keyboard navigation")
+	if got := aboutText("3.0.0-beta.1", "2026-12-09"); !strings.Contains(got, "Kobashi v3.0.0-beta.1") || !strings.Contains(got, "Released 2026-12-09") || !strings.Contains(got, "xjin6") {
+		t.Fatal("About text lost version, date, or developer", got)
 	}
 }
 

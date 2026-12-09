@@ -34,6 +34,15 @@ check(subject.createWindow(),"Startup fixture loads the production Cocoa window"
 check(subject.currentView=="starting" && subject.startupState == .waiting &&
       subject.controls["connect"]?.isHidden == true && subject.notice.isEmpty,
       "The first frame is neutral and contains no guessed sign-in state")
+for view in ["starting","idle","token","device","bridge-error","settings","connected"] {
+    subject.currentView=view;subject.render()
+    let visible=subject.controls.values.filter{!$0.isHidden}
+    check(visible.allSatisfy{$0.frame.minY>=0 && $0.frame.maxY<=456},
+          "The \(view) view stays fully usable inside the 456-point content area")
+    check(subject.dither.frame == .zero,
+          "The \(view) flow retains only a zero-sized animation ticker")
+}
+subject.currentView="starting";subject.render()
 
 subject.statusReplies=[.failure("Could not connect to the server.")]
 subject.refresh()

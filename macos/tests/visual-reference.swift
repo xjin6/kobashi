@@ -28,14 +28,14 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           window.cancelAnimationFrame = () => {};
           navigator.sendBeacon = () => true;
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        web = WKWebView(frame: NSRect(x:0,y:0,width:400,height:736),configuration:config)
+        web = WKWebView(frame: NSRect(x:0,y:0,width:400,height:456),configuration:config)
         web.navigationDelegate = self
-        window = NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:736),styleMask:[.titled],backing:.buffered,defer:false)
+        window = NSWindow(contentRect:NSRect(x:0,y:0,width:400,height:456),styleMask:[.titled],backing:.buffered,defer:false)
         window.title="Kobashi Visual Reference — isolated"
         window.contentView=web
         window.orderFront(nil)
         var html = try! String(contentsOf: source.appendingPathComponent("ui.html"),encoding:.utf8)
-        html = html.replacingOccurrences(of:"--dashboard-height:576px",with:"--dashboard-height:736px")
+        html = html.replacingOccurrences(of:"--dashboard-height:576px",with:"--dashboard-height:456px")
         html = html.replacingOccurrences(of:"Route Claude Code, Codex and Grok Build<br>through your GitHub Copilot subscription",with:"Connect your AI apps through<br>your GitHub Copilot subscription")
         antigravityImage = "data:image/png;base64," + (try! Data(contentsOf:source.appendingPathComponent("antigravity.png"))).base64EncodedString()
         workbuddyImage = "data:image/png;base64," + (try! Data(contentsOf:source.appendingPathComponent("workbuddy.png"))).base64EncodedString()
@@ -65,13 +65,15 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           document.getElementById('claude-launch').disabled=false;
           document.getElementById('codex-launch').disabled=false;
           document.getElementById('grok-launch').disabled=true;
+          const previousList=document.getElementById('bridge-list');
+          if(previousList){while(previousList.firstChild)document.getElementById('view-connected').insertBefore(previousList.firstChild,previousList);previousList.remove();}
           document.getElementById('antigravity-panel')?.remove();
           document.getElementById('workbuddy-panel')?.remove();
           const appendBridge=(id,label,image,size=20,active=false)=>{
             const extra=document.getElementById('grok-launch').closest('.panel').cloneNode(true);
             extra.id=id+'-panel';
             extra.querySelectorAll('[id]').forEach(e=>{e.id=e.id.replace('grok',id);e.removeAttribute('onclick');});
-            extra.querySelector('.panel-label').textContent=label+' Bridge';
+            extra.querySelector('.panel-label').textContent=label;
             extra.querySelector('.panel-value').textContent='Paused';
             const launcher=extra.querySelector('.bridge-logo');launcher.disabled=false;
             launcher.innerHTML='<img src="'+image+'" style="width:'+size+'px;height:'+size+'px" alt="'+label+'">';
@@ -85,19 +87,43 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           };
           appendBridge('antigravity','Antigravity','\(antigravityImage)');
           appendBridge('workbuddy','WorkBuddy','\(workbuddyImage)',30,'\(view)'==='workbuddy-hover');
+          for(const label of document.querySelectorAll('#view-connected>.panel:not(.acct) .panel-label')) label.textContent=label.textContent.replace(/ Bridge$/,'');
+          const bridgeList=document.createElement('div');bridgeList.id='bridge-list';
+          for(const panel of [...document.querySelectorAll('#view-connected>.panel:not(.acct)')]) bridgeList.appendChild(panel);
+          document.getElementById('view-connected').appendChild(bridgeList);
           document.getElementById('claude-launch').classList.remove('launch-error');
           dashboardNotice('claude-launch-feedback');
           \(view=="token-error" ? "document.getElementById('token-input').value='example';tokenFail('invalid_token');document.getElementById('token-input').setSelectionRange(0,0);document.getElementById('token-input').blur();" : "")
-          \(view=="connected-launch-error" ? "dashboardNotice('claude-launch-feedback','Could not open Claude. Click the Claude icon to retry.',true);document.getElementById('claude-launch').classList.add('launch-error');" : "")
+          \(view=="connected-launch-error" ? "document.getElementById('claude-launch').classList.add('launch-error');document.getElementById('claude-text').textContent='Open failed';document.getElementById('claude-dot').className='dot dot-error';" : "")
           document.getElementById('visual-style')?.remove();
           let style=document.createElement('style');style.id='visual-style';
-          style.textContent='*{transition:none!important}';
+          style.textContent=`
+            *{transition:none!important}
+            :root{--dashboard-height:456px;--row-divider:rgba(48,54,61,.22)}
+            [data-theme="light"]{--row-divider:rgba(46,139,87,.055)}
+            .card{height:456px;max-height:456px;overflow:hidden;padding:20px 32px 0}
+            .sub,.footer{display:none!important}
+            #view-connected>.acct{height:93px;min-height:93px;margin-top:0;padding:14px 18px 11px}
+            #bridge-list{height:260px;margin-top:12px;overflow:hidden;border:0;border-radius:12px;background:var(--panel-bg);box-shadow:inset 0 0 0 1px var(--panel-border)}
+            #bridge-list>.panel{height:52px;min-height:52px;margin:0;padding:9px 12px;border:0;border-bottom:1px solid var(--row-divider);border-radius:0;background:transparent}
+            #bridge-list>.panel:last-child{border-bottom:0}
+            #bridge-list .panel-row{height:32px;margin:0}
+            #bridge-list .panel-row-left{gap:12px}
+            #bridge-list .panel-label{font-size:12px;font-weight:400;color:var(--muted)}
+            #bridge-list .panel-value{font-size:13px;font-weight:500;color:var(--fg)}
+            #bridge-list .dot{width:8px;height:8px;margin-right:0}
+            #bridge-list .panel-row-left>div>div{gap:8px!important;margin-top:3px!important}
+            #bridge-list .bridge-logo{width:32px;height:32px}
+            #bridge-list .toggle{width:44px;height:24px}
+            .dot-error{background:var(--disconnect-color);box-shadow:0 0 8px rgba(248,81,73,.35)}
+            .dx{display:none!important}
+          `;
           \(view == "hover" ? "style.textContent+='button.bridge-logo#claude-launch{border-color:var(--btn-hover-border);box-shadow:0 0 20px rgba(88,166,255,.16)}';" : "")
           \(view == "workbuddy-hover" ? "style.textContent+='button.bridge-logo#workbuddy-launch{border-color:var(--btn-hover-border);box-shadow:0 0 20px rgba(88,166,255,.16)}';" : "")
           document.head.appendChild(style);
           document.getAnimations().forEach(a=>{a.pause();a.currentTime=\(phase*1000)});
           window.kobashiRepaintAnim();
-          const selectors=['.card','.logo','.logo svg','h1','.sub','#theme-btn','#view-idle>.btn','#token-teaser','#token-area','#token-input','#token-submit','.err','.err svg','#token-errmsg','.header-feedback','#claude-launch-feedback','.code-box','.code-box>div','.user-code','.btn-copy','.status','.acct','.user-badge','.btn-disconnect','.usage','.usage-row','.usage-label','.usage-num','.usage-num b','.track','.panel','.panel-row','.panel-label','.panel-value','.bridge-logo','.toggle','.knob','.dot','.footer','.footer a','#dx','#dx-canvas'];
+          const selectors=['.card','.logo','.logo svg','h1','#theme-btn','#view-idle>.btn','#token-teaser','#token-area','#token-input','#token-submit','.err','.err svg','#token-errmsg','.code-box','.code-box>div','.user-code','.btn-copy','.status','.acct','.user-badge','.btn-disconnect','.usage','.usage-row','.usage-label','.usage-num','.usage-num b','.track','#bridge-list','.panel','.panel-row','.panel-label','.panel-value','.bridge-logo','.toggle','.knob','.dot'];
           let metrics={viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},theme:'\(theme)',view:'\(view)',phase:\(phase),elements:[]};
           const measure=document.createElement('canvas').getContext('2d');metrics.monospace={};for(const font of ['800 32px "SF Mono",Consolas,monospace','bold 32px Menlo','800 32px monospace']){measure.font=font;metrics.monospace[font]=measure.measureText('ABCD-1234').width;}
           for(const selector of selectors) document.querySelectorAll(selector).forEach((e,i)=>{
@@ -113,7 +139,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             let filename="reference-\(view)-\(theme)"
             try! (value as! String).write(to:self.output.appendingPathComponent(filename+".json"),atomically:true,encoding:.utf8)
             DispatchQueue.main.asyncAfter(deadline:.now()+0.12) {
-                let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:736);config.snapshotWidth=400
+                let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:456);config.snapshotWidth=400
                 self.web.takeSnapshot(with:config){ image,error in
                     guard let image,let tiff=image.tiffRepresentation,let bitmap=NSBitmapImageRep(data:tiff),let png=bitmap.representation(using:.png,properties:[:]) else {fputs("Reference snapshot: \(String(describing:error))\n",stderr);exit(1)}
                     try! png.write(to:self.output.appendingPathComponent(filename+".png"))

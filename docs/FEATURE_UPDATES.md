@@ -4,7 +4,8 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-09**。源码版本与最新公开正式版为 **3.1.1**；原生迁移以
+基线核对日期：**2026-12-09**。当前候选源码版本为尚未发布的 **3.1.2**，
+最新公开正式版仍为 **3.1.1**；原生迁移以
 已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -145,10 +146,15 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **状态：源码已具备；v2.4.0 更新包含此能力。** 主面板新增 Grok Bridge 开关并保存
   状态；网关仅发布当前账号启用且协议兼容的 xAI Grok 模型，校验精确模型及端点。
 - macOS 点击 Grok 图标准备并打开独立 desktop/CLI profile，刷新可选模型和推理力度，
-  复用已有聊天；已启动且身份可确认的窗口直接前置。profile 不确定时提示正常退出后
-  再打开，不强停应用。
-- Grok App 使用本地网关密钥，GitHub 凭证保留在 Kobashi。语音、Imagine 等官方服务
-  仍使用 Grok 自己的连接。桌面 profile 启动流程目前以 macOS 为已实现平台。
+  复用已有聊天；已启动且身份可确认的窗口直接前置。Windows 3.1.2 候选支持当前
+  Grok Build：它是保留 `Cursor.exe` / `Anysphere.Cursor` 身份的 Grok 品牌 Anysphere
+  发行变体。只有精确候选路径、ProductName/FileDescription、有效 Anysphere
+  Authenticode 签名及 `product.json` 的 Grok branding 全部匹配才取得启动身份；普通
+  Cursor 失败关闭。两端 profile 不确定时均报错，不强停应用。
+- Grok App 使用本地网关密钥，GitHub 凭证保留在 Kobashi。Windows 为 Grok Build
+  生成独立 private-inference TOML，通过 `env_key` 把密钥仅交给受管进程，并使用独立
+  HOME/USERPROFILE、`--user-data-dir` 和 extensions dir；个人 Grok Build/Cursor 窗口
+  与数据不读取、不前置、不改写。语音、Imagine 等官方服务仍使用 Grok 自己的连接。
 - 原生开发入口提供 `--grok-only` 和 `--grok-prepare`，分别运行独立网关与准备受管
   profile；旧 Node 开发脚本留作参考，旧 `grok:desktop` npm 入口被原生准备命令和
   UI 启动动作替代。独立网关只读取桌面持有的 session/revision，不取得 Codex/Claude/Antigravity
@@ -161,22 +167,26 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   点击已确认归属的 Grok 窗口时也刷新受管模型配置。准备失败会显示目录、配置或身份冲突的
   对应错误；用户在发现期间关闭网关或切换账号，旧目录不能写入。上游流开始时立即发送响应头。
 - **原生实现：** internal/bridge/grok_gateway.go、grok_profile.go、
-  grok_standalone.go、desktop_launch.go 和 session_context.go；旧 JavaScript
+  grok_build_profile.go、grok_windows_launch.go、grok_standalone.go、
+  desktop_launch.go 和 session_context.go；旧 JavaScript
   实现保留为 v2.4.3 迁移对照。
 - **验证入口：** internal/bridge/grok_profile_test.go、grok_gateway_test.go、
-  desktop_launch_test.go 与 session_context_test.go。TokenX 需同时对齐开关持久化、
+  grok_windows_launch_test.go、desktop_launch_test.go 与 session_context_test.go。TokenX 需同时对齐开关持久化、
   网关鉴权、原生 composer 选项、profile 隔离及窗口复用。
 
 ### KB-008 · 五个桌面启动图标
 
 - **状态：源码已具备；WorkBuddy 第五项纳入 3.1.1。** 保持原有 32×32 图标块，点击
-  Claude/Codex/Grok 图标打开或前置相应桌面应用；桥接开关与启动动作独立。
+  Claude/Codex/Grok 图标打开或前置相应桌面应用。3.1.2 起 launcher 只在对应 Bridge
+  toggle 开启时可用；Cocoa/Win32 原生 disable 与 control API 的后端 guard 同时覆盖
+  Claude、Codex、Grok、Antigravity、WorkBuddy，关闭状态不能通过竞态或直接 POST 绕过。
   3.1.0 新增同规格 Antigravity 图标；3.1.1 新增 WorkBuddy AI 图标与热加载
   自定义模型后的原生窗口前置。
-- Claude/Codex/Antigravity/WorkBuddy 桌面启动支持 macOS 和 Windows；Grok 的受管理 profile 启动见 KB-007。
+- Claude/Codex/Antigravity/WorkBuddy 桌面启动支持 macOS 和 Windows；Grok 的双端受管理 profile 启动见 KB-007。
   Codex 的 macOS 启动可为该应用传递当前系统代理环境，Windows 支持 Store 应用身份
   和独立安装。重复点击合并正在进行的启动，不以 CLI 代替 Desktop。
-- 启动失败通过图标简短提示展示，不新增配置面板；本地启动 API 限定 loopback、
+- 3.1.2 候选把启动中、失败和需重开状态放到对应平台行，launcher 错误边框仍保留，
+  不再用 header 提示或新增配置面板；本地启动 API 限定 loopback、
   同源 POST 和空请求，不接受任意可执行路径或命令。
 - **实现：** `legacy/lib/*-desktop-launcher.js`、[legacy/lib/codex-windows-launcher.js](../legacy/lib/codex-windows-launcher.js)、
   [legacy/lib/desktop-open-handler.js](../legacy/lib/desktop-open-handler.js)、[assets/ui.html](../assets/ui.html)。
@@ -185,13 +195,27 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：v3.1.1 为五模块 400×736；v3.1.0 为四模块 400×656。**
-  该尺寸替代三模块时的 **400×576**；macOS 使用 Cocoa 控件，
+- **状态：main 的未发布 3.1.2 候选把五模块压缩为 400×456；公开 v3.1.1 为
+  400×736，v3.1.0 为四模块 400×656。** 新布局保留 336×93 账户卡，把五个
+  68 点独立卡片替换为一个连续 panel 内的五个 52 点平台行；平台名不再重复 `Bridge`，
+  32×32 launcher、44×24 toggle 与 WorkBuddy 30×30 artwork 保持原尺寸，五项固定
+  显示且没有滚动条。原主窗副标题和版本/开发者/日期 footer 被移除，元数据归入 About；
+  Dither Crossing 与羽化层被完整移除，连续 panel 底部保留 31 点留白。macOS 使用 Cocoa 控件，
   Windows 使用 Win32/GDI。**原生包替代原有 WebKit/浏览器界面，不再提供浏览器
   fallback。** Windows 保持正常 DPI 下逻辑尺寸；工作区不足时缩放画布，确保
   控件可访问。两边分别实现相同设计，并在同次 UI 变更中同步维护。
-- 登录、已连接视图共享布局；五条 Bridge 卡片、账户额度、主题切换和底部动画共同
-  适配该尺寸。支持系统明暗主题跟随及手动切换。
+- 登录、设备码、Token、设置、错误和已连接视图均重新收进 456 点高度。平台启动的
+  `Opening…`、`Open failed`、`Restart required` 只替换对应行原来的 Active/Paused，
+  不再占用 header；Cocoa 的 switch/launcher accessibility value 与 VoiceOver announcement、
+  Win32 原生 checkbox accessible name/value change 事件同步相同状态。支持系统明暗主题
+  跟随及手动切换。
+- **平台材质。** macOS 12+ 使用公开 `NSVisualEffectView` 的
+  `.underWindowBackground` / `.behindWindow`，shell、panel、tile 分别保留约
+  86～94% tint，文字与控件完全不降透明度；Reduce Transparency 或 Increase Contrast
+  时自动恢复实色。Windows 由用户明确选择全实色：不再包含 Mica、DWM frame extension、
+  AlphaBlend、系统透明度检测、径向 backdrop 或预计算 blur；canvas 及 account/platform
+  panel、button、code、tile 的主填充均为 alpha 255，只保留正常抗锯齿、语义边框、badge
+  与 hover/status shadow。High Contrast 继续取系统色。该差异是明确产品行为，不是 parity 缺口。
 - **Windows 3.1.0 修复：** 空反馈控件不再覆盖两行路由说明；说明与登录
   提示高度按实际 Segoe UI/DPI 测量。保留原生按钮与 checkbox 语义，将其状态消息的
   同步默认绘制延迟到统一的自绘路径，避免主题切换时泄露按钮内部文字。两套背景与
@@ -423,7 +447,9 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   默认关闭的 WorkBuddy Bridge、随机本地 gateway key、独立请求 epoch，以及 Cocoa/Win32
   第五张卡片、launcher 和状态栏/托盘开关。账号切换、off/on、客户端断开和 Kobashi
   退出只取消 WorkBuddy 自身请求，不借用 Claude/Codex/Antigravity 的 enable 或会话状态。
-- 以本机 WorkBuddy AI 5.12.3 / embedded CLI 2.181.0 的实际 custom-model contract 为准，
+- 以本机国内 WorkBuddy 5.12.3、国际 WorkBuddy AI 5.12.3 及其 embedded CLI 2.181.0
+  的实际 custom-model contract 为准；两套官方客户端虽然安装身份和 HOME 分离，但当前
+  Responses engine / custom-model contract 一致。Kobashi
   为当前 Copilot 账号中支持 streaming/tool calls、policy 启用且 token limits 完整的模型
   生成 `api: "openai-responses"` 条目。原生 `/responses` 优先；已验证的 Google
   `gemini-*` Chat-only 型号（当前为 Gemini 4 Neon）通过 Kobashi 内部 Responses↔Chat
@@ -440,23 +466,30 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Chat 流缺 finish/[DONE] 时不合成成功完成事件。真实 WorkBuddy 5.12.3 还会在正文已显示后
   因 Copilot object 型 `cache_write_tokens_details` 拒绝 final usage；出口只删除这个非数字
   扩展、保留标准 totals/cache reads，并补缺失的 `output_text.annotations: []`。
-- **同 profile 共存：** 只向 `WORKBUDDY_CONFIG_DIR`、`CODEBUDDY_CONFIG_DIR` 或默认
-  `~/.workbuddy-ai/models.json` 累加 `KOBASHI_WORKBUDDY_OWNER: "v1"` 条目；不改
+- **同 profile 共存：** 一个 WorkBuddy toggle 同时向精确识别为 5.12.3、显式 override
+  或已有 ownership journal 的国内 `~/.workbuddy/models.json` 与国际
+  `~/.workbuddy-ai/models.json` 累加相同的
+  `KOBASHI_WORKBUDDY_OWNER: "v1"` 原生 Responses 条目；显式
+  `WORKBUDDY_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` 仍是单目标 override。不改
   authentication、官方 endpoint、cookies、keyblob、`settings.json`、数据库、会话、
   workspace、plugin/MCP、skills 或 Remote Host 状态。WorkBuddy 的 SmartMerge 让个人
   官方模型与 Kobashi 模型同窗共存，不需要 Antigravity 式第二 profile，并约一秒热加载。
-- 配置更新兼容 WorkBuddy 的 `.models.json.workbuddy.lock`（10 秒 stale、2 秒有界等待），
+- 配置更新兼容每个 WorkBuddy profile 的 `.models.json.workbuddy.lock`（10 秒 stale、
+  2 秒有界等待），多个 target 按规范化路径固定顺序持锁，
   保留顶层 array/object 形状、用户模型顺序和未知字段；缺失/空 `availableModels` 不创建，
   既有非空白名单只增删准确受管 ID。私有 ownership journal 对除 `apiKey` 外的 applied
-  shape 取指纹：WorkBuddy 将 key 改为 `$wbEncrypted` envelope 属正常转换，其他字段或
+  shape 取指纹：v3 journal 为国内/国际 target 分别保存 path、key hash 和 entry digest，
+  共享一个稳定 client→upstream route map；WorkBuddy 将 key 改为 `$wbEncrypted`
+  envelope 属正常转换，其他字段或
   条目被外部编辑/删除则保留文件和 journal 并报冲突。损坏 JSON 原字节不动，文件原子
-  0600 写入；GitHub/Copilot token 从不进入 WorkBuddy。
+  0600 写入；第二个 profile 或 journal 发布失败会在仍持锁时精确回滚本轮先前 target
+  的原字节。GitHub/Copilot token 从不进入 WorkBuddy。
 - WorkBuddy 5.12.3 对 custom model 固定显示 `name:id`，没有受支持的 hide/displayName 字段。
   Kobashi 因此让 owned entry 的 client `id` 与 `name` 同为稳定友好别名（例如
-  `GPT-5.6 Sol · Kobashi`），并在 v2 ownership journal 维护 `clientID → upstreamID`；
+  `GPT-5.6 Sol · Kobashi`），并在 ownership journal 维护 `clientID → upstreamID`；
   18926 发上游前才换回真实 ID，JSON/SSE response.model 再恢复本次请求 client ID。
   `relatedModels` 和非空 allow-list 使用 client ID；重名/用户占用用 upstream hash 稳定消歧。
-  v1 raw-ID 行原子迁移并继承 WorkBuddy 加密 key，旧 raw ID/`custom-local:raw` 继续可路由，
+  v1/v2 raw-ID 行原子迁移到 v3 并分别继承两个 profile 的 WorkBuddy 加密 key，旧 raw ID/`custom-local:raw` 继续可路由，
   reasoning envelope 与签名 history 始终绑定真实上游 ID。WorkBuddy 5.12.3 在客户端侧
   会先按当前 catalog 查旧会话的 model；raw 行移除后，已打开的旧任务需重新选择 friendly
   model 或新建任务，`aliases` 不能绕过。网关 raw-ID fallback 只保护确实到达 18926 的旧请求。
@@ -469,21 +502,191 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   已定位并修复。个人 Remote、dynamic MCP、Neon 工具签名和图片的最终实机回归仍需新版候选。
 - **实现与验证入口：** `internal/bridge/workbuddy_{catalog,config,gateway,chat}.go`、
   `desktop_launch.go`、`session_context.go`、`app.go`、`macos/main.swift`、`internal/desktop`、
-  对应 Go/Swift 测试。配置算法参考 CC Switch MIT `workbuddy_config.rs` 当前 main，但
-  CC Switch 只覆盖腾讯版 `~/.workbuddy`，但其 MIT Responses↔Chat/signature 算法可作为
-  Neon façade参考；Kobashi 另行实现并验证国际版 `.workbuddy-ai`、Copilot 目录、gateway
+  对应 Go/Swift 测试。配置算法参考 CC Switch MIT `workbuddy_config.rs` 当前 main；
+  CC Switch 覆盖腾讯版 `~/.workbuddy` 的外科配置写入，其 MIT Responses↔Chat/signature
+  算法可作为 Neon façade 参考；Kobashi 另行实现双 profile 原生 Responses、国际版
+  `.workbuddy-ai`、Copilot 目录、gateway
   鉴权、usage 边界与双目标 UI。模型 entry 保留真实 vendor；MAI 显式使用固定 2.13.0
   LobeHub Microsoft icon URL。主面板在原 32×32 tile 的一像素边框内使用 30×30 绿色
   WorkBuddy 图并保留共享 hover/glow，菜单用独立白色 template。
+- **单行双版本 launcher。** Windows 只接受 `WorkBuddyAI.exe`/`WorkBuddyAI-app.exe` 与
+  `WorkBuddy.exe`/`WorkBuddy-app.exe` 的已知安装层级和精确运行路径；两版都有窗口时按
+  Win32 z-order 前置最近使用者，均未运行时保持国际版优先。macOS 分别校验
+  `/Applications/WorkBuddy AI.app` / `com.workbuddy.workbuddy-ai` 和
+  `/Applications/WorkBuddy.app` / `com.tencent.workbuddy.mac`。启动脚本不枚举模糊名字、
+  不停止进程；只有一个 WorkBuddy 图标和 toggle。
 - **生效与限制：** WorkBuddy 企业 custom-model policy 可以隐藏/拒绝本地条目，Kobashi
-  不绕过。已验证的客户端合同是 WorkBuddy AI 5.12.3；旧腾讯版 Chat-only 客户端不作为
-  本条“完整 Responses 保真”的验收目标。WorkBuddy 正在打开不妨碍热更新，Kobashi 不会
+  不绕过。已验证的客户端合同是国内 WorkBuddy 与国际 WorkBuddy AI 5.12.3；更旧或未来
+  不满足相同 Responses contract 的版本不静默降级成 bare Chat。自动发现要求 Windows
+  `activation.record` 当前 healthy version 与 5.12.3 runtime 同时精确匹配，或 macOS
+  精确 bundle/version；只剩旧 runtime/profile 目录不会
+  新取得写入资格。default/override profile parent 与 `models.json` 均拒绝 symlink、junction
+  或 resolved-path 重定向，并在持锁前后复核。WorkBuddy 正在打开不妨碍热更新，Kobashi 不会
   自动停止或重启它。
 - **TokenX 对齐：** 比较 additive model overlay、Responses 原生 reasoning/tool/image
   往返、本地 key、文件锁、加密 key 例外、外部编辑冲突、个人 Remote 同 profile 边界及
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-09 · 3.1.2 候选视觉复原：v3.1.1 光学色与 31 点底部留白
+
+- **涉及 KB-009、KB-010；真实触发。** 用户对比 3.1.1 与新 Windows 候选后发现：
+  去除透明效果时把原始半透明 palette 直接强制为 alpha 255，导致主体 shell 过黑、
+  platform panel 与 launcher tile/图标遮罩过灰，三层不再像 3.1.1 那样连续；同时
+  platform panel 在 y=425 结束、400×438 画布只剩 13 点底边，视觉重量偏下。
+- **颜色复原。** Windows 继续保持全实色、无 Mica/AlphaBlend/模拟 blur，但先按 3.1.1
+  原叠层完成光学合成再输出不透明像素。深色固定为 shell `#14191f`、panel `#1f242b`、
+  launcher tile `#2f343d`、button `#1e232a`、hover `#2a3037`、code `#0e1319`；浅色为
+  shell `#fefefe`、panel `#f5fdf7`、tile `#fefffe`、button `#ffffff`、hover `#f1fdf5`、
+  code `#f3fdf6`。边框、badge 与 shadow 保留语义 alpha，浅色 danger 继续使用满足
+  对比度的 `#b91c1c`。macOS 的 `NativeBackground`、`panelFill`、`tileFill` 源码检查及
+  现有截图已与 3.1.1 对齐，因此不做空改色；其 material 行为继续保留。
+- **底部平衡。** 两端固定画布同步改为 **400×456**，账户卡、五个 52 点平台行、
+  launcher/toggle 与 panel 的 `(32,165,336,260)` 坐标不动；panel 仍结束在 y=425，
+  底部 shell 从 13 点增至 **31 点**，与左右 32 点 inset 光学平衡。Cocoa window/root/
+  background/decoration、Win32 dashboardHeight/DPI、小屏缩放、WebKit reference/native
+  snapshot 与生命周期断言同步使用 456；2× 截图基准改为 800×912。
+- **验证与打包状态。** Windows 定向 desktop tests/vet 与 diff check 已通过，包含深浅
+  两套 exact RGB/alpha=1 回归和 456 高度/DPI 边界。最终全量 race/vet、Mac Cocoa/视觉
+  harness、同源码双端包、`dist` 覆盖结果及摘要在本条后续补记；当前不构成 Release。
+- **TokenX 对齐。** 比较最终合成色而不是把半透明原始 token 直接设为 opaque；紧凑
+  五行 panel 的底边应保留约一个 side inset，不恢复 Dither/footer，也不移动行内控件。
+
+### 2026-12-09 · 3.1.2 候选跟进：Windows 实色、统一 launcher gate、双 WorkBuddy 与 Windows Grok Build
+
+- **涉及 KB-007、KB-008、KB-009、KB-010、KB-015；真实触发。** 用户在 Windows
+  紧凑候选上明确不要透明/材质效果，发现 Claude toggle 关闭后 launcher 仍能点击；同时
+  要求支持国内 WorkBuddy 且不新增第六行/第二图标，并报告 Windows Grok Build 图标像
+  Cursor、Kobashi 无法唤起。排查和实现没有停止、重启或替换正在运行的 Kobashi、
+  WorkBuddy、WorkBuddy AI、Grok Build 或 Cursor，也没有读写它们的真实账号/会话数据。
+- **Windows 全实色替换材质。** 删除未发布候选中的 Mica、DWM system backdrop、
+  `DwmExtendFrameIntoClientArea`、AlphaBlend、透明度注册表检测，以及固定径向 backdrop/
+  预计算 blur。Windows canvas 与 account/platform panel、button、code、tile 主填充均为
+  alpha 255；只保留抗锯齿、语义边框、badge、hover 与状态 shadow。macOS 继续使用
+  `NSVisualEffectView` 及 Reduce Transparency/Increase Contrast 实色 fallback，这是用户
+  指定的平台表现差异。顺带修复 compact device spinner 已移到 y=362、角度仍围绕旧
+  y=472 计算的问题，并为实色 light danger 文本恢复至少 4.5:1 对比。
+- **五家 launcher 统一受 toggle 管理。** Cocoa 与 Win32 均要求 GitHub 已连接、该桌面
+  launcher 受支持且对应 `*Enabled` 为 true；Claude/Codex 不再是例外。Win32 command
+  dispatch 与共享 `/api/*/open` 后端各有 guard，避免 disabled 控件的竞态/直接 POST
+  绕过。launcher 关闭后清 hover/failure 状态，键盘与 accessibility 语义保持原生。
+- **国内/国际 WorkBuddy 共用一行。** 本机只读确认国内 `WorkBuddy.exe` /
+  `WorkBuddy-app.exe` 使用 `~/.workbuddy`，国际 `WorkBuddyAI.exe` /
+  `WorkBuddyAI-app.exe` 使用 `~/.workbuddy-ai`；两套 5.12.3 客户端代码均具有相同
+  `openai-responses` custom-model contract。一个 toggle 向精确识别为 5.12.3 或已有
+  ownership journal 的两个
+  `models.json` 写入相同 friendly aliases/native Responses entries，登录、聊天、插件、
+  MCP、Remote 与 Electron 数据继续分离。ownership journal 升 v3：全局 route map 加
+  per-target path/key/digest，各 target 固定顺序持自己的 proper-lockfile-compatible lock；
+  任一后续写入失败精确回滚本轮先写字节，外部编辑逐 target fail closed。单 launcher
+  使用国内/国际精确 executable/bundle identity；Windows 两窗都运行时按顶层窗口 z-order
+  前置最近窗口，均未运行时保持 WorkBuddy AI 优先，不新增 UI icon。
+- **Windows Grok Build 不是下载错包。** 本机安装是 Grok branding 的 Anysphere/Cursor
+  SKU：快捷方式指向 `Cursor.exe`，Windows AppUserModel/嵌入图标仍是 Cursor，而签名、
+  ProductName 与 `product.json` 明确为 Grok Build。Kobashi 现仅在候选路径、Grok
+  VersionInfo、有效 Anysphere Authenticode 组织字段及四个品牌字段全部匹配时启用；普通
+  Cursor 失败关闭。Windows 使用独立 HOME/USERPROFILE、user-data/extensions dir 和
+  `CURSOR_PRIVATE_INFERENCE_CONFIG`，从当前 catalog 在内存生成 actual-model-only TOML，
+  不先落旧式 `config.toml`；gateway key 只通过 `env_key=KOBASHI_GROK_API_KEY` 进入受管
+  进程，启动环境也不暴露 `GROK_HOME`。前置必须匹配精确 exe 与 Kobashi
+  `--user-data-dir`，并确认 `GetForegroundWindow` 已切到目标；Windows foreground lock
+  拒绝时返回失败且不重复启动 managed instance，不会误用个人 Cursor/Grok Build。
+- **当前验证。** Windows 原生 desktop tests 与 vet 已通过，覆盖五家 launcher
+  enable/command、全画布实色 alpha、High Contrast、spinner、DPI/布局/About；共享 bridge
+  tests 与 vet 已通过，覆盖 Grok Build identity/profile/secret 隔离和 WorkBuddy 双目标
+  migration、锁、alias、rollback、restore；最终审查再覆盖无 legacy key TOML、前台窗口
+  确认/失败不重启、WorkBuddy 精确 5.12.3 gate 与 Windows junction 重定向拒绝。
+  Go 1.26.0 + 临时便携 GCC 16.2.0 在 Windows
+  实际完成 `go test -race ./... -count=1`，全部七个 package 通过；`go test ./... -count=1`、
+  `go vet ./...` 与 `git diff --check` 同样通过。darwin/arm64 的七个 Go test binary 均完成
+  compile-only；Windows 主机不能运行 Swift/Cocoa，因此 Mac Cocoa harness、material、
+  双 bundle launcher 和成品包仍待 Mac 主机复验。Windows Grok/两套 WorkBuddy 尚未由
+  本轮源码启动做真实可见对话验收。
+- **本轮 Windows staged 构建。** 构建器在 OneDrive 外 staging，确认
+  `sourceUnchangedDuringBuild=true`，生成的 3.1.2 Windows x64 GUI EXE 为 **9,668,608
+  bytes**，SHA-256 `2dd3281add49f10a03d627eb4ed81518f134633be15d1d0363f3efe9d2b9db13`；
+  Windows/amd64 `runtimeSelfTest=true`、`archSelfTest.amd64=true`。该包构建到临时验证目录，
+  没有写入 `dist`、安装或发布，验证后可清理；没有同源码 Mac 包，因此不构成协调发布候选。
+- **构建/发布状态。** 本条改变了初版候选构建之后的运行时代码，因此下方初版列出的
+  macOS ZIP、Windows EXE、source map 和摘要不代表当前源码，均不得作为同步 3.1.2
+  发布。当前 `released=false`，未 tag、未 push Release、未安装。TokenX 对齐时应比较
+  平台材质分歧、五家 launcher gate、WorkBuddy v3 多 profile 事务及 Windows Grok Build
+  identity/private-inference 隔离，不能复制旧 Mica/AlphaBlend 或把普通 Cursor 当 Grok。
+
+### 2026-12-09 · 3.1.2 本地候选初版：五平台紧凑面板、行内启动状态与克制材质
+
+- **涉及 KB-008、KB-009、KB-010；真实触发。** 用户确认当前五个平台正好适合常驻
+  主窗口，但继续沿用每个平台 68 点卡片会使 400×736 面板过长；先在独立桌面 HTML
+  沙盒中比较紧凑列表、矩阵、Dock 与摘要方案，明确淘汰矩阵并选择单一紧凑列表。
+  正式源码没有引入 HTML/browser runtime；沙盒只用于确认账户卡、明暗主题、流苏和
+  行内状态，最终实现仍为 Cocoa 与 Win32/GDI。
+- **布局与交互。** 两端逻辑画布统一为 **400×438**。账户卡保持 `(32,60,336,93)`；
+  五个平台进入 `(32,165,336,260)` 连续 panel，每行 52 点、弱 divider，无滚动条；
+  launcher 为 32×32、toggle 为 44×24 且只有 toggle 区域切换 Bridge，平台名称只显示
+  Claude/Codex/Grok/Antigravity/WorkBuddy。平台 panel 在 y=425 结束，底部保留 13 点
+  实色/材质 shell；Dither、羽化和其底横线全部删除。主窗删除副标题和版本/开发者/日期 footer；macOS 系统 About 保留
+  语义版本并显示 xjin6、构建日期和可选 Core 差异，Windows 托盘新增 About Kobashi
+  对话框承接相同元数据。
+- **状态归属。** 桌面启动的 `Opening…`、`Open failed`、Antigravity
+  `Restart required` 在对应平台行原 Active/Paused 位置显示；失败 launcher 边框同步标红，
+  到期后恢复。对应 switch 与 launcher 同步 accessibility value/help；macOS 发布高优先级
+  VoiceOver announcement，Windows 发布 name/value change 事件。Connected header 不再显示
+  平台启动 notice。普通登录、Token、device、设置和 bridge 启动错误仍使用自己的就地反馈，
+  七类页面在 Cocoa/Win32 均使用同一 438 点纵向结构，不绘制任何底部流苏或羽化。
+- **材质与限制。** macOS 在内容下方加入公开的 `NSVisualEffectView`，并仅降低 shell/
+  panel/tile tint，不降低文字和控件；Reduce Transparency / Increase Contrast 自动实色。
+  Windows 11 22H2+ 请求官方 `DWMSBT_MAINWINDOW` Mica、把 DWM frame 延伸到 client，
+  并用文档化 `msimg32.AlphaBlend` 只混合背景 surface；parent 文字与 child control crop
+  继续完全不透明。Windows 10 和所有不满足条件的系统请求 `DWMSBT_NONE` 并实色回退。
+  没有使用有兼容风险的未文档 Acrylic、layered whole-window alpha 或降低前景透明度；
+  Windows AlphaBlend/Mica/child HWND 实际融合仍需目标机验收。
+- **实机截图跟进。** 用户在 Windows 候选上发现鼠标点击 launcher/toggle 后留下粗蓝
+  双焦点环、Disconnect hover 红边过强、Dither 底部残留横线且 client 看不到透明度。
+  两端因此彻底移除 Dither 并收至 438；鼠标输入清空 keyboard-focus modality，只有
+  Tab/方向键/Space/Enter 显示焦点环；Disconnect 默认/hover danger border 降为约
+  20%/55%（High Contrast 保持完整语义边）。Windows 背景改走真实 Mica+AlphaBlend
+  live-paint，WM_PRINT 与失败路径仍使用确定性实色。
+- **源码覆盖。** Cocoa 位于 `macos/main.swift`；Win32 位于
+  `internal/desktop/{windows,appearance_windows,surface_windows,dashboard_visual,layout,
+  menu_windows,material_windows,about_windows}.go`；对应 Swift/Go 测试与
+  `macos/tests/visual-reference.swift` 同步更新。`package.json` 设为未发布 **3.1.2**，
+  公开 v3.1.1 tag/Release 和已安装实例均未修改。
+- **已完成验证。** macOS 最终源码通过 Swift typecheck、两轮完整隔离
+  `go run ./cmd/build -test-mac`（仅既有 AppKit deprecation warning），覆盖 toggle
+  鼠标命中、行内 launcher 状态、七视图边界、材质/无障碍 fallback、About、WorkBuddy
+  artwork 与生命周期；20 组 Light/Dark reference 和 20 组 native fixture 均生成通过，
+  最终无 Dither 的 connected dark/light MAE 为 3.108/3.944（0～255），8 级内像素为
+  95.89%/94.74%；
+  两套截图都强制使用确定性实色 accessibility fallback，真实 Cocoa material 与回退由
+  lifecycle harness 另验；剩余差异来自原生字体/控件/背景合成，几何与状态经人工复核。
+  Windows 定向 race、共享 `go test ./...`、全部 Go 包 Windows amd64 compile-only、
+  Windows target vet 与 diff check 已通过；集成后的最终源码另通过
+  `go test -race ./... -count=1`、`go vet ./...`、Windows target 全包 vet、Windows
+  desktop test binary compile-only、主题资源检查与 Dock 图标 parity。Windows 合成回归
+  还断言 starting/idle/token/device/bridge-error/settings 的 Cocoa 对齐坐标、无 Dither、
+  行内可访问名称/事件和 ready 前 About 元数据 fallback。没有 Windows
+  主机，因此 Win32 UI、Mica/AlphaBlend、child HWND 融合、托盘 About、真实 DPI 与成品
+  self-test 尚未实机运行。
+  最终 staged 双目标构建和产物摘要见本条后续记录。
+- **最终无 Dither 本地候选包。** staged 构建器从相同 **168** 项 source map 顺序生成
+  两目标；两份 map 逐项一致，排序 JSON 的 SHA-256 均为
+  `ab7c5964926821458b3595b560c625c831716bca608baa6e29f03a990f5e15c9`，且
+  `sourceUnchangedDuringBuild=true`。`dist/Kobashi-macOS.zip` 为 **3,885,472 bytes**，
+  SHA-256 `0cf9419a377e2cad735587b9ef8b064531ab50e6e4a002df2947823671324c71`；
+  外部独立解压的 App 为 **9,126,619 bytes**，Cocoa launcher/core 均为 arm64、0755，
+  完整 bundle deep strict 签名与包内 3.1.2 `--self-test` 通过。`dist/Kobashi.exe`
+  为 **9,592,320 bytes**，SHA-256
+  `7194aff87f3f044b5fec0f18b858796126005c4f6633b601f62740d3bb7a3ca4`；静态确认为
+  PE32+ GUI x86-64、Go 1.26.5/amd64，因在 macOS 交叉构建，provenance 如实保留
+  `runtimeSelfTest=false` / `archSelfTest.amd64=false`。`dist/SHA256SUMS.txt` 为
+  **162 bytes**，SHA-256 `d51e3f941f890b838c83de8840bfc1ed4d1569eb03385bb686d99ada9eed2da5`，
+  两项读回均为 OK。本段是在双包完成后追加的构建证据；运行时、资源、构建器和测试
+  源码未再改变，只有本 ledger 增加本段。
+- **发布状态与 TokenX。** 当前仅为源码/本地候选，`released=false`；没有 tag、Release、
+  安装、停止或重启。TokenX 对齐时应比较紧凑几何、launcher/toggle 分离、行内启动状态、
+  footer→About 迁移、鼠标/键盘焦点 modality、无障碍实色回退和 Windows client
+  AlphaBlend 边界，不能把整窗 alpha 或未执行的目标机 Mica 当作已验收。
 
 ### 2026-12-09 · v3.1.1：Codex 长图片会话自动消解与 WorkBuddy 正式整合
 

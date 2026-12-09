@@ -1,6 +1,6 @@
 # Kobashi
 
-Route Claude Code, OpenAI Codex, Grok Build, Antigravity, and WorkBuddy AI through
+Route Claude Code, OpenAI Codex, Grok Build, Antigravity, WorkBuddy, and WorkBuddy AI through
 your GitHub Copilot subscription.
 
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
@@ -86,6 +86,11 @@ a version that adds a new MCP tool.
 - A local OpenAI-compatible gateway for enabled xAI Grok models.
 - On macOS, the Grok icon launches a managed desktop profile whose model choices
   and reasoning levels follow the connected Copilot account.
+- On Windows, the product distributed as Grok Build is an Anysphere-signed
+  Cursor shell. Kobashi verifies that exact Grok-branded identity, then launches
+  a separate Kobashi user-data/extensions profile with the current private-
+  inference contract. A normal Cursor or personal Grok Build profile is never
+  repurposed or foregrounded as the managed window.
 - Grok voice, Imagine, and other official services continue to use Grok's own
   connections.
 
@@ -138,7 +143,7 @@ Desktop/MCP function names that Chat Completions cannot accept are represented b
 stable wire aliases and restored before Antigravity sees them. The GenAI adapter
 removes JSON Schema dialect metadata without changing real parameter properties.
 
-### WorkBuddy AI
+### WorkBuddy and WorkBuddy AI
 
 - An opt-in Responses gateway on `127.0.0.1:18926` publishes the current Copilot
   account's streaming, tool-capable Responses models and verified Google
@@ -146,7 +151,11 @@ removes JSON Schema dialect metadata without changing real parameter properties.
   Chat-only Neon is converted inside Kobashi with reasoning opaque data, tool
   images and Gemini thought signatures preserved across turns. Model limits,
   vision support and reasoning levels come from the live Copilot catalog.
-- Kobashi adds owned custom-model rows to WorkBuddy's existing `models.json`.
+- Kobashi adds owned custom-model rows to each installed or already-created
+  WorkBuddy profile. The domestic client uses `~/.workbuddy/models.json`; the
+  international WorkBuddy AI client uses `~/.workbuddy-ai/models.json`. One UI
+  row and toggle manage both editions without merging their profiles or adding
+  another launcher icon.
   WorkBuddy keeps running its own prompts, permissions, harness, tools,
   subagents, skills, plugins, MCP servers, automations and Remote Host tools;
   Kobashi forwards the native Responses input, tool calls/results, images,
@@ -156,15 +165,17 @@ removes JSON Schema dialect metadata without changing real parameter properties.
   `cache_write_tokens_details` extension is removed only at this client boundary.
   Model entries keep their real upstream vendor, and MAI models use a
   version-pinned Microsoft artwork URL from the MIT LobeHub icon package.
-- Personal WorkBuddy login, official models, conversations, workspaces and
-  Remote settings remain in the same profile. Kobashi does not touch WorkBuddy
+- Personal login, official models, conversations, workspaces and Remote settings
+  remain inside each edition's original profile. Kobashi does not touch WorkBuddy
   cookies, account files, `settings.json`, databases or Electron user data.
-  This is additive in one window, unlike Antigravity's mutually exclusive
-  authentication modes.
-- WorkBuddy hot-loads the model file. On disable or Kobashi Quit, only rows with
-  Kobashi's semantic owner marker are removed. A private ownership journal
-  tolerates WorkBuddy's at-rest encryption of the local gateway key but refuses
-  to overwrite other fields edited while Kobashi was running.
+  This is additive inside each edition's existing window/profile, unlike
+  Antigravity's mutually exclusive authentication modes.
+- Both editions hot-load their model files. On disable or Kobashi Quit, only rows
+  with Kobashi's semantic owner marker are removed. The v3 ownership journal
+  records each target separately, tolerates each client's at-rest encryption of
+  the local gateway key and refuses to overwrite fields edited while Kobashi was
+  running. A multi-profile update is one logical transaction: if a later target
+  or journal write fails, earlier writes from that update are restored exactly.
 - WorkBuddy normally renders custom models as `name:id`. Kobashi assigns each
   owned row a stable friendly client ID identical to its display name, so the
   picker shows `GPT-5.6 Sol · Kobashi` without the appended raw ID; the gateway
@@ -172,16 +183,24 @@ removes JSON Schema dialect metadata without changing real parameter properties.
   but WorkBuddy 5.12.3 tasks already opened on the old raw custom ID must select
   the new friendly model once (or start a new task) because client-side aliases
   do not bypass its preflight model lookup.
-- The verified desktop contract is WorkBuddy AI 5.12.3, whose default model file
-  is `~/.workbuddy-ai/models.json` on macOS and `%USERPROFILE%\.workbuddy-ai\models.json`
-  on Windows. `WORKBUDDY_CONFIG_DIR` and `CODEBUDDY_CONFIG_DIR` overrides are
-  honored. Enterprise policy may hide local custom models; Kobashi does not
-  bypass that policy.
-- The fifth bridge card and desktop launcher are implemented for Windows and
-  Apple Silicon macOS. The dashboard is now 400×736 logical pixels; the launcher
+- The verified native Responses contract is 5.12.3 for both domestic WorkBuddy
+  and international WorkBuddy AI. `WORKBUDDY_CONFIG_DIR` and
+  `CODEBUDDY_CONFIG_DIR` overrides remain single-target explicit overrides.
+  Automatic discovery requires the reviewed 5.12.3 active-version record/runtime
+  on Windows or exact bundle/version on macOS;
+  an old leftover profile directory by itself is not modified. Redirected profile
+  directories or `models.json` symlinks/junctions fail closed.
+  Enterprise policy may hide local custom models; Kobashi does not bypass that
+  policy.
+- The fifth platform row and desktop launcher are implemented for Windows and
+  Apple Silicon macOS. The unreleased 3.1.2 candidate uses a compact 400×456
+  logical-pixel dashboard with one continuous five-row panel; the launcher
   uses the near-full green WorkBuddy artwork inside the shared one-pixel tile
   border, hover border and blue glow; the status menu uses its separate
-  monochrome template.
+  monochrome template. The same icon opens the only installed edition; when both
+  are already running on Windows it foregrounds the most recently stacked
+  WorkBuddy window, and when neither is running it preserves WorkBuddy AI as the
+  default.
 
 ### Shared behavior
 
@@ -205,7 +224,7 @@ client and the signed-in ChatGPT account.
 
 - macOS 12+ on Apple Silicon, or Windows 10/11 x64
 - A GitHub Copilot plan that includes the models or tools you want to use
-- Claude Code, OpenAI Codex, Grok Build, Antigravity, or WorkBuddy AI for the corresponding bridge
+- Claude Code, OpenAI Codex, Grok Build, Antigravity, WorkBuddy, or WorkBuddy AI for the corresponding bridge
 
 Model and tool availability remains account- and organization-policy-specific.
 Image generation is billed separately against GitHub AI credits.
