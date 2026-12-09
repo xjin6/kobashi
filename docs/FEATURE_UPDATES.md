@@ -4,8 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-09**。当前候选源码版本为尚未发布的 **3.1.2**，
-最新公开正式版仍为 **3.1.1**；原生迁移以
+基线核对日期：**2026-12-09**。当前源码与最新公开正式版均为 **3.1.2**；原生迁移以
 已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -528,6 +527,38 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-09 · v3.1.2：紧凑五平台 UI、双 WorkBuddy 与 Windows Grok Build 正式发布
+
+- **涉及 KB-007、KB-008、KB-009、KB-010、KB-015。** `v3.1.2` tag 指向
+  `e4d1296`；正式 GitHub Actions run
+  [48272467646](https://github.com/xjin6/kobashi/actions/runs/48272467646) 在 tag 上完成
+  Windows/macOS 双目标 `go test -race ./...`、`go vet ./...`，Windows v2.4.3 oracle 与
+  native package/self-test，以及 macOS 完整 Cocoa lifecycle/400×456 reference-native
+  视觉检查、Apple Silicon package/signature/self-test。release job 校验 tag/version/release
+  notes、三资产白名单和双包 checksum 后发布非 draft、非 prerelease 的
+  [Kobashi 3.1.2](https://github.com/xjin6/kobashi/releases/tag/v3.1.2)。
+- **正式资产。** `Kobashi-macOS.zip` 为 **3,889,853 bytes**，SHA-256
+  `44774ba6795e640b294fbc10fcc6e9ed5da181f62c2f50211123f5a4f553c7fd`；
+  `Kobashi.exe` 为 **9,701,888 bytes**，SHA-256
+  `4b2a8ccdb2cecd52cb3c3862a63907faafe271f6c4911e555ff4d9c3e5eca803`；
+  `SHA256SUMS.txt` 为 **162 bytes**，SHA-256
+  `a5f7f16049898d1cb20262d55ed041c3ef787eaf80541f7487e356fb238bc381`。
+  Release 下载文件与 manifest 逐项读回一致，本地 `dist` 已用线上三资产直接覆盖且没有
+  旧包/`.old` 备份。macOS 仅 Apple Silicon；3.0.0 仍是最后的 Intel 版本。
+- **发布能力。** 正式包包含 400×456 紧凑五行面板、31 点底部留白、Windows 3.1.1
+  光学色复原与全实色 renderer、macOS restrained material、五家 launcher toggle gate、
+  行内启动状态、双 profile WorkBuddy v3 事务，以及当前 Windows Anysphere/Cursor-shell
+  Grok Build 的 isolated private-inference adapter。
+- **明确边界。** macOS 3.1.2 继续支持原生 `Grok.app`（`com.grokapp.desktop`）的
+  `GROK_APP_HOME/GROK_HOME` 合同。2026-12-09 官网当前 `Grok Build.app` 是另一套
+  Anysphere/Cursor shell（`com.todesktop.230313mzl4w4u92`、
+  `CURSOR_PRIVATE_INFERENCE_CONFIG`）；其 macOS adapter 不在 3.1.2，不能把 Windows
+  支持描述为该桌面产品已双端完成。后续兼容应保留原生 `Grok.app` fallback，并新增
+  精确签名/bundle/product identity、isolated Electron profile 和 private-inference 启动。
+- **TokenX 对齐。** 以正式 tag source map 和上述平台边界为准；不要复制旧 438 高度、
+  raw opaque palette、单 WorkBuddy profile，或把 xAI Grok CLI、原生 `Grok.app` 与
+  Cursor-shell `Grok Build.app` 当成同一配置合同。
 
 ### 2026-12-09 · 3.1.2 候选视觉复原：v3.1.1 光学色与 31 点底部留白
 
