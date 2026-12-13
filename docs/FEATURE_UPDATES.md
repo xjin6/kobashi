@@ -590,11 +590,17 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **源码覆盖。** 共享 Go 网关和配置覆盖 Apple Silicon 与 Windows。Cocoa 和 Win32 分别
   实现相同的不透明窗口及行内失败交互。Windows PAC、注册表自定义安装发现和真实 5.13.1
   客户端合同仍属于 Windows 主机待验项。
-- **验证状态。** 最终源码的 `go test -race -count=1 ./...`、`go vet ./...`、88 项保留
+- **验证与成品状态。** 最终源码的 `go test -race -count=1 ./...`、`go vet ./...`、88 项保留
   行为 oracle 及完整 `go run ./cmd/build -test-mac` 通过。Cocoa 检查覆盖始终不透明窗口、
   toggle 行内失败、VoiceOver、设备码文案和既有生命周期。Windows x64 完成全包交叉编译
   与 `go vet`。PAC/WPAD、注册表自定义安装、PowerShell launcher、Win32 绘制与无障碍仍待
-  Windows 真机运行。本地双目标成品待本条打包后补记，当前没有发布新的 GitHub Release。
+  Windows 真机运行。两份构建清单的 193 个输入文件哈希一致，并与提交 `20d05d4` 逐项匹配。
+  Apple Silicon `Kobashi-macOS.zip` 为 **4,057,754 bytes**，展开 app 为 **9,606,561 bytes**，
+  SHA-256 `a5c4fb2cd48db1a99d86b1491027ddc85c9336ed61315b947ec5a648adfa74b0`。
+  解包后复核 arm64、0755、完整签名、core 自测、无 `NSVisualEffectView` 链接及 JPEG/PNG
+  双页 PDF 渲染。Windows `Kobashi.exe` 为 **9,947,136 bytes**，SHA-256
+  `7231c51dfc5de0b42f11a2b9b5eaa28b7b196e05f04b80aaf690047cf45c2b7d`，已验证 x64 GUI PE、
+  版本、manifest、资源和新合同标记。两个包仅为本地候选，当前没有发布新的 GitHub Release。
 - **TokenX 对齐。** 对照 title auxiliary request、慢轮后的目录刷新、toggle rollback、
   设备码瞬态错误和 PAC、自定义盘符的受信安装链以及双端实色窗口。保留未知 WorkBuddy
   版本 fail-closed，不能用大版本范围替代客户端合同验收。
