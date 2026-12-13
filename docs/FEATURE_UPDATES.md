@@ -610,6 +610,19 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `Kobashi.exe` 为 **9,947,136 bytes**，SHA-256
   `7ea193ede7f898b4408658a13b3ed22e4db47d590fffbd35d069b62a4bcc9b22`。两项 provenance
   为 `released=false`，等待修正后的 main/tag workflow 验证并发布线上资产。
+- **正式发布。** `v3.1.3` tag 指向发布源提交 `152aa6c`。GitHub Actions
+  [run 49116251160](https://github.com/xjin6/kobashi/actions/runs/49116251160) 在真实 Windows 与
+  Apple Silicon runner 完成全量 race/vet、Windows WinRT PDF、Cocoa visual/lifecycle、
+  双端自测和原生打包，随后发布 non-draft、non-prerelease、Latest 的
+  [Kobashi 3.1.3](https://github.com/xjin6/kobashi/releases/tag/v3.1.3)。线上资产严格为三项。
+  `Kobashi-macOS.zip` 为 **4,025,472 bytes**，SHA-256
+  `f9d792d4a7f193b206ba14f881a39b0800480627993b93fc715c5ff56b1cb90c`。
+  `Kobashi.exe` 为 **9,965,056 bytes**，SHA-256
+  `5982eac9846c8e26dc836d7581d2f4b2f1dce7979c36aa5430f3690462552f8b`。
+  `SHA256SUMS.txt` 为 **162 bytes**，资产 SHA-256
+  `7cfc07b08a9ab50bea49971fef074d932853117a6ab32af7550deddbb4ec95ab`。
+  线上资产已下载覆盖本地 `dist`，校验和、Mac 完整签名、arm64/0755、core 自测与 About
+  字符串均重新读回通过。
 - **TokenX 对齐。** 以 3.1.3 当前能力基线和下列 beta 历史中的触发证据为准。版本自动化
   也应拒绝 prerelease suffix，不能继续从候选号生成安装包或 tag。
 
