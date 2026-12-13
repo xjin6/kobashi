@@ -140,9 +140,7 @@ func claudeToolContent(id, name string, args any) (object, error) {
 		if text == "" {
 			text = "{}"
 		}
-		if json.Unmarshal([]byte(text), &input) != nil {
-			input = nil
-		}
+		input, _ = decodeObject([]byte(text))
 	} else if args == nil {
 		input = object{}
 	}
@@ -778,8 +776,8 @@ func translateClaudeStream(format string, reader io.Reader, writer io.Writer, mo
 			}
 			return complete(nil, true)
 		}
-		var event object
-		if json.Unmarshal([]byte(value), &event) != nil || event == nil {
+		event, decodeErr := decodeObject([]byte(value))
+		if decodeErr != nil {
 			return errors.New("Copilot stream returned invalid JSON")
 		}
 		if str(event["type"]) == "" {

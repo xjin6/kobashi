@@ -233,7 +233,7 @@ func TestAntigravityToolSearchImageAndSignatureRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := jsonBytes(body)
-	chat, err := antigravityChatRequest(body, route, true)
+	chat, err := antigravityChatRequest(t.Context(), body, route, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestAntigravityInvalidDesktopToolNamesRoundTripThroughSafeAliases(t *testin
 		},
 		"toolConfig": object{"functionCallingConfig": object{"mode": "ANY", "allowedFunctionNames": []any{originalName}}},
 	}
-	chat, err := antigravityChatRequest(body, route, true)
+	chat, err := antigravityChatRequest(t.Context(), body, route, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestAntigravityDesktopToolSetRemovesDialectMetadataWithoutRenamingPropertie
 		}})
 	}
 	body := object{"contents": []any{object{"role": "user", "parts": []any{object{"text": "test"}}}}, "tools": []any{object{"functionDeclarations": declarations}}}
-	chat, err := antigravityChatRequest(body, route, true)
+	chat, err := antigravityChatRequest(t.Context(), body, route, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,6 +341,25 @@ func TestAntigravityDesktopToolSetRemovesDialectMetadataWithoutRenamingPropertie
 		if !copilotToolName.MatchString(str(nested(tool, "function", "name"))) {
 			t.Fatal("unsafe tool name reached Copilot", nested(tool, "function", "name"))
 		}
+	}
+}
+
+func TestAntigravitySchemaKeepsLiteralArguments(t *testing.T) {
+	literal := object{"type": "MyCaseSensitiveValue", "$id": "literal", "properties": object{"$schema": "data"}}
+	schema := object{
+		"type": "OBJECT", "properties": object{"$id": object{"type": "STRING"}},
+		"enum": []any{literal}, "const": literal, "default": literal, "examples": []any{literal},
+		"anyOf": []any{object{"type": "OBJECT", "$comment": "annotation", "properties": object{"type": object{"type": "INTEGER"}}}},
+	}
+	result := obj(antigravitySchema(schema))
+	for _, k := range []string{"enum", "const", "default", "examples"} {
+		if !bytes.Equal(jsonBytes(result[k]), jsonBytes(schema[k])) {
+			t.Errorf("%s literal was rewritten: %s", k, jsonBytes(result[k]))
+		}
+	}
+	nestedSchema := obj(arr(result["anyOf"])[0])
+	if nested(result, "properties", "$id", "type") != "string" || nestedSchema["$comment"] != nil || nested(nestedSchema, "properties", "type", "type") != "integer" {
+		t.Fatal("schema-valued keywords were not normalized", result)
 	}
 }
 

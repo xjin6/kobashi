@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/xjin6/kobashi/internal/pdfinput"
 )
 
 func sourceSnapshot(root string) (map[string]string, error) {
@@ -139,7 +141,15 @@ func verifyMac(workspace string, env []string, app, version string, selected []s
 			return fmt.Errorf("missing Go native core identity: %s (%v)", entry.path, err)
 		}
 	}
-	paths := []string{launcher}
+	pdfRenderer := filepath.Join(app, "Contents", "Helpers", "kobashi-pdf")
+	pdfArchitectures, err := machoArchitectures(pdfRenderer)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(pdfArchitectures, expected) {
+		return errors.New("PDF renderer does not match the requested architecture")
+	}
+	paths := []string{launcher, pdfRenderer}
 	for _, entry := range executables {
 		paths = append(paths, entry.path)
 	}
@@ -158,10 +168,31 @@ func verifyMac(workspace string, env []string, app, version string, selected []s
 	if selfTest {
 		for _, entry := range executables {
 			if entry.goArch == runtime.GOARCH {
-				return verifyRuntime(workspace, env, entry.path, version)
+				if err := verifyRuntime(workspace, env, entry.path, version); err != nil {
+					return err
+				}
+				return verifyPDFPages(workspace, pdfinput.Renderer{MacHelper: pdfRenderer})
 			}
 		}
 		fmt.Printf("Runtime self-test skipped: this %s host cannot natively execute the selected %s core.\n", runtime.GOARCH, strings.Join(selected, ","))
+	}
+	return nil
+}
+
+// Exercise the decoder from the extracted archive or the Windows OS decoder
+// on a Windows build host. A valid Go executable alone does not verify the
+// helper's signature, deployment path and working directory.
+func verifyPDFPages(workspace string, renderer pdfinput.Renderer) error {
+	data, err := os.ReadFile(filepath.Join(workspace, "internal", "bridge", "testdata", "document-two-pages.pdf"))
+	if err != nil {
+		return err
+	}
+	pages, err := renderer.Render(context.Background(), data, pdfinput.Limits{MaxPages: 2, MaxPageBytes: pdfinput.MaxPageBytes, MaxTotalBytes: pdfinput.MaxTotalBytes, MIME: "image/jpeg"})
+	if err != nil {
+		return fmt.Errorf("native PDF self-test: %w", err)
+	}
+	if len(pages) != 2 || bytes.Equal(pages[0].Data, pages[1].Data) {
+		return errors.New("native PDF self-test did not produce both distinct fixture pages")
 	}
 	return nil
 }

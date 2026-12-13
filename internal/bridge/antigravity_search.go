@@ -132,6 +132,10 @@ func planAntigravitySearch(body object, route antigravityModel, raw []object, na
 	if err != nil || !recognized {
 		return nil, err
 	}
+	return planAntigravitySearchQuery(query, route, raw, native)
+}
+
+func planAntigravitySearchQuery(query string, route antigravityModel, raw []object, native bool) (*antigravitySearchPlan, error) {
 	if query == "" {
 		return nil, errors.New("Antigravity hosted search query is empty")
 	}

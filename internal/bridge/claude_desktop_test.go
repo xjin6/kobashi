@@ -153,3 +153,144 @@ func TestClaudeGatewayKeyContinuityAndSymlinkRefusal(t *testing.T) {
 		t.Fatal("changed foreign key")
 	}
 }
+
+func TestClaudeRepurposedDesktopProfileSurvivesRefreshAndDisable(t *testing.T) {
+	for _, customKey := range []bool{false, true} {
+		t.Run(map[bool]string{true: "new key", false: "old local key"}[customKey], func(t *testing.T) {
+			a := desktopTestApp(t)
+			dirs := claudeDesktopDirs(a.options.Home, runtime.GOOS, "")
+			if len(dirs) != 2 {
+				t.Skip("unsupported Desktop platform")
+			}
+			target, _ := desktopFiles(dirs)
+			if err := writeDesktopObject(target.Configs[0], object{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.applyClaudeDesktop(nil, false); err != nil {
+				t.Fatal(err)
+			}
+			p, err := readDesktopObject(target.Profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const foreignURL = "https://example.invalid/another-gateway"
+			p["inferenceGatewayBaseUrl"] = foreignURL
+			p["inferenceModels"] = []any{"foreign-only"}
+			if customKey {
+				p["inferenceGatewayApiKey"] = "foreign-key"
+			}
+			if err = writeDesktopObject(target.Profile, p); err != nil {
+				t.Fatal(err)
+			}
+			for _, refresh := range []bool{true, false} {
+				if err = a.applyClaudeDesktop(nil, refresh); err != nil {
+					t.Fatal(err)
+				}
+				live, err := readDesktopObject(target.Profile)
+				if err != nil || !reflect.DeepEqual(live, p) {
+					t.Fatal("repurposed gateway was overwritten on refresh/start")
+				}
+			}
+			if err = a.restoreClaudeDesktop(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readDesktopObject(target.Profile)
+			if !customKey {
+				delete(p, "inferenceGatewayApiKey")
+			}
+			if err != nil || !reflect.DeepEqual(got, p) {
+				t.Fatal("repurposed profile was changed on disable")
+			}
+			meta, err := readDesktopMeta(target.Meta)
+			if err != nil || meta["appliedId"] != claudeProfileID || len(arr(meta["entries"])) != 1 {
+				t.Fatal("user's gateway was unregistered")
+			}
+			if _, err := os.Stat(a.path("claude-desktop-state.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("previous ownership still active")
+			}
+		})
+	}
+}
+
+func TestClaudeSettingsPreserveLargeNumbersOutsideManagedFields(t *testing.T) {
+	a := desktopTestApp(t)
+	dirs := claudeDesktopDirs(a.options.Home, runtime.GOOS, "")
+	if len(dirs) != 2 {
+		t.Skip("unsupported Desktop platform")
+	}
+	target, _ := desktopFiles(dirs)
+	cli := filepath.Join(a.options.Home, ".claude", "settings.json")
+	for _, p := range []string{cli, target.Configs[0]} {
+		if err := writeAtomic(p, []byte(`{"userField":9007199254740993}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.injectClaudeSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.applyClaudeDesktop(nil, false); err != nil {
+		t.Fatal(err)
+	}
+	verify := func() {
+		for _, p := range []string{cli, target.Configs[0]} {
+			b, err := os.ReadFile(p)
+			if err != nil || !strings.Contains(string(b), "9007199254740993") {
+				t.Fatalf("numeric value in %s changed: %s (%v)", filepath.Base(p), b, err)
+			}
+		}
+	}
+	verify()
+	if err := a.restoreClaude(); err != nil {
+		t.Fatal(err)
+	}
+	verify()
+}
+
+func TestClaudeActiveRestartRespectsSameGatewayCredentialAndSelection(t *testing.T) {
+	a := desktopTestApp(t)
+	dirs := claudeDesktopDirs(a.options.Home, runtime.GOOS, "")
+	target, err := desktopFiles(dirs)
+	if err != nil {
+		t.Skip("unsupported Desktop platform")
+	}
+	if err = writeDesktopObject(target.Configs[0], object{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.applyClaudeDesktop(nil, false); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := readDesktopObject(target.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile["inferenceGatewayApiKey"] = "user-edited"
+	profile["modelDiscoveryEnabled"] = false
+	if err = writeDesktopObject(target.Profile, profile); err != nil {
+		t.Fatal(err)
+	}
+	for _, refresh := range []bool{false, true} {
+		if err = a.applyClaudeDesktop(nil, refresh); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readDesktopObject(target.Profile)
+		if err != nil || !reflect.DeepEqual(got, profile) {
+			t.Fatal("same-gateway runtime edits were overwritten", err)
+		}
+	}
+	meta, err := readDesktopMeta(target.Meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta["appliedId"] = "personal"
+	meta["entries"] = append(arr(meta["entries"]), object{"id": "personal", "name": "Personal"})
+	if err = writeDesktopObject(target.Meta, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.applyClaudeDesktop(nil, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readDesktopMeta(target.Meta)
+	if err != nil || !reflect.DeepEqual(got, meta) {
+		t.Fatal("an already active restart reselected the Kobashi profile")
+	}
+}

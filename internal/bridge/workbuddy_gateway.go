@@ -25,20 +25,36 @@ func workbuddyError(w http.ResponseWriter, status int, message string) {
 	respond(w, status, object{"error": object{"message": message, "type": typ, "code": status}})
 }
 
-func visitWorkBuddyToolObjects(value any, visit func(object)) {
-	switch value := value.(type) {
-	case object:
-		if typ := str(value["type"]); (typ == "function" || typ == "function_call") && str(value["name"]) != "" {
-			visit(value)
-		}
-		for _, child := range value {
-			visitWorkBuddyToolObjects(child, visit)
-		}
-	case []any:
-		for _, child := range value {
-			visitWorkBuddyToolObjects(child, visit)
+// A schema example, a tool's returned JSON, or opaque metadata can itself
+// contain {"type":"function","name":...}. Only protocol fields name tools.
+func responseToolFields(body object) []object {
+	var fields []object
+	var addTool func(object)
+	addTool = func(tool object) {
+		switch tool["type"] {
+		case "function":
+			fields = append(fields, tool)
+		case "allowed_tools", "namespace":
+			for _, child := range arr(tool["tools"]) {
+				addTool(obj(child))
+			}
 		}
 	}
+	for _, tool := range arr(body["tools"]) {
+		addTool(obj(tool))
+	}
+	addTool(obj(body["tool_choice"]))
+	for _, key := range []string{"input", "output"} {
+		for _, raw := range arr(body[key]) {
+			if item := obj(raw); item["type"] == "function_call" {
+				fields = append(fields, item)
+			}
+		}
+	}
+	if item := obj(body["item"]); item["type"] == "function_call" {
+		fields = append(fields, item)
+	}
+	return fields
 }
 
 func prepareWorkBuddyRequest(raw []byte, body object, route workbuddyModel) ([]byte, antigravityToolNames, error) {
@@ -56,11 +72,8 @@ func prepareWorkBuddyRequest(raw []byte, body object, route workbuddyModel) ([]b
 	if effort := str(nested(body, "reasoning", "effort")); effort != "" && !contains(route.Efforts, effort) {
 		return nil, names, errors.New("unsupported reasoning effort for this Copilot model")
 	}
-	fields := []object{}
-	visitWorkBuddyToolObjects(body, func(value object) { fields = append(fields, value) })
-	list := []string{}
+	fields := responseToolFields(body)
 	for _, field := range fields {
-		list = append(list, str(field["name"]))
 		if field["type"] == "function" {
 			if antigravityRootProperties(field) {
 				changed = true
@@ -75,37 +88,34 @@ func prepareWorkBuddyRequest(raw []byte, body object, route workbuddyModel) ([]b
 		}
 	}
 	var err error
-	names, err = antigravityNameMap(list)
+	names, err = normalizeToolFields(fields)
 	if err != nil {
 		return nil, names, err
 	}
-	for _, field := range fields {
-		name := str(field["name"])
-		if wire := names.wire(name); wire != name {
-			field["name"] = wire
-			changed = true
-		}
-	}
-	if changed {
+	if changed || len(names.aliases()) > 0 {
 		raw = jsonBytes(body)
 	}
 	return raw, names, nil
 }
 
-func restoreWorkBuddyToolNames(value any, aliases map[string]string) bool {
+func restoreResponsesToolNames(value any, aliases map[string]string) bool {
+	if len(aliases) == 0 {
+		return false
+	}
+	body := obj(value)
 	changed := false
-	switch value := value.(type) {
-	case object:
-		if original, ok := aliases[str(value["name"])]; ok && (value["type"] == "function" || value["type"] == "function_call") {
-			value["name"] = original
+	if body["type"] == "response.function_call_arguments.done" {
+		if original, ok := aliases[str(body["name"])]; ok {
+			body["name"] = original
 			changed = true
 		}
-		for _, child := range value {
-			changed = restoreWorkBuddyToolNames(child, aliases) || changed
-		}
-	case []any:
-		for _, child := range value {
-			changed = restoreWorkBuddyToolNames(child, aliases) || changed
+	}
+	for _, container := range []object{body, obj(body["response"])} {
+		for _, field := range responseToolFields(container) {
+			if original, ok := aliases[str(field["name"])]; ok {
+				field["name"] = original
+				changed = true
+			}
 		}
 	}
 	return changed
@@ -119,31 +129,55 @@ func restoreWorkBuddyToolNames(value any, aliases map[string]string) bool {
 // incompatible extension wherever it appears (including request_usage_entries)
 // and retain all standard totals/cache reads. Strict Responses clients also
 // require output_text.annotations to be an array.
-func normalizeWorkBuddyResponse(value any) bool {
+func normalizeWorkBuddyUsage(value any) bool {
 	changed := false
-	switch value := value.(type) {
+	switch usage := value.(type) {
 	case object:
-		if details, exists := value["cache_write_tokens_details"]; exists {
-			switch details.(type) {
+		if extension, present := usage["cache_write_tokens_details"]; present {
+			switch extension.(type) {
 			case float64, int, int64, json.Number:
 			default:
-				delete(value, "cache_write_tokens_details")
+				delete(usage, "cache_write_tokens_details")
 				changed = true
 			}
 		}
-		if value["type"] == "output_text" {
-			if _, exists := value["annotations"]; !exists {
-				value["annotations"] = []any{}
-				changed = true
-			}
-		}
-		for _, child := range value {
-			changed = normalizeWorkBuddyResponse(child) || changed
+		for _, child := range usage {
+			changed = normalizeWorkBuddyUsage(child) || changed
 		}
 	case []any:
-		for _, child := range value {
-			changed = normalizeWorkBuddyResponse(child) || changed
+		for _, child := range usage {
+			changed = normalizeWorkBuddyUsage(child) || changed
 		}
+	}
+	return changed
+}
+
+func normalizeWorkBuddyResponse(value any) bool {
+	frame := obj(value)
+	response := frame
+	if nestedResponse := obj(frame["response"]); nestedResponse != nil {
+		response = nestedResponse
+	}
+	changed := normalizeWorkBuddyUsage(obj(response["usage"]))
+	normalizePart := func(part object) {
+		if part["type"] == "output_text" {
+			if _, present := part["annotations"]; !present {
+				part["annotations"] = []any{}
+				changed = true
+			}
+		}
+	}
+	normalizePart(obj(frame["part"]))
+	normalizeItem := func(item object) {
+		if item["type"] == "message" {
+			for _, part := range arr(item["content"]) {
+				normalizePart(obj(part))
+			}
+		}
+	}
+	normalizeItem(obj(frame["item"]))
+	for _, item := range arr(response["output"]) {
+		normalizeItem(obj(item))
 	}
 	return changed
 }
@@ -159,7 +193,7 @@ func workbuddyResponse(data []byte, aliases map[string]string, model modelAlias)
 		return nil, errors.New("unexpected data after WorkBuddy response")
 	}
 	changed := normalizeWorkBuddyResponse(value)
-	changed = restoreWorkBuddyToolNames(value, aliases) || changed
+	changed = restoreResponsesToolNames(value, aliases) || changed
 	if response := obj(value); model.From != "" && model.To != "" && model.From != model.To && response["model"] == model.From {
 		response["model"] = model.To
 		changed = true
@@ -173,7 +207,7 @@ func workbuddyResponse(data []byte, aliases map[string]string, model modelAlias)
 func workbuddyStream(input io.Reader, output io.Writer, aliases map[string]string, model modelAlias, onEvent func(object)) error {
 	ids := sseIDs{alias: model}
 	return readSSE(input, func(event sseEvent) error {
-		value, name := event.data()
+		value, name := event.exactData()
 		changed := false
 		if value != nil {
 			observed := value
@@ -186,7 +220,7 @@ func workbuddyStream(input io.Reader, output io.Writer, aliases map[string]strin
 			}
 			changed = ids.normalize(value)
 			changed = normalizeWorkBuddyResponse(value) || changed
-			changed = restoreWorkBuddyToolNames(value, aliases) || changed
+			changed = restoreResponsesToolNames(value, aliases) || changed
 			if changed {
 				event = event.withData(value)
 			}
@@ -313,7 +347,7 @@ func (a *App) workbuddyGateway(w http.ResponseWriter, r *http.Request) {
 	var chatPlan *workbuddyChatPlan
 	if route.Format == "chat" {
 		var payload object
-		payload, chatPlan, err = a.workbuddyChatRequest(body, *route, toolNames)
+		payload, chatPlan, err = a.workbuddyChatRequest(ctx, body, *route, toolNames)
 		if err != nil {
 			workbuddyError(w, 400, err.Error())
 			return
@@ -333,7 +367,13 @@ func (a *App) workbuddyGateway(w http.ResponseWriter, r *http.Request) {
 			fail(401, errors.New("session changed"))
 			return
 		}
-		response, e := a.request(ctx, "POST", "https://api.githubcopilot.com"+route.Endpoint, upstreamBody, grokRequestHeaders(bearer, upstreamPayload, upstreamPath))
+		requestHeaders := grokRequestHeaders(bearer, upstreamPayload, upstreamPath)
+		if chatPlan != nil {
+			// A tool result's media must have a user role on the Chat wire.
+			// Its initiator still comes from WorkBuddy's original Responses turn.
+			requestHeaders.Set("X-Initiator", grokRequestHeaders(bearer, body, "/v1/responses").Get("X-Initiator"))
+		}
+		response, e := a.request(ctx, "POST", "https://api.githubcopilot.com"+route.Endpoint, upstreamBody, requestHeaders)
 		if e != nil {
 			fail(502, e)
 			return

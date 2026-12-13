@@ -290,6 +290,17 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		}
 		id = str(body["model"])
 	}
+	var cliSearchQuery string
+	if sessionModel := geminiCLISearchSessionModel(r.UserAgent(), id, method); r.Method == "POST" && sessionModel != "" {
+		body, err = readObject(r.Body, 128<<20)
+		if err != nil {
+			fail(400, errors.New("Invalid GenAI request JSON"))
+			return
+		}
+		if query, recognized := geminiCLISearchQuery(body); recognized {
+			cliSearchQuery, id = query, sessionModel
+		}
+	}
 	route := resolveAntigravityModel(models, id)
 	if route == nil {
 		failHTTP(404, "This Gemini model or effort is not available on the connected Copilot account")
@@ -303,7 +314,7 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		antigravityError(w, 404, "Unsupported GenAI method")
 		return
 	}
-	if !nativeChat {
+	if !nativeChat && body == nil {
 		body, err = readObject(r.Body, 128<<20)
 		if err != nil {
 			fail(400, errors.New("Invalid GenAI request JSON"))
@@ -317,7 +328,12 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, object{"totalTokens": antigravityTokenEstimate(body)})
 		return
 	}
-	search, err := planAntigravitySearch(body, *route, raw, nativeChat, method)
+	var search *antigravitySearchPlan
+	if cliSearchQuery != "" {
+		search, err = planAntigravitySearchQuery(cliSearchQuery, *route, raw, false)
+	} else {
+		search, err = planAntigravitySearch(body, *route, raw, nativeChat, method)
+	}
 	if err != nil {
 		failHTTP(400, err.Error())
 		return
@@ -339,11 +355,12 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 	stream := method == "streamGenerateContent" || (nativeChat && body["stream"] == true)
 	var toolNames antigravityToolNames
 	var payload object
+	toolTurn := antigravityToolTurn(body, nativeChat)
 	if nativeChat {
 		payload = body
-		wire, toolNames, err = nativeAgyPayload(wire, payload, *route)
+		wire, toolNames, err = nativeAgyPayload(ctx, wire, payload, *route)
 	} else {
-		payload, err = antigravityChatRequest(body, *route, stream)
+		payload, err = antigravityChatRequest(ctx, body, *route, stream)
 		if err == nil {
 			toolNames = takeAntigravityToolNames(payload)
 			wire = jsonBytes(payload)
@@ -370,7 +387,11 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 			fail(401, errors.New("session changed"))
 			return
 		}
-		response, e := a.request(ctx, "POST", "https://api.githubcopilot.com"+route.Endpoint, upstreamBody, grokRequestHeaders(bearer, payload, "/v1/chat/completions"))
+		headers := grokRequestHeaders(bearer, payload, "/v1/chat/completions")
+		if toolTurn {
+			headers.Set("X-Initiator", "agent")
+		}
+		response, e := a.request(ctx, "POST", "https://api.githubcopilot.com"+route.Endpoint, upstreamBody, headers)
 		if e != nil {
 			fail(502, e)
 			return

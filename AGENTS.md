@@ -9,8 +9,9 @@ as the only repository instruction entry point, without separate agent-specific
 rule files. Other documents may explain architecture, specifications and
 validation history, but must link here for working conventions.
 
-Kobashi is a native local bridge that proxies inference for Codex, Claude Desktop,
-Grok, Antigravity, WorkBuddy and WorkBuddy AI. The shared core is Go; macOS uses Cocoa/Swift and Windows uses Win32/Go.
+Kobashi is a native local bridge that proxies inference for Codex, Claude Code,
+Claude Desktop, Grok, Antigravity, standalone Gemini CLI, WorkBuddy and WorkBuddy AI.
+The shared core is Go. macOS uses Cocoa/Swift and Windows uses Win32/Go.
 Native packages contain no Node.js runtime, browser engine or HTML interface.
 JavaScript files retained under `legacy/` are development references for the v2.4.3 migration
 baseline. Use the current [feature ledger](docs/FEATURE_UPDATES.md) and that retained
@@ -132,17 +133,20 @@ separate mechanism). `App.initialize()` migrates the legacy
 `~/.codex/ccb-session.json`; do not put Kobashi state back in the client directory.
 Preserve persisted Grok toggle/revision and gateway key paths across upgrades.
 
-Grok desktop identity differs by platform. macOS uses the native Grok app and
-its managed `GROK_APP_HOME` / `GROK_HOME`. The Windows product named Grok Build
-is an Anysphere-signed Cursor shell whose executable and AppUserModel identity
-remain Cursor. Treat it as Grok Build only when the executable metadata,
-Authenticode signer and bundled `product.json` branding all match the reviewed
-identity. Launch it with a Kobashi-owned `--user-data-dir`, extensions directory,
-HOME/USERPROFILE and `CURSOR_PRIVATE_INFERENCE_CONFIG`; pass the loopback key via
-the declared `env_key`, never a literal TOML secret. Never attach the managed
-configuration to, reuse, foreground or modify a personal Cursor/Grok Build
-profile. The two desktop contracts may use different native configuration
-shapes while publishing the same account-visible xAI models and gateway behavior.
+On macOS, prefer the existing native `Grok.app` with its managed
+`GROK_APP_HOME` / `GROK_HOME`. When it is absent, Grok Build.app 3.33.38
+uses the Cursor private-inference contract. Before launching it, verify the
+signed Anysphere bundle and executable, and match the sealed `product.json`
+Grok branding, version and commit to the reviewed values in
+`internal/bridge/grok_build_macos.go`. A machine-wide Cursor private-inference
+policy takes precedence. To foreground a managed Mac window, verify its lock
+PID, live socket ownership and exact executable before activation.
+Windows Grok Build retains Cursor executable and AppUserModel identities. Verify
+the executable metadata, Authenticode signer and bundled Grok branding on Windows.
+For both Grok Build launchers, use Kobashi-owned user-data, extensions, HOME
+and `CURSOR_PRIVATE_INFERENCE_CONFIG`. Pass the loopback key through the declared
+`env_key` and keep it out of TOML. Never attach managed configuration to, reuse,
+foreground or modify a personal Cursor/Grok Build profile.
 
 Antigravity owns its Google login/keychain and personal conversations. The default
 Antigravity profile must remain untouched. Kobashi writes `gateway` and `models`
@@ -173,6 +177,15 @@ For search acceptance, also verify the visible native search step and a clickabl
 source link in the final answer.
 Keep real-account acceptance separate from automated tests and within the
 user-authorized request budget.
+
+Standalone Gemini CLI shares the authenticated Antigravity GenAI endpoint.
+Preserve the client-owned `read_file` result and its following inline media as one
+tool result when forming Chat history. Keep its `google_web_search` utility
+recognition scoped to the reviewed client version and request shape, verify the
+selected account model and an eligible hosted search model, and send only the
+search query to the helper. CLI integration must preserve the personal Gemini
+profile. The client versions and exercised paths are recorded in the
+[compatibility report](docs/NON_CODEX_COMPATIBILITY.md).
 
 WorkBuddy and WorkBuddy AI own their personal logins, official models,
 conversations, workspaces, plugins, MCP configuration, Remote Host state and
@@ -284,6 +297,18 @@ mode (755), Apple Silicon architecture, full bundle signature and a no-side-effe
 runtime `--self-test`. Windows builds
 validate x64 GUI PE and resources; Windows-host builds also execute `--self-test`.
 Only host-matching architectures are executed.
+
+Keep inline PDF bytes on the native Messages and Responses document paths.
+For a vision-capable Chat route, decode the bytes with `internal/pdfinput`,
+preserve page order, and include ordinary images when enforcing the model's
+image limit. Never open a client-supplied local path or fetch a document URL to
+implement this conversion. macOS stages the arm64 Core Graphics renderer at
+`Contents/Helpers/kobashi-pdf` and verifies its mode, architecture and signature
+inside the extracted app. Windows uses the bundled script with the system
+Windows PowerShell and Windows.Data.Pdf. On each matching host, packaging checks
+the two-page fixture with the native decoder. For renderer changes, use the
+shared fixture to check the printed first page, scanned second page and their
+colored features in the rendered coordinates.
 
 Run the Go tests and appropriate isolated native checks for implementation changes.
 Use the Windows native tests on a Windows host and the Cocoa checks on a Mac host.

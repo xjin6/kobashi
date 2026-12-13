@@ -38,7 +38,7 @@ func checkAntigravityCLI(t *testing.T, binary, protocol string) {
 	var phase, phaseCalls atomic.Int32
 	var expectedEffort atomic.Value
 	expectedEffort.Store("high")
-	var textFixture, imageFixture string
+	var textFixture, imageFixture, pdfFixture string
 	a := antigravityTestApp(t, func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "api.githubcopilot.com" || r.URL.Path != "/chat/completions" {
 			return nil, fmt.Errorf("unexpected native-test upstream: %s", r.URL.Host+r.URL.Path)
@@ -66,6 +66,8 @@ func checkAntigravityCLI(t *testing.T, binary, protocol string) {
 			path := textFixture
 			if phase.Load() == 2 {
 				path = imageFixture
+			} else if phase.Load() == 3 {
+				path = pdfFixture
 			}
 			message = object{"tool_calls": []any{object{"index": 0, "id": "call-native-read", "type": "function", "function": object{"name": "read_file", "arguments": string(jsonBytes(object{"Path": path}))}, "extra_content": object{"google": object{"thought_signature": "c3ludGhldGlj"}}}}}
 			finish = "tool_calls"
@@ -96,6 +98,9 @@ func checkAntigravityCLI(t *testing.T, binary, protocol string) {
 			if phase.Load() == 2 && (!strings.Contains(wire, "data:image/png;base64,") || r.Header.Get("Copilot-Vision-Request") != "true") {
 				return nil, fmt.Errorf("native tool image did not reach Copilot")
 			}
+			if phase.Load() == 3 && (strings.Count(wire, "data:image/") != 2 || !strings.Contains(wire, "Showing binary file of type application/pdf") || r.Header.Get("Copilot-Vision-Request") != "true" || r.Header.Get("X-Initiator") != "agent") {
+				return nil, fmt.Errorf("native PDF result did not reach Copilot as two vision pages in the tool's turn")
+			}
 		}
 		message["role"] = "assistant"
 		if body["stream"] != true {
@@ -123,14 +128,22 @@ func checkAntigravityCLI(t *testing.T, binary, protocol string) {
 	}
 	textFixture = filepath.Join(work, "fixture.txt")
 	imageFixture = filepath.Join(work, "fixture.png")
+	pdfFixture = filepath.Join(work, "fixture.pdf")
 	if err := os.WriteFile(textFixture, []byte("KOBASHI_TOOL_FIXTURE"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(imageFixture, assets.Antigravity, 0600); err != nil {
 		t.Fatal(err)
 	}
+	pdf, err := os.ReadFile("testdata/document-two-pages.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pdfFixture, pdf, 0600); err != nil {
+		t.Fatal(err)
+	}
 	permissions := []string{}
-	for _, file := range []string{textFixture, imageFixture} {
+	for _, file := range []string{textFixture, imageFixture, pdfFixture} {
 		permissions = append(permissions, "read_file("+file+")", "read_file("+filepath.ToSlash(file)+")")
 	}
 	if err := writeJSON(filepath.Join(a.options.Home, ".gemini", "antigravity-cli", "settings.json"), object{"permissions": object{"allow": permissions}}); err != nil {
@@ -189,10 +202,10 @@ func checkAntigravityCLI(t *testing.T, binary, protocol string) {
 	for _, scenario := range []struct {
 		id         int32
 		name, path string
-	}{{1, "text tool", textFixture}, {2, "image tool", imageFixture}} {
-		if scenario.id == 2 && protocol == "openai" {
+	}{{1, "text tool", textFixture}, {2, "image tool", imageFixture}, {3, "PDF tool", pdfFixture}} {
+		if scenario.id >= 2 && protocol == "openai" {
 			continue
-		} // The client omits inline tool-result images in OpenAI mode.
+		} // The client omits tool-result binaries in OpenAI mode.
 		phase.Store(scenario.id)
 		phaseCalls.Store(0)
 		out = run("--model=gemini-4-neon@high", "--disable-slash-commands", "--print-timeout=45s", "--output-format=json", "--print=Read "+scenario.path+" and report the marker. Only read that file.")

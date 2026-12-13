@@ -131,6 +131,7 @@ func TestWorkBuddyResponsesCatalogRejectsUnprovenModels(t *testing.T) {
 		{"policy": object{"state": "disabled"}},
 		{"model_picker_enabled": false},
 		{"supported_endpoints": []any{"/chat/completions"}},
+		{"id": "gemini-third-party", "vendor": "Unverified", "supported_endpoints": []any{"/chat/completions"}},
 		{"capabilities": object{"type": "chat", "supports": object{"streaming": true, "tool_calls": false}, "limits": nested(base, "capabilities", "limits")}},
 		{"capabilities": object{"type": "chat", "supports": object{"streaming": true, "tool_calls": true}, "limits": object{"max_prompt_tokens": 1000}}},
 		{"id": "../../escape"},

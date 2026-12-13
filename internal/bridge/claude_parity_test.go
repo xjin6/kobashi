@@ -113,7 +113,15 @@ func TestServiceBehaviorMatchesV243JavaScript(t *testing.T) {
 				}
 				got = listing
 			case "request":
-				got, err = translateClaudeRequest(str(input["format"]), obj(input["body"]), obj(input["model"]))
+				got, err = translateClaudeRequest(t.Context(), str(input["format"]), obj(input["body"]), obj(input["model"]))
+				// v2.4.3 replaced every Chat PDF with an omission notice. The
+				// oracle's one-byte dummy PDF must now fail before forwarding.
+				if fixture["name"] == "document-chat" {
+					if err == nil {
+						t.Fatalf("malformed PDF was accepted: %v", got)
+					}
+					return
+				}
 			case "response":
 				got, err = translateClaudeResponse(str(input["format"]), obj(input["body"]), str(input["model"]), str(input["upstream"]))
 			case "stream":

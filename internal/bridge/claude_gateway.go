@@ -47,43 +47,105 @@ func (a *App) claudeSessionCheck() func() bool {
 		return enabled && token != "" && a.state.Claude && a.accountGeneration == gen && a.state.Token == token
 	}
 }
-func claudeRequestHeaders(token string, route claudeRoute, body object, client http.Header, stream bool) http.Header {
+func claudeContentHasImages(parts []any) bool {
+	for _, raw := range parts {
+		part := obj(raw)
+		switch part["type"] {
+		case "image", "image_url", "input_image":
+			return true
+		case "tool_result":
+			if claudeContentHasImages(arr(part["content"])) {
+				return true
+			}
+		case "document":
+			if nested(part, "source", "type") == "content" && claudeContentHasImages(arr(nested(part, "source", "content"))) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Messages combines consecutive turns of the same role. Claude Code's Read
+// returns the PDF/image as a sibling of its tool_result, rather than nesting
+// it in the result. A new user prompt (even with a tool result) stays user.
+func claudeAgentTurn(messages []any) bool {
+	if len(messages) == 0 {
+		return false
+	}
+	last := obj(messages[len(messages)-1])
+	if last["role"] == "assistant" {
+		return true
+	}
+	if last["role"] != "user" {
+		return false
+	}
+	first := len(messages) - 1
+	for first > 0 && obj(messages[first-1])["role"] == "user" {
+		first--
+	}
+	if first == 0 || obj(messages[first-1])["role"] != "assistant" {
+		return false
+	}
+	calls := map[string]bool{}
+	for _, raw := range arr(obj(messages[first-1])["content"]) {
+		call := obj(raw)
+		if id := str(call["id"]); call["type"] == "tool_use" && id != "" {
+			calls[id] = true
+		}
+	}
+	matched := false
+	for _, message := range messages[first:] {
+		blocks := arr(obj(message)["content"])
+		if len(blocks) == 0 {
+			return false
+		}
+		for _, raw := range blocks {
+			b := obj(raw)
+			switch b["type"] {
+			case "tool_result":
+				id := str(b["tool_use_id"])
+				if !calls[id] {
+					return false
+				}
+				delete(calls, id)
+				matched = true
+			case "document", "image":
+				if !matched {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return matched
+}
+
+func claudeRequestHeaders(token string, route claudeRoute, body, payload object, client http.Header) http.Header {
 	h := headers(token)
 	h.Set("X-GitHub-Api-Version", "2025-10-01")
 	h.Set("Accept", "application/json")
-	if stream {
+	if payload["stream"] == true {
 		h.Set("Accept", "text/event-stream")
 	}
-	continuation := false
-	messages := arr(body["messages"])
-	if len(messages) > 0 {
-		last := obj(messages[len(messages)-1])
-		continuation = last["role"] == "assistant"
-		if content := arr(last["content"]); len(content) > 0 {
-			all := true
-			for _, b := range content {
-				all = all && obj(b)["type"] == "tool_result"
-			}
-			continuation = continuation || all
-		}
-	}
 	h.Set("X-Initiator", "user")
-	if continuation {
+	if claudeAgentTurn(arr(body["messages"])) {
 		h.Set("X-Initiator", "agent")
 	}
-	for _, m := range messages {
-		for _, b := range arr(obj(m)["content"]) {
-			block := obj(b)
-			if block["type"] == "image" {
-				h.Set("Copilot-Vision-Request", "true")
-			}
-			if block["type"] == "tool_result" {
-				for _, p := range arr(block["content"]) {
-					if obj(p)["type"] == "image" {
-						h.Set("Copilot-Vision-Request", "true")
-					}
-				}
-			}
+	items := arr(payload["messages"])
+	if route.Format == "responses" {
+		items = arr(payload["input"])
+	}
+	for _, item := range items {
+		message := obj(item)
+		content := arr(message["content"])
+		if message["type"] == "function_call_output" {
+			content = arr(message["output"])
+		}
+		if claudeContentHasImages(content) {
+			h.Set("Copilot-Vision-Request", "true")
+			break
 		}
 	}
 	if route.Format == "messages" {
@@ -133,7 +195,7 @@ func (a *App) claudeForward(ctx context.Context, route claudeRoute, body, payloa
 		if !valid() {
 			return nil, gatewayFailure(401, "Claude bridge session changed")
 		}
-		response, err := a.request(ctx, "POST", "https://api.githubcopilot.com"+route.Path, bytes, claudeRequestHeaders(bearer, route, body, client, payload["stream"] == true))
+		response, err := a.request(ctx, "POST", "https://api.githubcopilot.com"+route.Path, bytes, claudeRequestHeaders(bearer, route, body, payload, client))
 		if err != nil {
 			return nil, err
 		}
@@ -274,7 +336,7 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if plan == nil {
-		payload, err = translateClaudeRequest(route.Format, body, route.Model)
+		payload, err = translateClaudeRequest(ctx, route.Format, body, route.Model)
 		if err != nil {
 			claudeError(w, 400, err.Error())
 			return
@@ -356,8 +418,8 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(data)
 			return
 		}
-		var upstream object
-		if json.Unmarshal(data, &upstream) != nil {
+		upstream, e := decodeObject(data)
+		if e != nil {
 			fail(errors.New("Invalid Copilot JSON response"))
 			return
 		}

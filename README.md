@@ -5,7 +5,11 @@ your GitHub Copilot subscription.
 
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
-the local configuration needed to use them. The current public release is **3.1.2**.
+the local configuration needed to use them. The downloads below are the current
+public release, **3.1.2**. The local **3.1.3-beta.1** candidate adds PDF support
+for vision-capable Chat routes, a launcher for Grok Build on Mac, and verified
+standalone Gemini CLI integration. Client versions, tests and remaining limits
+are recorded in the [compatibility report](docs/NON_CODEX_COMPATIBILITY.md).
 
 Kobashi 3.1 uses a native Go core with Cocoa on macOS and Win32 on Windows.
 Its packages contain no Node.js runtime, browser engine, or Web UI.
@@ -80,12 +84,19 @@ a version that adds a new MCP tool.
 - Dynamic mapping from the Claude model picker to compatible Copilot models and
   their supported reasoning levels.
 - Claude Code WebSearch through Copilot-hosted search, including source links.
+- In **3.1.3-beta.1**, the gateway preserves an inline PDF as a document on
+  Anthropic Messages and as an input file on Responses. For a vision-capable
+  Chat model, Kobashi renders the pages locally. Claude Code's native `Read`
+  tool can return a PDF alongside its tool result.
 
 ### Grok Build
 
 - A local OpenAI-compatible gateway for enabled xAI Grok models.
-- On macOS, the Grok icon launches a managed desktop profile whose model choices
-  and reasoning levels follow the connected Copilot account.
+- On macOS, v3.1.2 supports the native `Grok.app` and its managed profile.
+  **3.1.3-beta.1** also recognizes the Anysphere-signed `Grok Build.app`
+  3.33.38 when the older native app is absent. The launcher checks the signed
+  bundle and Grok product identity, uses separate user-data and extensions
+  directories, and respects a machine-wide Cursor private-inference policy.
 - On Windows, the product distributed as Grok Build is an Anysphere-signed
   Cursor shell. Kobashi verifies that exact Grok-branded identity, then launches
   a separate Kobashi user-data/extensions profile with the current private-
@@ -110,11 +121,21 @@ a version that adds a new MCP tool.
 - Selecting a reasoning level maps `model@level` to the Copilot model's advertised
   `reasoning_effort`. The current Neon catalog exposes Low, Medium, High and XHigh;
   Kobashi does not invent or silently downgrade levels.
+- In **3.1.3-beta.1**, the default GenAI mode accepts inline PDFs from both the
+  desktop attachment picker and the client's `read_file` tool. Kobashi sends
+  each page, in order, as an image to the selected vision-capable Gemini model.
+  Text, diagrams and scanned pages stay visible. The conversion accepts up to
+  16 MiB per PDF, 24 MiB of PDF input per request, and 12 rendered pages across
+  the request. The model's image and byte limits can lower those ceilings.
+  Encrypted PDFs and oversized inputs produce an error. For a longer document,
+  attach a smaller page range. In explicit OpenAI compatibility mode, agy 1.5.30
+  omits the PDF bytes from `read_file`. Select GenAI and reopen the managed window
+  to use that tool with PDFs.
 - Both routes add an empty `properties` map when a function's root schema is
   `type: object` and omits that field. Copilot Gemini rejects the desktop
   client's zero-argument `list_plugin_accounts` declaration without it. This
   keeps every tool, its arguments and its permissions intact.
-- Antigravity 2.38 currently declares 18 built-in client tools in an empty
+- Antigravity Desktop 2.38 and 2.40.0 declared 18 built-in client tools in an empty
   workspace. Kobashi preserves all 18. `search_web` uses Copilot hosted Web
   Search for its separate search-utility request, validates returned URLs and
   supplies the summary and sources back to Neon. The final answer, reasoning
@@ -133,8 +154,9 @@ agent orchestration, scheduling, questions and web search. Optional MCP tools ar
 added dynamically by Antigravity and therefore have no fixed count. Google-account
 plugin services, Marketplace entitlements and Voice still require Antigravity's
 own login and are not acquired from a Copilot model entitlement. Other hosted
-Gemini tools, Google file/cache references, and binary non-image inputs remain
-unsupported. `countTokens` is a local estimate, not the upstream model's exact
+Gemini tools and Google file/cache references remain unsupported. The candidate's
+document adapter accepts inline PDF bytes. Audio, video and other binary document
+formats remain outside this route. `countTokens` is a local estimate, not the upstream model's exact
 tokenizer. See [third-party notices](THIRD_PARTY_NOTICES.md).
 The upstream error is returned to the managed client. Local diagnostics retain
 only status/code/parameter plus a content-free request shape summary; prompts,
@@ -142,6 +164,18 @@ tool names/descriptions, schema property names and credentials are not logged.
 Desktop/MCP function names that Chat Completions cannot accept are represented by
 stable wire aliases and restored before Antigravity sees them. The GenAI adapter
 removes JSON Schema dialect metadata without changing real parameter properties.
+
+### Standalone Gemini CLI
+
+The **3.1.3-beta.1** candidate also supports the official Gemini CLI 0.73.0
+through the Antigravity GenAI gateway. Enable Antigravity in Kobashi. For a
+separate CLI session, select API-key authentication, set `GOOGLE_GEMINI_BASE_URL`
+to `http://127.0.0.1:18925`, and supply the local key from
+`~/.kobashi/antigravity-gateway.key` through `GEMINI_API_KEY`. Use a Gemini
+model offered by the connected Copilot account. These settings apply to the CLI
+process. Kobashi does not manage a personal Gemini login or install the CLI.
+The verified client paths include PDF results from `read_file` and cited results
+from `google_web_search`. [Compatibility and validation](docs/NON_CODEX_COMPATIBILITY.md)
 
 ### WorkBuddy and WorkBuddy AI
 
@@ -193,7 +227,7 @@ removes JSON Schema dialect metadata without changing real parameter properties.
   Enterprise policy may hide local custom models; Kobashi does not bypass that
   policy.
 - The fifth platform row and desktop launcher are implemented for Windows and
-  Apple Silicon macOS. The unreleased 3.1.2 candidate uses a compact 400×456
+  Apple Silicon macOS. The public 3.1.2 release uses a compact 400×456
   logical-pixel dashboard with one continuous five-row panel; the launcher
   uses the near-full green WorkBuddy artwork inside the shared one-pixel tile
   border, hover border and blue glow; the status menu uses its separate
@@ -239,6 +273,9 @@ go run ./cmd/build -target windows # dist/Kobashi.exe
 ```
 
 The macOS package targets Apple Silicon and includes one Go core and one Cocoa launcher.
+The candidate also bundles a signed Core Graphics PDF renderer. On Windows,
+the EXE invokes the built-in Windows PowerShell and Windows.Data.Pdf runtime to
+render pages.
 ZIP download size and extracted `.app` size are separate measurements; build
 provenance records both.
 
@@ -263,7 +300,7 @@ To check an official Antigravity CLI against the isolated native gateway fixture
 set `KOBASHI_ANTIGRAVITY_BIN` to that executable and run
 `go test ./internal/bridge -run TestAntigravityNativeGatewayContract -count=1 -v`.
 It uses synthetic credentials, a temporary home/workspace and mock Copilot replies;
-its file permissions cover only two temporary read fixtures.
+its file permissions cover only temporary text, image and PDF fixtures.
 
 The retained JavaScript code under `legacy/` and fixture-generating scripts are development-only
 behavior references. They are not included in native packages. Native source,

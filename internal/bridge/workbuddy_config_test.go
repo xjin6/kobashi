@@ -508,6 +508,30 @@ func TestWorkBuddyCompatibleSidecarLockWaitsAndRecoversStaleDirectory(t *testing
 	}
 }
 
+func TestWorkBuddyStaleNonemptyLockHonorsCancellation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.json")
+	lock := workbuddyLockPath(path)
+	if err := os.Mkdir(lock, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(lock, "client-data")
+	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := withWorkBuddyLock(ctx, path, func() error { t.Fatal("took a nonempty lock"); return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lock error = %v", err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "keep" {
+		t.Fatalf("existing lock contents changed: %q, %v", data, err)
+	}
+}
+
 func TestWorkBuddyConfigAndOwnershipJournalPublishAsOneLogicalCommit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix mode bits provide the deterministic second-publication failure")

@@ -17,6 +17,7 @@
 *.png binary
 *.ico binary
 *.icns binary
+*.pdf binary
 *.zip binary
 *.rar binary
 *.exe binary

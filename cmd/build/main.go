@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xjin6/kobashi/internal/pdfinput"
 	"github.com/xjin6/kobashi/internal/winicon"
 )
 
@@ -311,6 +312,9 @@ func buildPackage(workspace, output string, env []string, version, buildDate str
 			if err = verifyRuntime(workspace, env, filepath.Join(output, name), version); err != nil {
 				return 0, err
 			}
+			if err = verifyPDFPages(workspace, pdfinput.Renderer{}); err != nil {
+				return 0, err
+			}
 		}
 	} else {
 		if err = buildMac(workspace, output, env, version, buildDate, plan.Architectures); err != nil {
@@ -362,6 +366,14 @@ func buildMac(workspace, output string, env []string, version, buildDate string,
 	if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-O", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "-framework", "Cocoa", "-target", architecture.swiftArch+"-apple-macos12", "macos/main.swift", "-o", launcher); err != nil {
 		return err
 	}
+	helpers := filepath.Join(app, "Helpers")
+	if err := os.MkdirAll(helpers, 0755); err != nil {
+		return err
+	}
+	pdfRenderer := filepath.Join(helpers, "kobashi-pdf")
+	if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-O", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "-target", architecture.swiftArch+"-apple-macos12", "macos/pdf_renderer.swift", "-o", pdfRenderer); err != nil {
+		return err
+	}
 	if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swift", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "macos/icon.swift", filepath.Join(workspace, "assets", "kobashi-icon.png"), filepath.Join(output, "AppIcon.iconset")); err != nil {
 		return err
 	}
@@ -388,14 +400,14 @@ func buildMac(workspace, output string, env []string, version, buildDate string,
 			return err
 		}
 		mode := os.FileMode(0644)
-		if entry.IsDir() || strings.Contains(filepath.ToSlash(path), "/MacOS/") || strings.Contains(filepath.ToSlash(path), "/Resources/bin/") {
+		if entry.IsDir() || path == pdfRenderer || strings.Contains(filepath.ToSlash(path), "/MacOS/") || strings.Contains(filepath.ToSlash(path), "/Resources/bin/") {
 			mode = 0755
 		}
 		return os.Chmod(path, mode)
 	}); err != nil {
 		return err
 	}
-	sign := []string{}
+	sign := []string{pdfRenderer}
 	for _, architecture := range specs {
 		sign = append(sign, filepath.Join(binaries, architecture.binary))
 	}

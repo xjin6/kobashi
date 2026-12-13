@@ -16,7 +16,7 @@ type sseEvent struct {
 	suffix     string
 }
 
-func (e sseEvent) data() (object, string) {
+func (e sseEvent) payload() (string, string) {
 	data := []string{}
 	name := ""
 	for _, line := range e.lines {
@@ -32,10 +32,23 @@ func (e sseEvent) data() (object, string) {
 			name = value
 		}
 	}
+	return strings.Join(data, "\n"), name
+}
+
+func (e sseEvent) data() (object, string) {
+	payload, name := e.payload()
 	var v object
-	if json.Unmarshal([]byte(strings.Join(data, "\n")), &v) != nil {
+	if json.Unmarshal([]byte(payload), &v) != nil {
 		return nil, name
 	}
+	return v, name
+}
+
+// Used when a non-Codex adapter re-encodes a frame after changing a tool
+// name. Preserve application-defined numeric fields, including integers >2^53.
+func (e sseEvent) exactData() (object, string) {
+	payload, name := e.payload()
+	v, _ := decodeObject([]byte(payload))
 	return v, name
 }
 func (e sseEvent) withData(v object) sseEvent {
@@ -157,7 +170,13 @@ func (n *sseIDs) normalize(event object) bool {
 		}
 	}
 	fix(event, "response_id", &n.response)
-	if value, ok := event["output_index"].(float64); ok && value == float64(int(value)) {
+	value, ok := event["output_index"].(float64)
+	if exact, isNumber := event["output_index"].(json.Number); isNumber {
+		var err error
+		value, err = exact.Float64()
+		ok = err == nil
+	}
+	if ok && value == float64(int(value)) {
 		i := int(value)
 		item(obj(event["item"]), i)
 		state := n.items[i]

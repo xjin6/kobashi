@@ -1,17 +1,17 @@
 package bridge
 
 // CC Switch's AgyAdapter (MIT; see THIRD_PARTY_NOTICES.md) uses Antigravity's
-// own OpenAI Chat codec when the upstream speaks Chat. Only a selected
-// @effort changes the upstream model ID and reasoning_effort. The two
-// Copilot-specific repairs below are limited to tool declarations and names.
+// own OpenAI Chat codec when the upstream speaks Chat. The adapter handles
+// model effort, inline PDFs and the upstream's function schema/name limits.
 import (
+	"context"
 	"errors"
 	"io"
 	"sort"
 	"strings"
 )
 
-func nativeAgyPayload(raw []byte, body object, route antigravityModel) ([]byte, antigravityToolNames, error) {
+func nativeAgyPayload(ctx context.Context, raw []byte, body object, route antigravityModel) ([]byte, antigravityToolNames, error) {
 	var names antigravityToolNames
 	if len(arr(body["messages"])) == 0 {
 		return nil, names, errors.New("Chat Completions requires a non-empty messages array")
@@ -21,14 +21,30 @@ func nativeAgyPayload(raw []byte, body object, route antigravityModel) ([]byte, 
 			return nil, names, errors.New("stream must be a boolean")
 		}
 	}
-	changed := false
+	changed, err := antigravityChatPDFs(ctx, body, route.Model)
+	if err != nil {
+		return nil, names, err
+	}
 	if route.Effort != "" {
 		body["model"], body["reasoning_effort"] = route.Model["id"], route.Effort
 		changed = true
 	} else if effort := str(body["reasoning_effort"]); effort != "" && !contains(stringsOf(advertisedEfforts(route.Model)), effort) {
 		return nil, names, errors.New("Unsupported reasoning level for this Copilot model")
 	}
-	// Most clients already supply Chat-safe names and complete root schemas.
+	names, toolsChanged, err := normalizeChatTools(body)
+	if err != nil {
+		return nil, names, err
+	}
+	if changed || toolsChanged {
+		raw = jsonBytes(body)
+	}
+	return raw, names, nil
+}
+
+// Only rewrite Chat function declarations, choices and history fields.
+// Schema examples and arbitrary user/tool JSON never name callable tools.
+func normalizeChatTools(body object) (antigravityToolNames, bool, error) {
+	changed := false
 	var fields []object
 	function := func(fn any) {
 		if v := obj(fn); str(v["name"]) != "" {
@@ -51,25 +67,8 @@ func nativeAgyPayload(raw []byte, body object, route antigravityModel) ([]byte, 
 			function(obj(call)["function"])
 		}
 	}
-	var list []string
-	for _, fn := range fields {
-		list = append(list, str(fn["name"]))
-	}
-	names, err := antigravityNameMap(list)
-	if err != nil {
-		return nil, names, err
-	}
-	for _, fn := range fields {
-		n := str(fn["name"])
-		if wire := names.wire(n); wire != n {
-			fn["name"] = wire
-			changed = true
-		}
-	}
-	if changed {
-		raw = jsonBytes(body)
-	}
-	return raw, names, nil
+	names, err := normalizeToolFields(fields)
+	return names, changed || len(names.aliases()) > 0, err
 }
 
 func nativeAgyResponse(data []byte, aliases map[string]string) ([]byte, error) {
@@ -105,17 +104,15 @@ func nativeAgyStream(input io.Reader, output io.Writer, aliases map[string]strin
 		return err
 	}
 	type slot struct{ choice, call int }
-	pending := map[slot]string{}
+	type fragments struct {
+		name string
+		args strings.Builder
+	}
+	pending := map[slot]*fragments{}
 	resolved := map[slot]bool{}
 	err := readSSE(input, func(event sseEvent) error {
-		var data []string
-		for _, line := range event.lines {
-			if s, ok := strings.CutPrefix(line, "data:"); ok {
-				data = append(data, strings.TrimPrefix(s, " "))
-			}
-		}
 		raw := event.raw
-		payload := strings.Join(data, "\n")
+		payload, _ := event.payload()
 		if payload == "[DONE]" && len(pending) > 0 {
 			return errors.New("Copilot ended before completing a tool-call choice")
 		}
@@ -137,17 +134,18 @@ func nativeAgyStream(input io.Reader, output io.Writer, aliases map[string]strin
 						continue
 					}
 					fragment := str(fn["name"])
+					args := str(fn["arguments"])
 					prev := pending[k]
-					if prev == "" && fragment == "" {
+					if prev == nil && fragment == "" && args == "" {
 						continue
 					}
-					name := prev + fragment
-					delete(pending, k)
-					if original, ok := aliases[name]; ok {
-						fn["name"] = original
-						resolved[k] = true
-						changed = true
-						continue
+					name := fragment
+					if prev != nil {
+						name = prev.name + fragment
+					}
+					original, exact := aliases[name]
+					if name == "" && c["finish_reason"] != nil {
+						return errors.New("Copilot ended before naming a tool call")
 					}
 					prefix := false
 					for wire := range aliases {
@@ -156,15 +154,31 @@ func nativeAgyStream(input io.Reader, output io.Writer, aliases map[string]strin
 							break
 						}
 					}
-					if prefix && str(fn["arguments"]) == "" && c["finish_reason"] == nil {
-						pending[k] = name
+					if !exact && prefix && c["finish_reason"] == nil {
+						if prev == nil {
+							prev = &fragments{}
+							pending[k] = prev
+						}
+						prev.name = name
+						if prev.args.Len()+len(args) > 8<<20 {
+							return errors.New("pending tool arguments exceed 8 MiB")
+						}
+						prev.args.WriteString(args)
 						delete(fn, "name")
+						delete(fn, "arguments")
 						changed = true
 					} else {
+						delete(pending, k)
 						resolved[k] = true
-						if prev != "" {
+						if exact {
+							name = original
+						}
+						if exact || prev != nil {
 							fn["name"] = name
 							changed = true
+						}
+						if prev != nil && prev.args.Len() > 0 {
+							fn["arguments"] = prev.args.String() + str(fn["arguments"])
 						}
 					}
 				}
@@ -181,12 +195,19 @@ func nativeAgyStream(input io.Reader, output io.Writer, aliases map[string]strin
 					sort.Ints(indices)
 					for _, i := range indices {
 						k := slot{choice, i}
+						if pending[k].name == "" {
+							return errors.New("Copilot ended before naming a tool call")
+						}
 						d := obj(c["delta"])
 						if d == nil {
 							d = object{}
 							c["delta"] = d
 						}
-						d["tool_calls"] = append(arr(d["tool_calls"]), object{"index": i, "function": object{"name": pending[k]}})
+						fn := object{"name": pending[k].name}
+						if pending[k].args.Len() > 0 {
+							fn["arguments"] = pending[k].args.String()
+						}
+						d["tool_calls"] = append(arr(d["tool_calls"]), object{"index": i, "function": fn})
 						delete(pending, k)
 						changed = true
 					}

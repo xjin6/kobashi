@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,8 +29,16 @@ func claudeTextPart(format, role, text string) object {
 	}
 	return object{"type": typ, "text": text}
 }
-func claudeContentPart(block object, format, role string) (object, error) {
-	asText := func(s string) (object, error) { return claudeTextPart(format, role, s), nil }
+
+type claudeContentConverter struct {
+	ctx    context.Context
+	format string
+	model  object
+	files  chatPDFBudget
+}
+
+func (c *claudeContentConverter) appendParts(parts []any, block object, role string) ([]any, error) {
+	asText := func(s string) ([]any, error) { return append(parts, claudeTextPart(c.format, role, s)), nil }
 	src := obj(block["source"])
 	switch block["type"] {
 	case "text":
@@ -60,11 +69,22 @@ func claudeContentPart(block object, format, role string) (object, error) {
 		if address == "" {
 			return nil, errors.New("Image input requires a URL or base64 source")
 		}
-		if format == "responses" {
-			return object{"type": "input_image", "image_url": address}, nil
+		if c.format == "responses" {
+			return append(parts, object{"type": "input_image", "image_url": address}), nil
 		}
-		return object{"type": "image_url", "image_url": object{"url": address}}, nil
+		return append(parts, object{"type": "image_url", "image_url": object{"url": address}}), nil
 	case "document":
+		if nested(block, "citations", "enabled") == true {
+			return nil, errors.New("Document citations require a native Anthropic Messages model")
+		}
+		// Responses carries the inline file title in filename. Text sources and
+		// Chat page images need a label to distinguish multiple attachments.
+		if title := str(block["title"]); title != "" && !(c.format == "responses" && src["type"] == "base64") {
+			parts = append(parts, claudeTextPart(c.format, role, title))
+		}
+		if context := str(block["context"]); context != "" {
+			parts = append(parts, claudeTextPart(c.format, role, context))
+		}
 		if src["type"] == "text" {
 			return asText(str(src["data"]))
 		}
@@ -72,64 +92,213 @@ func claudeContentPart(block object, format, role string) (object, error) {
 			if value, ok := src["content"].(string); ok {
 				return asText(value)
 			}
-			texts := []string{}
-			valid := arr(src["content"]) != nil
-			for _, p := range arr(src["content"]) {
-				if obj(p)["type"] != "text" {
-					valid = false
+			if content := arr(src["content"]); content != nil {
+				for _, item := range content {
+					part := obj(item)
+					if part["type"] != "text" && part["type"] != "image" {
+						return nil, fmt.Errorf("Unsupported document content block '%s' on Copilot %s", str(part["type"]), c.format)
+					}
+					var err error
+					if parts, err = c.appendParts(parts, part, role); err != nil {
+						return nil, err
+					}
 				}
-				texts = append(texts, str(obj(p)["text"]))
-			}
-			if valid {
-				return asText(strings.Join(texts, "\n"))
+				return parts, nil
 			}
 		}
-		if format == "responses" {
-			if src["type"] == "url" && str(src["url"]) != "" {
-				return object{"type": "input_file", "file_url": src["url"]}, nil
+		if src["type"] == "url" && str(src["url"]) != "" {
+			if c.format == "responses" {
+				return append(parts, object{"type": "input_file", "file_url": src["url"]}), nil
 			}
-			if src["type"] == "base64" && str(src["data"]) != "" {
+			return nil, errors.New("A document URL cannot be read on this Copilot Chat route. Attach an inline PDF or select a Messages or Responses model")
+		}
+		if src["type"] == "base64" && str(src["data"]) != "" {
+			dataURL := "data:" + str(src["media_type"]) + ";base64," + str(src["data"])
+			if c.format == "responses" {
 				name := str(block["title"])
 				if name == "" {
 					name = "document.pdf"
 				}
-				return object{"type": "input_file", "filename": name, "file_data": "data:" + str(src["media_type"]) + ";base64," + str(src["data"])}, nil
+				return append(parts, object{"type": "input_file", "filename": name, "file_data": dataURL}), nil
 			}
-		}
-		if format == "chat" && (src["type"] == "base64" || src["type"] == "url") {
-			title := str(block["title"])
-			if title == "" {
-				title = "attachment"
+			if src["media_type"] != "application/pdf" {
+				return nil, fmt.Errorf("Unsupported binary document type '%s' on Copilot Chat", str(src["media_type"]))
 			}
-			return asText("[Document " + title + " omitted: Copilot Chat cannot receive binary documents; please provide the relevant text.]")
+			pages, err := expandChatPDF(c.ctx, dataURL, c.model, &c.files)
+			if err != nil {
+				return nil, err
+			}
+			return append(parts, pages...), nil
 		}
-		return nil, fmt.Errorf("This Copilot %s endpoint cannot accept this document source (%s)", format, str(src["type"]))
+		return nil, fmt.Errorf("This Copilot %s endpoint cannot accept this document source (%s)", c.format, str(src["type"]))
 	case "server_tool_use":
 		if strings.Contains(str(block["name"]), "tool_search") {
 			return asText("Searched for tools: " + string(jsonBytes(block["input"])))
 		}
 	}
-	return nil, fmt.Errorf("Unsupported Messages content block '%s' on Copilot %s", str(block["type"]), format)
+	return nil, fmt.Errorf("Unsupported Messages content block '%s' on Copilot %s", str(block["type"]), c.format)
 }
-func claudeResultParts(result object, format string) ([]any, error) {
+func (c *claudeContentConverter) resultParts(result object) ([]any, error) {
 	blocks, err := messageBlocks(result["content"])
 	if err != nil {
 		return nil, err
 	}
 	out := []any{}
 	if result["is_error"] == true {
-		out = append(out, claudeTextPart(format, "user", "[tool error]"))
+		out = append(out, claudeTextPart(c.format, "user", "[tool error]"))
 	}
 	for _, b := range blocks {
-		p, e := claudeContentPart(obj(b), format, "user")
-		if e != nil {
-			return nil, e
+		out, err = c.appendParts(out, obj(b), "user")
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, p)
 	}
 	return out, nil
 }
-func claudeResponsesInput(messages []any, model object) ([]any, error) {
+func claudeAttachment(block any) bool {
+	typ := obj(block)["type"]
+	return typ == "image" || typ == "document"
+}
+
+// Claude Code 2.1.72 describes a complete PDF with Read's path and its
+// rounded original byte count. Compare that evidence against the actual
+// inline document without opening the path or allocating decoded file bytes.
+func claudeReadPDFMatches(call, result, document object) bool {
+	path := str(nested(call, "input", "file_path"))
+	source := obj(document["source"])
+	data := str(source["data"])
+	if call["name"] != "Read" || path == "" || result["is_error"] == true ||
+		document["type"] != "document" || source["type"] != "base64" || source["media_type"] != "application/pdf" || len(data) < 4 || len(data)%4 != 0 {
+		return false
+	}
+	n := len(data) / 4 * 3
+	if strings.HasSuffix(data, "==") {
+		n -= 2
+	} else if strings.HasSuffix(data, "=") {
+		n--
+	}
+	size := fmt.Sprintf("%d bytes", n)
+	if n >= 1024 {
+		unit, suffix := 1024, "KB"
+		if n >= 1024*1024 {
+			unit, suffix = 1024*1024, "MB"
+		}
+		tenths := (n*10 + unit/2) / unit
+		size = fmt.Sprintf("%d", tenths/10)
+		if tenths%10 != 0 {
+			size += fmt.Sprintf(".%d", tenths%10)
+		}
+		size += suffix
+	}
+	return str(result["content"]) == "PDF file read: "+path+" ("+size+")"
+}
+
+func claudeToolBatch(messages []any, calls map[string]object) ([]any, error) {
+	var results, userParts []any
+	for _, message := range messages {
+		blocks, err := messageBlocks(obj(message)["content"])
+		if err != nil {
+			return nil, err
+		}
+		onlyResultsAndMedia := true
+		for _, raw := range blocks {
+			if obj(raw)["type"] != "tool_result" && !claudeAttachment(raw) {
+				onlyResultsAndMedia = false
+				break
+			}
+		}
+		for i := 0; i < len(blocks); {
+			if obj(blocks[i])["type"] != "tool_result" {
+				userParts = append(userParts, blocks[i])
+				i++
+				continue
+			}
+			start := i
+			for i < len(blocks) && obj(blocks[i])["type"] == "tool_result" {
+				i++
+			}
+			end := i
+			for onlyResultsAndMedia && i < len(blocks) && claudeAttachment(blocks[i]) {
+				i++
+			}
+			attachments := blocks[end:i]
+			// Single results may carry a sibling image. In a parallel batch
+			// Claude sends all results, then all PDFs, in *completion* order.
+			// A count, tool, filename or reported-size mismatch leaves the
+			// files as independent user content rather than mislabelling them.
+			pair := len(attachments) == end-start
+			for n := start; pair && n < end; n++ {
+				result := obj(blocks[n])
+				call := calls[str(result["tool_use_id"])]
+				if len(attachments) == 1 && obj(attachments[0])["type"] == "image" {
+					pair = call["name"] == "Read" && result["is_error"] != true
+				} else {
+					pair = claudeReadPDFMatches(call, result, obj(attachments[n-start]))
+				}
+			}
+			for n := start; n < end; n++ {
+				block := obj(blocks[n])
+				id := str(block["tool_use_id"])
+				if calls[id] == nil {
+					return messages, nil
+				}
+				delete(calls, id)
+				if pair {
+					content, err := messageBlocks(block["content"])
+					if err != nil {
+						return nil, err
+					}
+					joined := make([]any, 0, len(content)+1)
+					joined = append(joined, content...)
+					block = copyObject(block)
+					block["content"] = append(joined, attachments[n-start])
+				}
+				results = append(results, block)
+			}
+			if !pair {
+				userParts = append(userParts, attachments...)
+			}
+		}
+	}
+	if len(results) == 0 {
+		return messages, nil
+	}
+	return []any{object{"role": "user", "content": append(results, userParts...)}}, nil
+}
+
+func claudeToolMessages(messages []any) ([]any, error) {
+	out := make([]any, 0, len(messages))
+	for i := 0; i < len(messages); {
+		message := obj(messages[i])
+		out = append(out, messages[i])
+		i++
+		if message["role"] != "assistant" || i == len(messages) || obj(messages[i])["role"] != "user" {
+			continue
+		}
+		calls := map[string]object{}
+		for _, raw := range arr(message["content"]) {
+			call := obj(raw)
+			if id := str(call["id"]); call["type"] == "tool_use" && id != "" {
+				calls[id] = call
+			}
+		}
+		if len(calls) == 0 {
+			continue
+		}
+		first := i
+		for i < len(messages) && obj(messages[i])["role"] == "user" {
+			i++
+		}
+		batch, err := claudeToolBatch(messages[first:i], calls)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, batch...)
+	}
+	return out, nil
+}
+
+func (c *claudeContentConverter) responsesInput(messages []any) ([]any, error) {
 	out := []any{}
 	for _, m := range messages {
 		message := obj(m)
@@ -155,7 +324,7 @@ func claudeResponsesInput(messages []any, model object) ([]any, error) {
 					if sig == "" {
 						sig = str(b["data"])
 					}
-					item, before := decodeResponsesReplay(sig, str(model["id"]))
+					item, before := decodeResponsesReplay(sig, str(c.model["id"]))
 					if item != nil {
 						if before < 0 {
 							before = len(generated)
@@ -184,7 +353,7 @@ func claudeResponsesInput(messages []any, model object) ([]any, error) {
 				out = append(out, object{"type": "function_call", "call_id": b["id"], "name": b["name"], "arguments": string(jsonBytes(input))})
 			case "tool_result":
 				flush()
-				result, e := claudeResultParts(b, "responses")
+				result, e := c.resultParts(b)
 				if e != nil {
 					return nil, e
 				}
@@ -200,18 +369,31 @@ func claudeResponsesInput(messages []any, model object) ([]any, error) {
 				}
 				out = append(out, object{"type": "function_call_output", "call_id": b["tool_use_id"], "output": value})
 			default:
-				p, e := claudeContentPart(b, "responses", role)
-				if e != nil {
-					return nil, e
+				parts, err = c.appendParts(parts, b, role)
+				if err != nil {
+					return nil, err
 				}
-				parts = append(parts, p)
 			}
 		}
 		flush()
 	}
 	return out, nil
 }
-func claudeChatMessages(messages []any, system string, model object) ([]any, error) {
+func claudeLabelToolMedia(blocks []any) bool {
+	results, ordinaryText := 0, false
+	for _, block := range blocks {
+		if obj(block)["type"] == "tool_result" {
+			results++
+		} else if claudeAttachment(block) {
+			return true
+		} else {
+			ordinaryText = true
+		}
+	}
+	return results > 1 || !ordinaryText
+}
+
+func (c *claudeContentConverter) chatMessages(messages []any, system string) ([]any, error) {
 	out := []any{}
 	if system != "" {
 		out = append(out, object{"role": "system", "content": system})
@@ -224,6 +406,7 @@ func claudeChatMessages(messages []any, system string, model object) ([]any, err
 			return nil, err
 		}
 		parts, calls := []any{}, []any{}
+		labelToolMedia := claudeLabelToolMedia(blocks)
 		thinking := []string{}
 		signatures := map[string]string{}
 		opaque := ""
@@ -237,7 +420,7 @@ func claudeChatMessages(messages []any, system string, model object) ([]any, err
 				}
 				calls = append(calls, object{"id": b["id"], "type": "function", "function": object{"name": b["name"], "arguments": string(jsonBytes(input))}})
 			case "tool_result":
-				result, e := claudeResultParts(b, "chat")
+				result, e := c.resultParts(b)
 				if e != nil {
 					return nil, e
 				}
@@ -255,6 +438,9 @@ func claudeChatMessages(messages []any, system string, model object) ([]any, err
 					value = "Image attached below."
 				}
 				out = append(out, object{"role": "tool", "tool_call_id": b["tool_use_id"], "content": value})
+				if labelToolMedia && len(media) > 0 {
+					parts = append(parts, claudeTextPart("chat", "user", "Attachment from tool call "+str(b["tool_use_id"])+":"))
+				}
 				parts = append(parts, media...)
 			case "thinking", "redacted_thinking":
 				if text := str(b["thinking"]); text != "" {
@@ -264,7 +450,7 @@ func claudeChatMessages(messages []any, system string, model object) ([]any, err
 				if sig == "" {
 					sig = str(b["data"])
 				}
-				replay := decodeChatSignature(sig, str(model["id"]))
+				replay := decodeChatSignature(sig, str(c.model["id"]))
 				if value := str(replay["reasoning_opaque"]); value != "" {
 					opaque = value
 				}
@@ -272,11 +458,10 @@ func claudeChatMessages(messages []any, system string, model object) ([]any, err
 					signatures[id] = signature
 				}
 			default:
-				p, e := claudeContentPart(b, "chat", role)
-				if e != nil {
-					return nil, e
+				parts, err = c.appendParts(parts, b, role)
+				if err != nil {
+					return nil, err
 				}
-				parts = append(parts, p)
 			}
 		}
 		if len(parts) == 0 && len(calls) == 0 {
@@ -306,7 +491,7 @@ func claudeChatMessages(messages []any, system string, model object) ([]any, err
 					call["extra_content"] = object{"google": object{"thought_signature": sig}}
 				}
 			}
-			vendor := strings.ToLower(str(model["vendor"]) + " " + str(model["id"]))
+			vendor := strings.ToLower(str(c.model["vendor"]) + " " + str(c.model["id"]))
 			for _, name := range []string{"deepseek", "mimo", "kimi", "moonshot"} {
 				if len(thinking) > 0 && strings.Contains(vendor, name) {
 					result["reasoning_content"] = strings.Join(thinking, "\n")
@@ -314,6 +499,19 @@ func claudeChatMessages(messages []any, system string, model object) ([]any, err
 			}
 		}
 		out = append(out, result)
+	}
+	if limit := int(number(nested(c.model, "capabilities", "limits", "vision", "max_prompt_images"))); limit > 0 {
+		images := 0
+		for _, message := range out {
+			for _, part := range arr(obj(message)["content"]) {
+				if obj(part)["type"] == "image_url" {
+					images++
+				}
+			}
+		}
+		if images > limit {
+			return nil, fmt.Errorf("The request has %d images including PDF pages; this model accepts at most %d", images, limit)
+		}
 	}
 	return out, nil
 }
@@ -329,7 +527,7 @@ func addClaudeTools(out object, format string, request, supports object) error {
 		if tool["input_schema"] == nil || str(tool["name"]) == "" {
 			return fmt.Errorf("Expected a name and input_schema for Messages client tool '%s'", str(tool["name"]))
 		}
-		fn := object{"name": tool["name"], "parameters": tool["input_schema"], "strict": false}
+		fn := object{"name": tool["name"], "parameters": tool["input_schema"], "strict": tool["strict"] == true}
 		if _, ok := tool["description"].(string); ok {
 			fn["description"] = tool["description"]
 		}
@@ -367,7 +565,7 @@ func addClaudeTools(out object, format string, request, supports object) error {
 	}
 	return nil
 }
-func translateClaudeRequest(format string, request, model object) (object, error) {
+func translateClaudeRequest(ctx context.Context, format string, request, model object) (object, error) {
 	if format == "messages" {
 		out := clone(request)
 		out["model"] = model["id"]
@@ -379,6 +577,10 @@ func translateClaudeRequest(format string, request, model object) (object, error
 	messages := arr(request["messages"])
 	if messages == nil {
 		return nil, errors.New("Expected messages to be an array")
+	}
+	messages, e := claudeToolMessages(messages)
+	if e != nil {
+		return nil, e
 	}
 	blocks, e := messageBlocks(request["system"])
 	if e != nil {
@@ -396,10 +598,11 @@ func translateClaudeRequest(format string, request, model object) (object, error
 	out := object{"model": model["id"], "stream": request["stream"] == true}
 	supports := obj(nested(model, "capabilities", "supports"))
 	effort := chooseClaudeEffort(request, model)
+	converter := claudeContentConverter{ctx: ctx, format: format, model: model}
 	var err error
 	if format == "responses" {
 		out["store"] = false
-		out["input"], err = claudeResponsesInput(messages, model)
+		out["input"], err = converter.responsesInput(messages)
 		if system != "" {
 			out["instructions"] = system
 		}
@@ -422,7 +625,7 @@ func translateClaudeRequest(format string, request, model object) (object, error
 			out["include"] = []any{"reasoning.encrypted_content"}
 		}
 	} else {
-		out["messages"], err = claudeChatMessages(messages, system, model)
+		out["messages"], err = converter.chatMessages(messages, system)
 		if effort != "" {
 			out["reasoning_effort"] = effort
 		}

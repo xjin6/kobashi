@@ -723,7 +723,7 @@ func (l *desktopLauncher) openGrok(ctx context.Context) (object, error) {
 		}
 	}
 	if app == "" {
-		return nil, errors.New("desktop_not_found")
+		return l.openMacGrokBuild(ctx)
 	}
 	focus := func(instance *grokInstance, state string) (object, error) {
 		if !ready() {

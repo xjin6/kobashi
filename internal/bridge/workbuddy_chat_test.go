@@ -36,7 +36,7 @@ func TestWorkBuddyResponsesMessageShorthandIsValidForNeonFacade(t *testing.T) {
 		object{"role": "assistant", "content": "prior answer"},
 		"follow-up",
 	}}
-	payload, _, err := a.workbuddyChatRequest(body, route, workbuddyIdentityNames(t))
+	payload, _, err := a.workbuddyChatRequest(t.Context(), body, route, workbuddyIdentityNames(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestWorkBuddyResponsesMessageShorthandFailsClosedOnInvalidShapes(t *testing
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := testApp(t, nil)
-			_, _, err := a.workbuddyChatRequest(object{"model": "gemini-4-neon", "input": []any{item}}, workbuddyNeonRoute(), workbuddyIdentityNames(t))
+			_, _, err := a.workbuddyChatRequest(t.Context(), object{"model": "gemini-4-neon", "input": []any{item}}, workbuddyNeonRoute(), workbuddyIdentityNames(t))
 			if err == nil || !strings.Contains(err.Error(), `input type ""`) {
 				t.Fatalf("invalid untyped item was accepted: %#v, %v", item, err)
 			}
@@ -89,7 +89,7 @@ func TestWorkBuddyResponsesToNeonChatPreservesHarnessImagesAndSignature(t *testi
 			object{"type": "function_call_output", "call_id": "call-1", "output": []any{object{"type": "input_text", "text": "ok"}, object{"type": "input_image", "image_url": "data:image/png;base64,b3V0"}}},
 		},
 	}
-	payload, plan, err := a.workbuddyChatRequest(body, route, workbuddyIdentityNames(t, "read_file"))
+	payload, plan, err := a.workbuddyChatRequest(t.Context(), body, route, workbuddyIdentityNames(t, "read_file"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestWorkBuddyNeonChatNonStreamReturnsResponsesAndReplaysSignature(t *testin
 	a := testApp(t, nil)
 	route := workbuddyNeonRoute()
 	route.ClientID = "Gemini 4 Neon · Kobashi"
-	_, plan, err := a.workbuddyChatRequest(object{"model": route.ID, "input": "hi"}, route, workbuddyIdentityNames(t, "read_file"))
+	_, plan, err := a.workbuddyChatRequest(t.Context(), object{"model": route.ID, "input": "hi"}, route, workbuddyIdentityNames(t, "read_file"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestWorkBuddyNeonChatNonStreamReturnsResponsesAndReplaysSignature(t *testin
 		t.Fatalf("bad reasoning carrier: %#v", decoded)
 	}
 	request := object{"model": route.ID, "input": []any{object{"type": "function_call_output", "call_id": "call-new", "output": "done"}}}
-	replayed, _, err := a.workbuddyChatRequest(request, route, workbuddyIdentityNames(t, "read_file"))
+	replayed, _, err := a.workbuddyChatRequest(t.Context(), request, route, workbuddyIdentityNames(t, "read_file"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestWorkBuddyNeonChatStreamBuildsCompleteResponsesLifecycle(t *testing.T) {
 	a := testApp(t, nil)
 	route := workbuddyNeonRoute()
 	route.ClientID = "Gemini 4 Neon · Kobashi"
-	_, plan, err := a.workbuddyChatRequest(object{"model": route.ID, "stream": true, "input": "hi"}, route, workbuddyIdentityNames(t, "read_file"))
+	_, plan, err := a.workbuddyChatRequest(t.Context(), object{"model": route.ID, "stream": true, "input": "hi"}, route, workbuddyIdentityNames(t, "read_file"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestWorkBuddyNeonChatStreamBuildsCompleteResponsesLifecycle(t *testing.T) {
 func TestWorkBuddyNeonChatTruncatedStreamNeverCompletes(t *testing.T) {
 	a := testApp(t, nil)
 	route := workbuddyNeonRoute()
-	_, plan, err := a.workbuddyChatRequest(object{"model": route.ID, "stream": true, "input": "hi"}, route, workbuddyIdentityNames(t))
+	_, plan, err := a.workbuddyChatRequest(t.Context(), object{"model": route.ID, "stream": true, "input": "hi"}, route, workbuddyIdentityNames(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,19 +256,19 @@ func TestWorkBuddyNeonChatTruncatedStreamNeverCompletes(t *testing.T) {
 func TestWorkBuddyChatHistoryIsBoundedAmbiguitySafeAndEpochScoped(t *testing.T) {
 	a := testApp(t, nil)
 	history, scope := a.chatHistory()
-	history.record(scope, "same", workbuddyCachedCall{Name: "one", Arguments: `{}`, Signature: "a"})
-	history.record(scope, "same", workbuddyCachedCall{Name: "two", Arguments: `{}`, Signature: "b"})
-	if _, _, err := history.lookup(scope, "same"); err == nil {
+	history.record(scope, "gemini-4-neon", "same", workbuddyCachedCall{Name: "one", Arguments: `{}`, Signature: "a"})
+	history.record(scope, "gemini-4-neon", "same", workbuddyCachedCall{Name: "two", Arguments: `{}`, Signature: "b"})
+	if _, _, err := history.lookup(scope, "gemini-4-neon", "same"); err == nil {
 		t.Fatal("ambiguous call ID was silently restored")
 	}
 	for i := 0; i < workbuddyChatHistoryLimit+2; i++ {
-		history.record(scope, fmt.Sprintf("call-%d", i), workbuddyCachedCall{Name: "tool", Arguments: `{}`})
+		history.record(scope, "gemini-4-neon", fmt.Sprintf("call-%d", i), workbuddyCachedCall{Name: "tool", Arguments: `{}`})
 	}
-	if _, ok, _ := history.lookup(scope, "call-0"); ok {
+	if _, ok, _ := history.lookup(scope, "gemini-4-neon", "call-0"); ok {
 		t.Fatal("bounded history did not evict its oldest call")
 	}
-	history.record(scope, "too-large", workbuddyCachedCall{Name: "tool", Arguments: strings.Repeat("x", workbuddyChatHistoryValueLimit+1)})
-	if _, ok, _ := history.lookup(scope, "too-large"); ok {
+	history.record(scope, "gemini-4-neon", "too-large", workbuddyCachedCall{Name: "tool", Arguments: strings.Repeat("x", workbuddyChatHistoryValueLimit+1)})
+	if _, ok, _ := history.lookup(scope, "gemini-4-neon", "too-large"); ok {
 		t.Fatal("oversized tool history was retained")
 	}
 	a.mu.Lock()
@@ -278,7 +278,153 @@ func TestWorkBuddyChatHistoryIsBoundedAmbiguitySafeAndEpochScoped(t *testing.T) 
 	if next == scope {
 		t.Fatal("WorkBuddy epoch did not change")
 	}
-	if _, ok, err := history.lookup(next, "call-1"); err != nil || ok {
+	if _, ok, err := history.lookup(next, "gemini-4-neon", "call-1"); err != nil || ok {
 		t.Fatalf("history crossed WorkBuddy epoch: %v %v", ok, err)
+	}
+}
+
+func TestWorkBuddyChatFileRejectionsAndTextInput(t *testing.T) {
+	a := testApp(t, nil)
+	route := workbuddyNeonRoute()
+	for _, file := range []object{
+		{"type": "input_file", "file_id": "file-external"},
+		{"type": "input_file", "file_url": "https://example.test/user.pdf"},
+		{"type": "input_file", "file_data": "file:///tmp/private.pdf"},
+		{"type": "input_file", "file_data": "data:application/zip;base64,c2FtcGxl"},
+		{"type": "input_file", "file_data": "data:text/plain;base64,/w=="},
+	} {
+		for _, tool := range []bool{false, true} {
+			var input []any
+			if tool {
+				input = []any{object{"type": "function_call", "call_id": "c", "name": "read", "arguments": "{}"}, object{"type": "function_call_output", "call_id": "c", "output": []any{file}}}
+			} else {
+				input = []any{object{"role": "user", "content": []any{file}}}
+			}
+			if _, _, err := a.workbuddyChatRequest(t.Context(), object{"input": input}, route, workbuddyIdentityNames(t)); err == nil {
+				t.Fatalf("silently accepted unrepresentable file, tool=%v", tool)
+			}
+		}
+	}
+	file := object{"type": "input_file", "filename": "display.txt", "file_data": "data:text/plain;charset=utf-8;base64,aGVsbG8="}
+	format := object{"type": "json_schema", "name": " answer", "strict": true, "schema": object{"type": "object", "properties": object{}}}
+	request := object{"input": []any{object{"role": "user", "content": []any{file}}}, "text": object{"format": format}}
+	chat, _, err := a.workbuddyChatRequest(t.Context(), request, route, workbuddyIdentityNames(t))
+	if err != nil || !strings.Contains(str(obj(arr(chat["messages"])[0])["content"]), "hello") || nested(chat, "response_format", "json_schema", "strict") != true {
+		t.Fatalf("lost text attachment or structured output format: %v, %#v", err, chat)
+	}
+	request["previous_response_id"] = "resp_previous"
+	if _, _, err := a.workbuddyChatRequest(t.Context(), request, route, workbuddyIdentityNames(t)); err == nil {
+		t.Fatal("returned a fresh chat for unresolved stored history")
+	}
+}
+
+func TestWorkBuddyChatStreamRetainsSignatureOnlyAndBufferedToolDeltas(t *testing.T) {
+	a := testApp(t, nil)
+	route := workbuddyNeonRoute()
+	_, plan, err := a.workbuddyChatRequest(t.Context(), object{"input": "hi"}, route, workbuddyIdentityNames(t, "read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stream strings.Builder
+	frames := []object{
+		{"choices": []any{object{"delta": object{"tool_calls": []any{object{"index": 0, "function": object{"arguments": "{"}}}}}}},
+		{"choices": []any{object{"delta": object{"tool_calls": []any{object{"index": 0, "id": "c", "function": object{"name": "read", "arguments": "}"}, "extra_content": object{"google": object{"thought_signature": "sig"}}}}}, "finish_reason": "tool_calls"}}},
+	}
+	for _, frame := range frames {
+		fmt.Fprintf(&stream, "data: %s\n\n", jsonBytes(frame))
+	}
+	stream.WriteString("data: [DONE]\n\n")
+	var output bytes.Buffer
+	if err := a.workbuddyChatStream(strings.NewReader(stream.String()), &output, plan); err != nil {
+		t.Fatal(err)
+	}
+	var deltas strings.Builder
+	var signature string
+	for _, event := range parseWorkBuddyResponseEvents(t, output.String()) {
+		if event["type"] == "response.function_call_arguments.delta" {
+			deltas.WriteString(str(event["delta"]))
+		}
+		if event["type"] == "response.completed" {
+			for _, item := range arr(nested(event, "response", "output")) {
+				if envelope, ok := decodeWorkBuddyChatEnvelope(str(obj(item)["encrypted_content"]), route.ID); ok {
+					signature = envelope.Signatures["c"]
+				}
+			}
+		}
+	}
+	if deltas.String() != "{}" || signature != "sig" {
+		t.Fatalf("tool deltas=%q; envelope signature=%q", deltas.String(), signature)
+	}
+}
+
+func TestWorkBuddyChatStreamForwardsFailureAndRejectsDamagedData(t *testing.T) {
+	a := testApp(t, nil)
+	_, plan, err := a.workbuddyChatRequest(t.Context(), object{"input": "hello"}, workbuddyNeonRoute(), workbuddyIdentityNames(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	failure := "event: error\ndata: {\"code\":\"rate_limit_exceeded\",\"message\":\"try later\"}\n\n"
+	if err := a.workbuddyChatStream(strings.NewReader(failure), &output, plan); err != nil {
+		t.Fatal(err)
+	}
+	events := parseWorkBuddyResponseEvents(t, output.String())
+	final := events[len(events)-1]
+	if final["type"] != "response.failed" || nested(final, "response", "error", "message") != "try later" || nested(final, "response", "error", "code") != "rate_limit_exceeded" {
+		t.Fatalf("lost structured failure: %s", output.String())
+	}
+	output.Reset()
+	damaged := "data: {broken\n\ndata: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+	if err := a.workbuddyChatStream(strings.NewReader(damaged), &output, plan); err == nil || strings.Contains(output.String(), "response.completed") {
+		t.Fatal("ignored damaged SSE frame")
+	}
+}
+
+func TestWorkBuddyChatCachedInvocationsStayWithUpstreamModel(t *testing.T) {
+	a := testApp(t, nil)
+	history, scope := a.chatHistory()
+	call := workbuddyCachedCall{Name: "read", Arguments: "{}", Signature: "first"}
+	history.record(scope, "gemini-first", "same", call)
+	if _, found, err := history.lookup(scope, "gemini-second", "same"); err != nil || found {
+		t.Fatal("tool call leaked across models")
+	}
+	call.Signature = "second"
+	history.record(scope, "gemini-second", "same", call)
+	first, ok, err := history.lookup(scope, "gemini-first", "same")
+	if err != nil || !ok || first.Signature != "first" {
+		t.Fatalf("reused call ID damaged original model's history: %v, %v", first, err)
+	}
+}
+
+func TestWorkBuddyChatRefusalIsVisibleInStreamAndSnapshot(t *testing.T) {
+	a := testApp(t, nil)
+	route := workbuddyNeonRoute()
+	_, plan, err := a.workbuddyChatRequest(t.Context(), object{"input": "question"}, route, workbuddyIdentityNames(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := object{"role": "assistant", "content": "context", "refusal": "declined"}
+	choices := []any{object{"finish_reason": "content_filter", "message": message}}
+	snap, err := a.workbuddyChatResponse(object{"id": "chat-one", "choices": choices}, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content := arr(nested(arr(snap["output"])[0], "content")); len(content) != 2 || obj(content[1])["refusal"] != "declined" {
+		t.Fatalf("missing refusal in JSON: %#v", snap)
+	}
+	frame := object{"id": "chat-one", "choices": []any{object{"index": 0, "finish_reason": "content_filter", "delta": message}}}
+	stream := "data: " + string(jsonBytes(frame)) + "\n\ndata: [DONE]\n\n"
+	var output bytes.Buffer
+	if err := a.workbuddyChatStream(strings.NewReader(stream), &output, plan); err != nil {
+		t.Fatal(err)
+	}
+	events := parseWorkBuddyResponseEvents(t, output.String())
+	if !strings.Contains(output.String(), "response.refusal.delta") || !strings.Contains(output.String(), "response.refusal.done") || events[len(events)-1]["type"] != "response.incomplete" {
+		t.Fatalf("missing incomplete/refusal events: %s", output.String())
+	}
+	outputs := arr(nested(events[len(events)-1], "response", "output"))
+	got := arr(nested(outputs[0], "content"))
+	if len(got) != 2 || obj(got[0])["text"] != "context" || obj(got[1])["refusal"] != "declined" {
+		t.Fatalf("incomplete terminal snapshot %#v", got)
 	}
 }

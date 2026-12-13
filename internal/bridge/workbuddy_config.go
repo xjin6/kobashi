@@ -479,11 +479,10 @@ func withWorkBuddyLock(ctx context.Context, path string, fn func() error) error 
 		if !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > 10*time.Second {
+		if info, statErr := os.Lstat(lock); statErr == nil && time.Since(info.ModTime()) > 10*time.Second {
 			// proper-lockfile creates an empty directory. Never recurse or remove
 			// a non-directory lookalike.
-			if info.IsDir() {
-				_ = os.Remove(lock)
+			if info.IsDir() && os.Remove(lock) == nil {
 				continue
 			}
 		}

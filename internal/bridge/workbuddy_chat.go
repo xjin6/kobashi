@@ -7,15 +7,19 @@ package bridge
 // that only expose Chat Completions. WorkBuddy remains the harness.
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const workbuddyChatEnvelopeVersion = "wbchat1"
@@ -33,11 +37,28 @@ type workbuddyCachedCall struct {
 	Ambiguous                          bool
 }
 
+func (call workbuddyCachedCall) matches(name, arguments string) bool {
+	if call.Name != name {
+		return false
+	}
+	if call.Arguments == arguments {
+		return true
+	}
+	// WorkBuddy may parse and stringify tool arguments on replay.
+	cached, oldErr := decodeObject([]byte(call.Arguments))
+	replayed, newErr := decodeObject([]byte(arguments))
+	return oldErr == nil && newErr == nil && bytes.Equal(jsonBytes(cached), jsonBytes(replayed))
+}
+
+type workbuddyCallKey struct {
+	model, id string
+}
+
 type workbuddyChatHistory struct {
 	mu    sync.Mutex
 	scope workbuddyChatScope
-	calls map[string]workbuddyCachedCall
-	order []string
+	calls map[workbuddyCallKey]workbuddyCachedCall
+	order []workbuddyCallKey
 	bytes int
 }
 
@@ -72,7 +93,7 @@ func (a *App) chatHistory() (*workbuddyChatHistory, workbuddyChatScope) {
 	history.mu.Lock()
 	if history.calls == nil || history.scope != scope {
 		history.scope = scope
-		history.calls = map[string]workbuddyCachedCall{}
+		history.calls = map[workbuddyCallKey]workbuddyCachedCall{}
 		history.order = nil
 		history.bytes = 0
 	}
@@ -80,21 +101,21 @@ func (a *App) chatHistory() (*workbuddyChatHistory, workbuddyChatScope) {
 	return history, scope
 }
 
-func (h *workbuddyChatHistory) lookup(scope workbuddyChatScope, callID string) (workbuddyCachedCall, bool, error) {
+func (h *workbuddyChatHistory) lookup(scope workbuddyChatScope, model, callID string) (workbuddyCachedCall, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.scope != scope || callID == "" {
 		return workbuddyCachedCall{}, false, nil
 	}
-	call, ok := h.calls[callID]
+	call, ok := h.calls[workbuddyCallKey{model, callID}]
 	if ok && call.Ambiguous {
 		return workbuddyCachedCall{}, false, fmt.Errorf("WorkBuddy tool call %q is ambiguous in this bridge session", callID)
 	}
 	return call, ok, nil
 }
 
-func (h *workbuddyChatHistory) record(scope workbuddyChatScope, callID string, call workbuddyCachedCall) {
-	size := len(callID) + len(call.Name) + len(call.Arguments) + len(call.Signature) + len(call.Opaque)
+func (h *workbuddyChatHistory) record(scope workbuddyChatScope, model, callID string, call workbuddyCachedCall) {
+	size := len(model) + len(callID) + len(call.Name) + len(call.Arguments) + len(call.Signature) + len(call.Opaque)
 	if callID == "" || size > workbuddyChatHistoryValueLimit {
 		return
 	}
@@ -103,20 +124,21 @@ func (h *workbuddyChatHistory) record(scope workbuddyChatScope, callID string, c
 	if h.scope != scope {
 		return
 	}
-	if previous, ok := h.calls[callID]; ok {
+	key := workbuddyCallKey{model, callID}
+	if previous, ok := h.calls[key]; ok {
 		if previous.Name != call.Name || previous.Arguments != call.Arguments || previous.Signature != call.Signature || previous.Opaque != call.Opaque {
 			previous.Ambiguous = true
-			h.calls[callID] = previous
+			h.calls[key] = previous
 		}
 		return
 	}
-	h.calls[callID] = call
-	h.order = append(h.order, callID)
+	h.calls[key] = call
+	h.order = append(h.order, key)
 	h.bytes += size
 	for len(h.order) > workbuddyChatHistoryLimit || h.bytes > workbuddyChatHistoryBytesLimit {
 		oldID := h.order[0]
 		old := h.calls[oldID]
-		h.bytes -= len(oldID) + len(old.Name) + len(old.Arguments) + len(old.Signature) + len(old.Opaque)
+		h.bytes -= len(oldID.model) + len(oldID.id) + len(old.Name) + len(old.Arguments) + len(old.Signature) + len(old.Opaque)
 		delete(h.calls, oldID)
 		h.order = h.order[1:]
 	}
@@ -158,44 +180,103 @@ func workbuddyInstructionText(value any) string {
 	return strings.Join(texts, "\n\n")
 }
 
-func workbuddyResponseContent(content any) (any, error) {
+// WorkBuddy's Responses adapter sends inline files as file_data. Native
+// Responses forwards them verbatim; a Chat-only model needs visible text or
+// actual rendered page images. Neither path should resolve a client's file ID.
+func workbuddyChatFile(ctx context.Context, part, model object, files *chatPDFBudget) ([]any, error) {
+	data := str(part["file_data"])
+	if data == "" || str(part["file_id"]) != "" || str(part["file_url"]) != "" {
+		return nil, errors.New("WorkBuddy Chat requires inline file_data; this model cannot resolve external file IDs or URLs")
+	}
+	header, encoded, ok := strings.Cut(data, ",")
+	if !ok {
+		// The official 5.12.3 adapter can also send bare base64 and a filename.
+		if strings.HasSuffix(strings.ToLower(str(part["filename"])), ".pdf") || strings.HasPrefix(data, "JVBERi0") {
+			return expandChatPDF(ctx, "data:application/pdf;base64,"+data, model, files)
+		}
+		return nil, errors.New("WorkBuddy Chat needs a MIME type for inline file_data")
+	}
+	metadata, ok := strings.CutPrefix(header, "data:")
+	if !ok || !strings.HasSuffix(strings.ToLower(metadata), ";base64") {
+		return nil, errors.New("WorkBuddy Chat requires a base64 file data URL")
+	}
+	mediaType, params, err := mime.ParseMediaType(metadata[:len(metadata)-len(";base64")])
+	if err != nil {
+		return nil, errors.New("WorkBuddy attachment has an invalid media type")
+	}
+	if mediaType == "application/pdf" {
+		return expandChatPDF(ctx, "data:application/pdf;base64,"+encoded, model, files)
+	}
+	if !strings.HasPrefix(mediaType, "text/") && mediaType != "application/json" {
+		return nil, fmt.Errorf("WorkBuddy Chat cannot represent an inline %s attachment", mediaType)
+	}
+	if charset := strings.ToLower(params["charset"]); charset != "" && charset != "utf-8" && charset != "us-ascii" {
+		return nil, errors.New("WorkBuddy Chat requires UTF-8 text attachments")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || !utf8.Valid(decoded) {
+		return nil, errors.New("Invalid base64 or UTF-8 in WorkBuddy text attachment")
+	}
+	return []any{object{"type": "text", "text": string(decoded)}}, nil
+}
+
+func workbuddyChatPart(ctx context.Context, part, model object, files *chatPDFBudget) ([]any, error) {
+	switch str(part["type"]) {
+	case "input_text", "output_text", "text":
+		return []any{object{"type": "text", "text": str(part["text"])}}, nil
+	case "input_image", "image_url":
+		address := str(part["image_url"])
+		if address == "" {
+			address = str(nested(part, "image_url", "url"))
+		}
+		if address == "" {
+			return nil, errors.New("WorkBuddy image input has no URL")
+		}
+		image := object{"url": address}
+		if detail := str(part["detail"]); detail != "" {
+			image["detail"] = detail
+		} else if detail := str(nested(part, "image_url", "detail")); detail != "" {
+			image["detail"] = detail
+		}
+		return []any{object{"type": "image_url", "image_url": image}}, nil
+	case "input_file":
+		parts, err := workbuddyChatFile(ctx, part, model, files)
+		if err == nil && str(part["filename"]) != "" {
+			parts = append([]any{object{"type": "text", "text": "Attachment: " + str(part["filename"])}}, parts...)
+		}
+		return parts, err
+	case "refusal":
+		return []any{object{"type": "text", "text": str(part["refusal"])}}, nil
+	default:
+		return nil, fmt.Errorf("Unsupported WorkBuddy Responses content type %q", str(part["type"]))
+	}
+}
+
+func workbuddyResponseContent(ctx context.Context, content any, model object, files *chatPDFBudget) (any, error) {
 	if text, ok := content.(string); ok {
 		return text, nil
 	}
 	parts := []any{}
-	allText := true
+	texts := []string{}
 	for _, raw := range arr(content) {
-		part := obj(raw)
-		switch str(part["type"]) {
-		case "input_text", "output_text", "text":
-			parts = append(parts, object{"type": "text", "text": str(part["text"])})
-		case "input_image", "image_url":
-			address := str(part["image_url"])
-			if address == "" {
-				address = str(nested(part, "image_url", "url"))
+		translated, err := workbuddyChatPart(ctx, obj(raw), model, files)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, translated...)
+		for _, rawPart := range translated {
+			if p := obj(rawPart); p["type"] == "text" {
+				texts = append(texts, str(p["text"]))
 			}
-			if address == "" {
-				return nil, errors.New("WorkBuddy image input has no URL")
-			}
-			parts = append(parts, object{"type": "image_url", "image_url": object{"url": address}})
-			allText = false
-		case "refusal":
-			parts = append(parts, object{"type": "text", "text": str(part["refusal"])})
-		default:
-			return nil, fmt.Errorf("Unsupported WorkBuddy Responses content type %q", str(part["type"]))
 		}
 	}
-	if allText {
-		texts := []string{}
-		for _, raw := range parts {
-			texts = append(texts, str(obj(raw)["text"]))
-		}
+	if len(parts) == len(texts) {
 		return strings.Join(texts, "\n"), nil
 	}
 	return parts, nil
 }
 
-func workbuddyToolOutput(output any) (string, []any, error) {
+func workbuddyToolOutput(ctx context.Context, output any, model object, files *chatPDFBudget) (string, []any, error) {
 	if text, ok := output.(string); ok {
 		return text, nil, nil
 	}
@@ -204,21 +285,23 @@ func workbuddyToolOutput(output any) (string, []any, error) {
 	}
 	texts, media := []string{}, []any{}
 	for _, raw := range arr(output) {
-		part := obj(raw)
-		switch str(part["type"]) {
-		case "input_text", "output_text", "text":
-			texts = append(texts, str(part["text"]))
-		case "input_image", "image_url":
-			address := str(part["image_url"])
-			if address == "" {
-				address = str(nested(part, "image_url", "url"))
+		parts, err := workbuddyChatPart(ctx, obj(raw), model, files)
+		if err != nil {
+			return "", nil, err
+		}
+		fileWithImages := false
+		if obj(raw)["type"] == "input_file" {
+			for _, part := range parts {
+				fileWithImages = fileWithImages || obj(part)["type"] == "image_url"
 			}
-			if address == "" {
-				return "", nil, errors.New("WorkBuddy tool image has no URL")
+		}
+		for _, part := range parts {
+			if obj(part)["type"] == "text" && !fileWithImages {
+				texts = append(texts, str(obj(part)["text"]))
+			} else {
+				// Keep page labels next to their images.
+				media = append(media, part)
 			}
-			media = append(media, object{"type": "image_url", "image_url": object{"url": address}})
-		default:
-			texts = append(texts, string(jsonBytes(part)))
 		}
 	}
 	return strings.Join(texts, "\n"), media, nil
@@ -316,7 +399,11 @@ func workbuddyChatToolChoice(value any) any {
 	return value
 }
 
-func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names antigravityToolNames) (object, *workbuddyChatPlan, error) {
+func (a *App) workbuddyChatRequest(ctx context.Context, body object, route workbuddyModel, names antigravityToolNames) (object, *workbuddyChatPlan, error) {
+	if str(body["previous_response_id"]) != "" || body["conversation"] != nil {
+		return nil, nil, errors.New("This WorkBuddy Chat-only model needs the conversation history in input; it cannot resolve a stored Responses conversation or previous_response_id")
+	}
+	var files chatPDFBudget
 	history, scope := a.chatHistory()
 	plan := &workbuddyChatPlan{app: a, route: route, names: names, scope: scope, history: history, recovered: map[string]string{}}
 	model := str(route.Model["id"])
@@ -341,6 +428,13 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 		messages = append(messages, object{"role": "system", "content": instructions})
 	}
 	known := map[string]bool{}
+	var toolMedia []any
+	flushToolMedia := func() {
+		if len(toolMedia) > 0 {
+			messages = append(messages, object{"role": "user", "content": toolMedia})
+			toolMedia = nil
+		}
+	}
 	pendingReasoning, pendingOpaque := "", ""
 	lastAssistant := -1
 	attachPending := func(message object) {
@@ -355,7 +449,9 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 	}
 	ensureAssistant := func() object {
 		if lastAssistant >= 0 && lastAssistant == len(messages)-1 {
-			return obj(messages[lastAssistant])
+			message := obj(messages[lastAssistant])
+			attachPending(message)
+			return message
 		}
 		message := object{"role": "assistant", "content": nil}
 		attachPending(message)
@@ -381,6 +477,9 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 		messages = append(messages, object{"role": "user", "content": text})
 	} else {
 		for _, raw := range arr(input) {
+			if obj(raw)["type"] != "function_call_output" {
+				flushToolMedia()
+			}
 			if text, ok := raw.(string); ok {
 				appendBoundary(object{"role": "user", "content": text})
 				continue
@@ -409,7 +508,7 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 				if !contains([]string{"system", "user", "assistant"}, role) {
 					return nil, nil, fmt.Errorf("Unsupported WorkBuddy Responses role %q", role)
 				}
-				content, err := workbuddyResponseContent(item["content"])
+				content, err := workbuddyResponseContent(ctx, item["content"], route.Model, &files)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -418,8 +517,8 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 					attachPending(message)
 				}
 				appendBoundary(message)
-			case "input_text", "input_image":
-				content, err := workbuddyResponseContent([]any{item})
+			case "input_text", "input_image", "input_file":
+				content, err := workbuddyResponseContent(ctx, []any{item}, route.Model, &files)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -448,11 +547,14 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 					signature = plan.recovered[callID]
 				}
 				if signature == "" {
-					cached, ok, err := history.lookup(scope, callID)
+					cached, ok, err := history.lookup(scope, model, callID)
 					if err != nil {
 						return nil, nil, err
 					}
 					if ok {
+						if !cached.matches(name, arguments) {
+							return nil, nil, fmt.Errorf("WorkBuddy tool call %q does not match the cached invocation", callID)
+						}
 						signature = cached.Signature
 						if pendingOpaque == "" {
 							pendingOpaque = cached.Opaque
@@ -472,7 +574,7 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 					return nil, nil, errors.New("WorkBuddy function result is missing call_id")
 				}
 				if !known[callID] {
-					cached, ok, err := history.lookup(scope, callID)
+					cached, ok, err := history.lookup(scope, model, callID)
 					if err != nil {
 						return nil, nil, err
 					}
@@ -493,28 +595,48 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 				if !known[callID] {
 					return nil, nil, fmt.Errorf("WorkBuddy function result %q has no matching call", callID)
 				}
-				content, media, err := workbuddyToolOutput(item["output"])
+				if lastAssistant >= 0 {
+					// Streaming may publish an opaque-only reasoning item after
+					// its call (once the signature is known).
+					attachPending(obj(messages[lastAssistant]))
+				}
+				content, media, err := workbuddyToolOutput(ctx, item["output"], route.Model, &files)
 				if err != nil {
 					return nil, nil, err
 				}
 				messages = append(messages, object{"role": "tool", "tool_call_id": callID, "content": content})
 				lastAssistant = -1
 				if len(media) > 0 {
-					parts := []any{object{"type": "text", "text": "Tool result image for " + callID + "."}}
-					parts = append(parts, media...)
-					messages = append(messages, object{"role": "user", "content": parts})
+					// Chat requires all parallel tool replies immediately after the
+					// assistant call group, before any follow-up user media.
+					toolMedia = append(toolMedia, object{"type": "text", "text": "Tool result media for " + callID + "."})
+					toolMedia = append(toolMedia, media...)
 				}
 			default:
 				return nil, nil, fmt.Errorf("Unsupported WorkBuddy Responses input type %q", typ)
 			}
 		}
 	}
+	flushToolMedia()
 	if pendingReasoning != "" || pendingOpaque != "" {
 		if lastAssistant >= 0 {
 			attachPending(obj(messages[lastAssistant]))
 		}
 	}
 	payload := object{"model": model, "messages": messages, "stream": body["stream"] == true}
+	if limit := int(number(nested(route.Model, "capabilities", "limits", "vision", "max_prompt_images"))); limit > 0 {
+		count := 0
+		for _, message := range messages {
+			for _, part := range arr(obj(message)["content"]) {
+				if obj(part)["type"] == "image_url" {
+					count++
+				}
+			}
+		}
+		if count > limit {
+			return nil, nil, fmt.Errorf("WorkBuddy attachments need %d images; this model accepts at most %d", count, limit)
+		}
+	}
 	if payload["stream"] == true {
 		payload["stream_options"] = object{"include_usage": true}
 	}
@@ -527,6 +649,18 @@ func (a *App) workbuddyChatRequest(body object, route workbuddyModel, names anti
 	for _, key := range []string{"temperature", "top_p", "stop", "seed", "parallel_tool_calls", "response_format"} {
 		if value, ok := body[key]; ok {
 			payload[key] = value
+		}
+	}
+	if format := obj(nested(body, "text", "format")); format != nil {
+		switch str(format["type"]) {
+		case "json_schema":
+			schema := clone(format)
+			delete(schema, "type")
+			payload["response_format"] = object{"type": "json_schema", "json_schema": schema}
+		case "json_object", "text":
+			payload["response_format"] = format
+		default:
+			return nil, nil, errors.New("Unsupported WorkBuddy structured output format")
 		}
 	}
 	tools := []any{}
@@ -608,8 +742,10 @@ func workbuddyResponseStatus(finish string) (string, string) {
 		return "incomplete", "max_output_tokens"
 	case "content_filter":
 		return "incomplete", "content_filter"
-	default:
+	case "stop", "tool_calls":
 		return "completed", ""
+	default:
+		return "", ""
 	}
 }
 
@@ -629,8 +765,13 @@ func workbuddyChatOutput(message object, responseID string, plan *workbuddyChatP
 			part := obj(raw)
 			if text := str(part["text"]); text != "" && (part["type"] == "text" || part["type"] == "output_text") {
 				content = append(content, object{"type": "output_text", "text": text, "annotations": []any{}})
+			} else if refusal := str(part["refusal"]); part["type"] == "refusal" && refusal != "" {
+				content = append(content, object{"type": "refusal", "refusal": refusal})
 			}
 		}
+	}
+	if refusal := str(message["refusal"]); refusal != "" {
+		content = append(content, object{"type": "refusal", "refusal": refusal})
 	}
 	if len(content) > 0 {
 		output = append(output, object{"id": "msg_" + responseID, "type": "message", "status": "completed", "role": "assistant", "phase": "final_answer", "content": content})
@@ -655,7 +796,7 @@ func workbuddyChatOutput(message object, responseID string, plan *workbuddyChatP
 			item["extra_content"] = object{"google": object{"thought_signature": signature}}
 		}
 		output = append(output, item)
-		plan.history.record(plan.scope, callID, workbuddyCachedCall{Name: name, Arguments: arguments, Signature: signature, Opaque: opaque})
+		plan.history.record(plan.scope, plan.route.ID, callID, workbuddyCachedCall{Name: name, Arguments: arguments, Signature: signature, Opaque: opaque})
 	}
 	envelope := encodeWorkBuddyChatEnvelope(str(plan.route.Model["id"]), opaque, signatures)
 	if envelope != "" {
@@ -677,16 +818,19 @@ func (a *App) workbuddyChatResponse(body object, plan *workbuddyChatPlan) (objec
 	if message == nil {
 		return nil, errors.New("Copilot Chat returned no assistant message")
 	}
-	responseID := workbuddyResponseID(str(body["id"]))
-	output, _, _, err := workbuddyChatOutput(message, responseID, plan)
-	if err != nil {
-		return nil, err
-	}
 	finish := str(choice["finish_reason"])
 	if finish == "" {
 		return nil, errors.New("Copilot Chat response did not complete")
 	}
 	status, incomplete := workbuddyResponseStatus(finish)
+	if status == "" {
+		return nil, fmt.Errorf("Unsupported Copilot Chat finish reason %q", finish)
+	}
+	responseID := workbuddyResponseID(str(body["id"]))
+	output, _, _, err := workbuddyChatOutput(message, responseID, plan)
+	if err != nil {
+		return nil, err
+	}
 	response := object{"id": responseID, "object": "response", "created_at": int64(number(body["created"])), "status": status, "model": workbuddyRouteClientID(plan.route), "output": output, "usage": workbuddyChatUsage(obj(body["usage"]))}
 	if incomplete != "" {
 		response["incomplete_details"] = object{"reason": incomplete}
@@ -706,6 +850,18 @@ type workbuddyIndexedOutput struct {
 	item  object
 }
 
+type workbuddyStreamPart struct {
+	kind  string
+	value strings.Builder
+}
+
+func (p *workbuddyStreamPart) content() object {
+	if p.kind == "refusal" {
+		return object{"type": "refusal", "refusal": p.value.String()}
+	}
+	return object{"type": "output_text", "text": p.value.String(), "annotations": []any{}}
+}
+
 type workbuddyChatStreamState struct {
 	plan                       *workbuddyChatPlan
 	responseID, model, opaque  string
@@ -715,9 +871,9 @@ type workbuddyChatStreamState struct {
 	reasoningID, reasoningText string
 	reasoningIndex             int
 	reasoningAdded             bool
-	messageID, text            string
+	messageID                  string
+	messageParts               []*workbuddyStreamPart
 	messageIndex               int
-	messageAdded               bool
 	nextIndex                  int
 	tools                      map[int]*workbuddyChatToolState
 	usage                      object
@@ -786,12 +942,11 @@ func (s *workbuddyChatStreamState) reasoningDelta(w io.Writer, delta string) err
 	return writeWorkBuddyResponseEvent(w, "response.reasoning_summary_text.delta", object{"response_id": s.responseID, "output_index": s.reasoningIndex, "item_id": s.reasoningID, "summary_index": 0, "delta": delta})
 }
 
-func (s *workbuddyChatStreamState) textDelta(w io.Writer, delta string) error {
+func (s *workbuddyChatStreamState) messageDelta(w io.Writer, kind, delta string) error {
 	if delta == "" {
 		return nil
 	}
-	if !s.messageAdded {
-		s.messageAdded = true
+	if s.messageIndex < 0 {
 		s.messageIndex = s.nextIndex
 		s.nextIndex++
 		s.messageID = "msg_" + s.responseID
@@ -799,13 +954,18 @@ func (s *workbuddyChatStreamState) textDelta(w io.Writer, delta string) error {
 		if err := writeWorkBuddyResponseEvent(w, "response.output_item.added", object{"response_id": s.responseID, "output_index": s.messageIndex, "item": item}); err != nil {
 			return err
 		}
-		part := object{"type": "output_text", "text": "", "annotations": []any{}}
-		if err := writeWorkBuddyResponseEvent(w, "response.content_part.added", object{"response_id": s.responseID, "output_index": s.messageIndex, "item_id": s.messageID, "content_index": 0, "part": part}); err != nil {
+	}
+	index := len(s.messageParts) - 1
+	if index < 0 || s.messageParts[index].kind != kind {
+		p := &workbuddyStreamPart{kind: kind}
+		s.messageParts = append(s.messageParts, p)
+		index++
+		if err := writeWorkBuddyResponseEvent(w, "response.content_part.added", object{"response_id": s.responseID, "output_index": s.messageIndex, "item_id": s.messageID, "content_index": index, "part": p.content()}); err != nil {
 			return err
 		}
 	}
-	s.text += delta
-	return writeWorkBuddyResponseEvent(w, "response.output_text.delta", object{"response_id": s.responseID, "output_index": s.messageIndex, "item_id": s.messageID, "content_index": 0, "delta": delta})
+	s.messageParts[index].value.WriteString(delta)
+	return writeWorkBuddyResponseEvent(w, "response."+kind+".delta", object{"response_id": s.responseID, "output_index": s.messageIndex, "item_id": s.messageID, "content_index": index, "delta": delta})
 }
 
 func (s *workbuddyChatStreamState) toolDelta(w io.Writer, raw object) error {
@@ -833,7 +993,7 @@ func (s *workbuddyChatStreamState) toolDelta(w io.Writer, raw object) error {
 	if state.ID == "" || state.Name == "" {
 		return nil
 	}
-	if !state.Added && args == "" {
+	if !state.Added && state.Arguments.Len() == 0 {
 		return nil
 	}
 	if !state.Added {
@@ -845,6 +1005,7 @@ func (s *workbuddyChatStreamState) toolDelta(w io.Writer, raw object) error {
 		if err := writeWorkBuddyResponseEvent(w, "response.output_item.added", object{"response_id": s.responseID, "output_index": state.Index, "item": item}); err != nil {
 			return err
 		}
+		args = state.Arguments.String()
 	}
 	if args != "" {
 		return writeWorkBuddyResponseEvent(w, "response.function_call_arguments.delta", object{"response_id": s.responseID, "output_index": state.Index, "item_id": state.ItemID, "delta": args})
@@ -854,18 +1015,6 @@ func (s *workbuddyChatStreamState) toolDelta(w io.Writer, raw object) error {
 
 func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 	signatures := map[string]string{}
-	if s.reasoningAdded || s.opaque != "" {
-		if !s.reasoningAdded {
-			s.reasoningAdded = true
-			s.reasoningIndex = s.nextIndex
-			s.nextIndex++
-			s.reasoningID = fmt.Sprintf("rs_%s_%d", s.responseID, s.reasoningIndex)
-			item := object{"id": s.reasoningID, "type": "reasoning", "summary": []any{}}
-			if err := writeWorkBuddyResponseEvent(w, "response.output_item.added", object{"response_id": s.responseID, "output_index": s.reasoningIndex, "item": item}); err != nil {
-				return err
-			}
-		}
-	}
 	indices := make([]int, 0, len(s.tools))
 	for index := range s.tools {
 		indices = append(indices, index)
@@ -878,6 +1027,16 @@ func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 		}
 		if state.Signature != "" {
 			signatures[state.ID] = state.Signature
+		}
+	}
+	if !s.reasoningAdded && (s.opaque != "" || len(signatures) > 0) {
+		s.reasoningAdded = true
+		s.reasoningIndex = s.nextIndex
+		s.nextIndex++
+		s.reasoningID = fmt.Sprintf("rs_%s_%d", s.responseID, s.reasoningIndex)
+		item := object{"id": s.reasoningID, "type": "reasoning", "summary": []any{}}
+		if err := writeWorkBuddyResponseEvent(w, "response.output_item.added", object{"response_id": s.responseID, "output_index": s.reasoningIndex, "item": item}); err != nil {
+			return err
 		}
 	}
 	envelope := encodeWorkBuddyChatEnvelope(str(s.plan.route.Model["id"]), s.opaque, signatures)
@@ -903,15 +1062,25 @@ func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 		}
 		s.output = append(s.output, workbuddyIndexedOutput{index: s.reasoningIndex, item: item})
 	}
-	if s.messageAdded {
-		if err := writeWorkBuddyResponseEvent(w, "response.output_text.done", object{"response_id": s.responseID, "output_index": s.messageIndex, "item_id": s.messageID, "content_index": 0, "text": s.text}); err != nil {
-			return err
+	if s.messageIndex >= 0 {
+		content := []any{}
+		for i, p := range s.messageParts {
+			part := p.content()
+			done := object{"response_id": s.responseID, "output_index": s.messageIndex, "item_id": s.messageID, "content_index": i}
+			if p.kind == "refusal" {
+				done["refusal"] = part["refusal"]
+			} else {
+				done["text"] = part["text"]
+			}
+			if err := writeWorkBuddyResponseEvent(w, "response."+p.kind+".done", done); err != nil {
+				return err
+			}
+			if err := writeWorkBuddyResponseEvent(w, "response.content_part.done", object{"response_id": s.responseID, "output_index": s.messageIndex, "item_id": s.messageID, "content_index": i, "part": part}); err != nil {
+				return err
+			}
+			content = append(content, part)
 		}
-		part := object{"type": "output_text", "text": s.text, "annotations": []any{}}
-		if err := writeWorkBuddyResponseEvent(w, "response.content_part.done", object{"response_id": s.responseID, "output_index": s.messageIndex, "item_id": s.messageID, "content_index": 0, "part": part}); err != nil {
-			return err
-		}
-		item := object{"id": s.messageID, "type": "message", "status": "completed", "role": "assistant", "phase": "final_answer", "content": []any{part}}
+		item := object{"id": s.messageID, "type": "message", "status": "completed", "role": "assistant", "phase": "final_answer", "content": content}
 		if err := writeWorkBuddyResponseEvent(w, "response.output_item.done", object{"response_id": s.responseID, "output_index": s.messageIndex, "item": item}); err != nil {
 			return err
 		}
@@ -949,26 +1118,45 @@ func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 			return err
 		}
 		s.output = append(s.output, workbuddyIndexedOutput{index: state.Index, item: item})
-		s.plan.history.record(s.plan.scope, state.ID, workbuddyCachedCall{Name: state.Name, Arguments: arguments, Signature: state.Signature, Opaque: s.opaque})
+		s.plan.history.record(s.plan.scope, s.plan.route.ID, state.ID, workbuddyCachedCall{Name: state.Name, Arguments: arguments, Signature: state.Signature, Opaque: s.opaque})
 	}
 	return nil
 }
 
 func (a *App) workbuddyChatStream(input io.Reader, output io.Writer, plan *workbuddyChatPlan) error {
 	state := newWorkBuddyChatStreamState(plan)
+	upstreamFailed := errors.New("Copilot Chat emitted a terminal error")
 	err := readSSE(input, func(event sseEvent) error {
-		value, _ := event.data()
+		value, eventType := event.data()
 		if value == nil {
 			for _, line := range event.lines {
-				if data, ok := strings.CutPrefix(line, "data:"); ok && strings.TrimSpace(data) == "[DONE]" {
-					state.doneMarker = true
-					return nil
+				if data, ok := strings.CutPrefix(line, "data:"); ok && strings.TrimSpace(data) != "" {
+					if strings.TrimSpace(data) == "[DONE]" {
+						state.doneMarker = true
+						return nil
+					}
+					return errors.New("Copilot Chat returned invalid SSE data")
 				}
 			}
 			return nil
 		}
+		if value["type"] == nil && eventType == "error" {
+			value["type"] = eventType
+		}
 		if detail := parseError(value); detail != nil {
-			return fmt.Errorf("Copilot Chat stream error: %s", str(detail["message"]))
+			if err := state.start(output); err != nil {
+				return err
+			}
+			response := state.base("failed", state.completedOutput())
+			code := str(detail["code"])
+			if code == "" {
+				code = "server_error"
+			}
+			response["error"] = object{"code": code, "message": str(detail["message"])}
+			if err := writeWorkBuddyResponseEvent(output, "response.failed", object{"response": response}); err != nil {
+				return err
+			}
+			return upstreamFailed
 		}
 		if id := str(value["id"]); id != "" {
 			state.responseID = workbuddyResponseID(id)
@@ -1000,7 +1188,12 @@ func (a *App) workbuddyChatStream(input io.Reader, output io.Writer, plan *workb
 				}
 			}
 			if text := str(delta["content"]); text != "" {
-				if err := state.textDelta(output, text); err != nil {
+				if err := state.messageDelta(output, "output_text", text); err != nil {
+					return err
+				}
+			}
+			if refusal := str(delta["refusal"]); refusal != "" {
+				if err := state.messageDelta(output, "refusal", refusal); err != nil {
 					return err
 				}
 			}
@@ -1015,16 +1208,22 @@ func (a *App) workbuddyChatStream(input io.Reader, output io.Writer, plan *workb
 		}
 		return nil
 	})
+	if errors.Is(err, upstreamFailed) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	if !state.doneMarker || state.finish == "" {
 		return io.ErrUnexpectedEOF
 	}
+	status, incomplete := workbuddyResponseStatus(state.finish)
+	if status == "" {
+		return fmt.Errorf("Unsupported Copilot Chat finish reason %q", state.finish)
+	}
 	if err := state.finishOutput(output); err != nil {
 		return err
 	}
-	status, incomplete := workbuddyResponseStatus(state.finish)
 	if state.usage == nil {
 		state.usage = workbuddyChatUsage(nil)
 	}

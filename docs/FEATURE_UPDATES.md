@@ -4,8 +4,8 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期：**2026-12-09**。当前源码与最新公开正式版均为 **3.1.2**；原生迁移以
-已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
+基线核对日期为 **2026-12-13**。本地候选源码版本为 **3.1.3-beta.1**，最新公开正式版为
+**3.1.2**。原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
 本文没有检查 TokenX 当前源码，因此不预设它缺少哪些能力。
@@ -33,13 +33,13 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 | KB-002、003、011 | `internal/bridge/models.go`、`lifecycle.go`、`proxy.go`、`compat.go`、`sse.go`、`codex_service_tier.go`、`codex_images.go` |
 | KB-004 | `internal/bridge/config.go`、`toml.go`；默认保留原生登录，保留显式 legacy preference |
 | KB-005、006 | `internal/bridge/claude_{routes,input,output,gateway,desktop,search}.go` |
-| KB-007 | `internal/bridge/grok_{gateway,profile,standalone}.go`、`session_context.go` |
+| KB-007 | `internal/bridge/grok_{gateway,profile,standalone,build_profile,build_macos,windows_launch}.go`、`wire_tools.go` |
 | KB-008 | `internal/bridge/desktop_launch.go`、`desktop_launch*_scripts.go`、原生 UI 的五个启动动作 |
 | KB-009 | `macos/main.swift`、`internal/desktop/windows.go`、`appearance_windows.go`、`assets/native-messages.json` |
-| KB-010 | `cmd/build`、`cmd/kobashi`、`macos/tests`、`internal/desktop` |
+| KB-010 | `cmd/build`、`cmd/kobashi`、`macos/tests`、`internal/desktop`、`internal/pdfinput`、`macos/pdf_renderer.swift` |
 | KB-012 | `internal/bridge/images.go`、`internal/imagemcp`、`config.go`、`models.go` |
-| KB-014 | `internal/bridge/antigravity_{catalog,config,input,openai,output,gateway,launch}.go`、两套原生 UI |
-| KB-015 | `internal/bridge/workbuddy_{catalog,config,gateway}.go`、`desktop_launch.go`、两套原生 UI |
+| KB-014 | `internal/bridge/antigravity_{catalog,config,input,openai,output,gateway,launch,search,pdf}.go`、`gemini_cli.go`、两套原生 UI |
+| KB-015 | `internal/bridge/workbuddy_{catalog,config,gateway,chat}.go`、`desktop_launch.go`、两套原生 UI |
 
 ### KB-001 · GitHub 登录、额度与代理连接
 
@@ -121,6 +121,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - Desktop 发现接口同时返回 `supports_1m` 及已知的真实 `max_input_tokens`。输入预算与
   总上下文分别处理。对恰好 200K 且最高为 Low/Medium/High 的合适模型使用匹配的 200K 模板。
   CCD 的网关 profile 无法表达任意精确总窗口，部分模型的界面数字与实际 Copilot 限额可能不同。
+- 3.1.3-beta.1 的 Claude Code/Desktop 接受消息或 Read 工具返回的内联 PDF。Messages 路由保留
+  `document`，Responses 路由传 `input_file`，仅有 Chat 且支持视觉的路由传按顺序渲染的每一页。
+  Read 在 `tool_result` 后单独附上文档或图片时仍算工具续轮；并行结果先全部回传，再发送附图。
+  本地 `count_tokens` 纳入文档与工具结果，数值为估算。用户改作其他网关的 Desktop profile
+  得以保留，旧 Kobashi 本地密钥不会随该 profile 发送给新的网关。
 - **实现：** [legacy/lib/claude-gateway.js](../legacy/lib/claude-gateway.js)、
   [legacy/lib/claude-routes.js](../legacy/lib/claude-routes.js)、[legacy/lib/claude-input.js](../legacy/lib/claude-input.js)、
   [legacy/lib/claude-output.js](../legacy/lib/claude-output.js)、[legacy/lib/claude-effort.js](../legacy/lib/claude-effort.js)、
@@ -145,7 +150,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **状态：源码已具备；v2.4.0 更新包含此能力。** 主面板新增 Grok Bridge 开关并保存
   状态；网关仅发布当前账号启用且协议兼容的 xAI Grok 模型，校验精确模型及端点。
 - macOS 点击 Grok 图标准备并打开独立 desktop/CLI profile，刷新可选模型和推理力度，
-  复用已有聊天；已启动且身份可确认的窗口直接前置。Windows 3.1.2 候选支持当前
+  复用已有聊天；已启动且身份可确认的窗口直接前置。Windows 从正式版 3.1.2 起支持
   Grok Build：它是保留 `Cursor.exe` / `Anysphere.Cursor` 身份的 Grok 品牌 Anysphere
   发行变体。只有精确候选路径、ProductName/FileDescription、有效 Anysphere
   Authenticode 签名及 `product.json` 的 Grok branding 全部匹配才取得启动身份；普通
@@ -165,6 +170,12 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - 网关目录、Grok 选择器中的模型及其 TOML 配置均使用该模型最新公布的有效数值窗口和力度。
   点击已确认归属的 Grok 窗口时也刷新受管模型配置。准备失败会显示目录、配置或身份冲突的
   对应错误；用户在发现期间关闭网关或切换账号，旧目录不能写入。上游流开始时立即发送响应头。
+- 3.1.3-beta.1 增加 macOS 已审查的 Anysphere 签名 Grok Build 3.33.38，通过封装身份、
+  版本和 `product.json` 中的品牌及 commit 区分同标识的个人 Cursor。使用隔离的
+  private-inference 配置、用户数据和扩展目录，密钥仅通过声明的环境变量传递；再次前置窗口时
+  校验受管 IPC socket、PID 和可执行文件。旧原生 Grok.app 仍采用既有 profile。
+  两端网关均在 Chat 路径转换内联 PDF、在 Responses 路径保留文件，并准确标记工具返回的图片。
+  MCP/函数名仅在工具协议字段中往返映射，保留用户数据中的同名字段。
 - **原生实现：** internal/bridge/grok_gateway.go、grok_profile.go、
   grok_build_profile.go、grok_windows_launch.go、grok_standalone.go、
   desktop_launch.go 和 session_context.go；旧 JavaScript
@@ -184,7 +195,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - Claude/Codex/Antigravity/WorkBuddy 桌面启动支持 macOS 和 Windows；Grok 的双端受管理 profile 启动见 KB-007。
   Codex 的 macOS 启动可为该应用传递当前系统代理环境，Windows 支持 Store 应用身份
   和独立安装。重复点击合并正在进行的启动，不以 CLI 代替 Desktop。
-- 3.1.2 候选把启动中、失败和需重开状态放到对应平台行，launcher 错误边框仍保留，
+- 3.1.2 起把启动中、失败和需重开状态放到对应平台行，launcher 错误边框仍保留，
   不再用 header 提示或新增配置面板；本地启动 API 限定 loopback、
   同源 POST 和空请求，不接受任意可执行路径或命令。
 - **实现：** `legacy/lib/*-desktop-launcher.js`、[legacy/lib/codex-windows-launcher.js](../legacy/lib/codex-windows-launcher.js)、
@@ -194,7 +205,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：main 的未发布 3.1.2 候选把五模块压缩为 400×456；公开 v3.1.1 为
+- **状态：公开版 3.1.2 与本地 3.1.3-beta.1 的五模块面板均为 400×456；v3.1.1 为
   400×736，v3.1.0 为四模块 400×656。** 新布局保留 336×93 账户卡，把五个
   68 点独立卡片替换为一个连续 panel 内的五个 52 点平台行；平台名不再重复 `Bridge`，
   32×32 launcher、44×24 toggle 与 WorkBuddy 30×30 artwork 保持原尺寸，五项固定
@@ -258,8 +269,10 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   取得原生图标，替代统一放大/缩小同一张 32px 图。Windows 的圆角白底图标使用完整
   系统图标槽位、原品牌 SVG 比例和抗锯齿边缘；EXE 内嵌 16～256px 共 11 档资源，
   与运行时使用同一生成器。macOS Dock 素材和构图不变。
-- macOS Apple Silicon 打包为 ZIP，解压后复验两个可执行文件权限、架构及完整
-  bundle 签名；Windows 生成单一 EXE，图标/版本/manifest 资源原生链接。构建入口
+- macOS Apple Silicon 打包为 ZIP。3.1.3-beta.1 解压后复验 launcher、Go core 和
+  `Contents/Helpers/kobashi-pdf` 的权限、架构及完整 bundle 签名，在 Mac 主机上用成品 helper
+  渲染双页夹具。Windows 仍生成单一 EXE，内嵌脚本经系统 Windows PowerShell 5.1 调用
+  Windows.Data.Pdf；图标/版本/manifest 资源原生链接。构建入口
   已从 Node/pkg 改为 `cmd/build`，仅携带 Go/Swift 和资源；不包含 Node/V8、HTML UI。
   Windows 本机构建会执行 `--self-test`，跨平台构建只验证 x64 GUI PE、Go 程序身份
   及资源；两者均保存源码快照，源码途中变化则拒绝发布该构建。
@@ -412,8 +425,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   因 Antigravity 客户端自身省略部分工具结果图片而不宣告 `supportsImages`。
   客户端 `search_web` 的独立 `googleSearch` utility 请求使用账号可用的 Copilot
   Responses hosted Web Search；Kobashi 验证来源 URL 后把摘要/结果交回所选 Neon 主轮，
-  不改变主模型、不伪造来源。其他 hosted GenAI 工具、Google file/cache 引用及非图片
-  二进制输入明确报不支持；`countTokens` 为本地粗估，不冒充精确 tokenizer。
+  不改变主模型、不伪造来源。当前支持的二进制输入为内联图片和内联 PDF。其他 hosted GenAI
+  工具、受保护的 Google file/cache 引用及其余二进制类型会返回错误；`countTokens` 为本地估算。
 - Desktop/MCP 工具名若不符合 Copilot Chat 的 `^[A-Za-z0-9_-]{1,64}$`，以稳定安全别名
   发送，并在历史调用、forced choice、流式/非流式结果中还原 Antigravity 原名；有效名
   不变。GenAI 转换时去掉 `$schema`/`$id`/`$anchor`/`$comment` 等方言元数据，同时保留
@@ -440,6 +453,16 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   函数调用与签名/图片往返、登录边界、配置恢复和双目标 UI。CC Switch 的透传适配器
   本身不证明 GenAI→Copilot 转换已经验证；不能只复制配置键或新增一个开关。
 
+- 3.1.3-beta.1 在 GenAI 接受普通消息、`functionResponse.parts` 或紧随工具结果的内联 PDF，
+  为 Chat-only Gemini 渲染有序页图，和普通图片合并检查模型限制。显式 OpenAI 模式可以处理
+  已提供字节的 PDF；agy 1.5.30 的 `read_file` 若仅给出二进制类型提示，网关会明确提示改用
+  受管 GenAI 模式。受保护的 Google 文件引用需要客户端提供文件字节。
+- 独立 Google Gemini CLI 0.73.0 可显式使用同一 18925 网关与本地 key，并在自己的隔离目录
+  选择 `gemini-api-key`。支持 `read_file` 的同级媒体结果、并行调用和 `countTokens`。
+  其 `google_web_search` 会另发固定型号名的纯搜索请求；网关验证选定 Gemini 和可用搜索模型，
+  只交给搜索上游单条查询，并将来源送回原会话。启动方法、验收环境和 Google 账号服务边界见
+  [非 Codex 客户端适配报告](NON_CODEX_COMPATIBILITY.md)。
+
 ### KB-015 · WorkBuddy 原生 Responses 网关与个人账号 / Remote 共存
 
 - **状态：已纳入 3.1.1；正式构建与发布证据见本日 3.1.1 更新记录。** 新增独立 loopback `18926`、
@@ -465,6 +488,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Chat 流缺 finish/[DONE] 时不合成成功完成事件。真实 WorkBuddy 5.12.3 还会在正文已显示后
   因 Copilot object 型 `cache_write_tokens_details` 拒绝 final usage；出口只删除这个非数字
   扩展、保留标准 totals/cache reads，并补缺失的 `output_text.annotations: []`。
+- 3.1.3-beta.1 在两种 5.12.3 客户端继续使用原生 Responses。其 `input_file` 走原生
+  Responses 时保留原始文件；走 Gemini/Neon Chat 时，用户和工具提供的 PDF 均转为页图，
+  UTF-8 文本文件还原为文字，外部 file ID/URL 会给出错误。并行工具的结果和图片按调用 ID
+  关联。签名回放按实际模型再分隔，支持结构化输出、拒绝及失败事件；上游中断或回放上下文
+  不完整时显式报错。已有非空且无法回收的客户端文件锁在取消或超时后结束等待。
 - **同 profile 共存：** 一个 WorkBuddy toggle 同时向精确识别为 5.12.3、显式 override
   或已有 ownership journal 的国内 `~/.workbuddy/models.json` 与国际
   `~/.workbuddy-ai/models.json` 累加相同的
@@ -527,6 +555,54 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-13 · 3.1.3-beta.1 本地候选：非 Codex 客户端的 PDF、工具回合与隔离配置
+
+- **涉及 KB-005、KB-006、KB-007、KB-008、KB-010、KB-014、KB-015。** 用户在
+  Antigravity 窗口添加 PDF 后得不到文件内容。检查发现，默认 GenAI 已收到文件字节，但
+  旧转换器只接受图片 MIME；agy 1.5.30 的显式 OpenAI 模式还可能在客户端一侧丢掉工具
+  返回的文件字节。Claude 和 WorkBuddy 向 Chat-only 模型转发时也有附件遗漏。各路径的
+  数据形状、失败位置和生效条件见[非 Codex 客户端适配报告](NON_CODEX_COMPATIBILITY.md)。
+- **附件处理。** 能传原文档的 Messages/Responses 路径保留其原生文件表示。视觉 Chat
+  路径使用 `internal/bridge/chat_pdf.go` 和 `internal/pdfinput` 逐页生成 JPEG/PNG，
+  同时保留扫描件和图表。单文件最多 16 MiB，单请求 PDF 原始数据最多 24 MiB、合计
+  12 页；渲染后单页最多 4 MiB、合计 16 MiB、长边 1600 像素。模型目录的图片类型、
+  数量和大小若更严格，以模型限制为准。遇加密、损坏、超限或只有外部引用的文件会返回错误。
+- **工具与会话。** Claude Code 的 Read、独立 Gemini CLI 与 agy 的文件工具使用不同的
+  消息结构。桥接保留调用 ID、签名、并行结果顺序和工具续轮身份。Grok/WorkBuddy 的
+  Responses 路径将工具返回图片计入视觉请求，函数名映射限于声明、选择和调用。WorkBuddy
+  两版继续共享一行开关与原生 Responses，Chat-only Neon 另修附件、签名缓存、流式参数以及
+  未完成、拒绝、失败事件。Claude Desktop 保留用户已另作他用的网关 profile。
+- **Apple Silicon 实际检查。** `go test -race -count=1 ./...` 与隔离 Cocoa 检查通过。
+  官方 Claude Code 2.1.72 在 Messages、Responses、Chat 三路分别执行单读和并行双读。
+  真实客户端会先集中返回两个工具结果，再按完成顺序附上原件；逐份核对文档或页图归属，
+  六次均在终端拿到正确的页面标记。官方 agy CLI 1.5.30 校验两种协议；Antigravity Desktop 2.40.0 的
+  主输入框 PDF 得到助手回复，模拟上游用离线 OCR 与像素识别核对两个页面。独立搜索另见
+  窗口中的 `Searched go.dev` 以及最终可点击的来源。独立 Gemini CLI 0.73.0 完成一次
+  PDF Read 与带来源的搜索；WorkBuddy AI 5.12.3 内置 CLI 2.181.0 发出字节一致的 PDF，
+  候选网关向 Gemini Chat 发出顺序正确的红绿两页，CLI 收到成功回复。
+  Grok Build 3.33.38 的真实 private-inference 解析器接受合成配置，第二次打开复用同一托管进程。
+  这些客户端检查使用临时目录、模拟上游或本地模型响应，不消耗真实账号推理额度。
+- **Windows x64 源码与待验项。** 两端共用上述网关转换与配置逻辑；Windows 使用
+  `Windows.Data.Pdf`，macOS 使用 Core Graphics，原生界面沿用既有控件。Windows 原生
+  JPEG/PNG、中文路径、页序、颜色及超限拒绝测试已加入，并已在 Mac 上交叉编译为 x64 PE。
+  本轮 Windows 实机渲染和各 GUI composer、Claude Desktop 真实输入框、国内 WorkBuddy
+  真实桌面及 Grok Build 编辑器对话仍待验收。
+- **版本与生效。** 本地候选使用 `package.json` 的 3.1.3-beta.1，公开正式版仍为 3.1.2。
+  需用户自行安装候选并重新打开 Kobashi；受管 Antigravity 窗口在启动时读取 wire 配置。
+  独立 Gemini CLI 为显式选用同一网关的客户端，面板维持五行。
+- **本地成品。** 两份构建清单的 191 个输入文件与检出的源码逐项核对一致。Apple Silicon
+  `Kobashi-macOS.zip` 为 4,053,168 字节（展开的 .app 为 9,606,833 字节），SHA-256
+  `be6a050cb570aeb6b3d1c2f83674b366d952b5e3a81e82f4ba112d55c814c1eb`。
+  解包后复核 arm64、0755 权限、完整包签名及 Go 自测，随包 helper 分别渲染 JPEG 和 PNG，
+  两种格式的两页颜色及顺序均正确。Windows x64 `Kobashi.exe` 为 9,904,128 字节，SHA-256
+  `4743dc54b961a78829c0d0a0a086eb73dff36eb55333b32cebcc42f7578f905f`，
+  已校验 GUI PE、图标、版本资源和 manifest。Mac 和 Windows 目标的 `go vet` 通过，
+  88 个历史服务行为样本与保留的 oracle 一致。此次交付为本地包，未发布 GitHub Release。
+- **TokenX 对齐。** 对照用户上传、工具回传、并行调用、只有引用或占位信息四种输入，
+  用带文字/颜色的页面和纯扫描页检查模型实际获得的内容，并验证引用可回到主会话。
+  同时核对各协议的失败状态、搜索权限、Windows 系统解码器、Grok Build 身份和配置所有权。
+  TokenX 当前源码未在本轮核查。
 
 ### 2026-12-09 · v3.1.2：紧凑五平台 UI、双 WorkBuddy 与 Windows Grok Build 正式发布
 

@@ -54,7 +54,7 @@ func TestAntigravityNativeChatPreservesDesktopEnvelope(t *testing.T) {
 	expectedBody["model"] = "gemini-4-neon"
 	expectedBody["reasoning_effort"] = "high"
 	input, _ := decodeObject(raw)
-	wire, names, err := nativeAgyPayload(raw, input, route)
+	wire, names, err := nativeAgyPayload(t.Context(), raw, input, route)
 	if err != nil || len(names.changed()) > 0 {
 		t.Fatal(err, names.changed())
 	}
@@ -70,7 +70,7 @@ func TestAntigravityNativeChatStreamsAndToolRoundTrip(t *testing.T) {
 	const original = "$mcp(example/read)"
 	raw := []byte(`{"model":"gemini-4-neon","tools":[{"type":"function","function":{"name":"$mcp(example/read)"}},{"type":"function","function":{"name":"kobashi"}}],"messages":[{"role":"assistant","tool_calls":[{"id":"call","function":{"name":"$mcp(example/read)","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call","content":"ok"}],"tool_choice":{"type":"function","function":{"name":"$mcp(example/read)"}}}`)
 	body, _ := decodeObject(raw)
-	wire, names, err := nativeAgyPayload(raw, body, route)
+	wire, names, err := nativeAgyPayload(t.Context(), raw, body, route)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestAntigravityNativeChatStreamsAndToolRoundTrip(t *testing.T) {
 		return "data: " + string(jsonBytes(object{"vendor_seq": json.Number("9007199254740997"), "choices": []any{object{"index": 0, "delta": object{"tool_calls": []any{object{"index": call, "function": fn}}}}}})) + "\r\n\r\n"
 	}
 	tail := "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\r\n\r\ndata: [DONE]\r\n\r\n"
-	input := ": keepalive\r\n\r\n" + chunk(0, object{"name": alias[:7]}) + chunk(1, object{"name": "kobashi"}) + chunk(0, object{"name": alias[7:], "arguments": "{}"}) + tail
+	input := ": keepalive\r\n\r\n" + chunk(0, object{"arguments": "{"}) + chunk(0, object{"name": alias[:7]}) + chunk(1, object{"name": "kobashi", "arguments": "{}"}) + chunk(0, object{"name": alias[7:], "arguments": "}"}) + tail
 	var out bytes.Buffer
 	if err := nativeAgyStream(strings.NewReader(input), &out, nil); err != nil || out.String() != input {
 		t.Fatal("unaliased native SSE changed", err)
@@ -101,20 +101,29 @@ func TestAntigravityNativeChatStreamsAndToolRoundTrip(t *testing.T) {
 		t.Fatal("native SSE metadata lost")
 	}
 	compiled := map[int]string{}
+	arguments := map[int]string{}
 	if err := readSSE(bytes.NewReader(out.Bytes()), func(e sseEvent) error {
 		v, _ := e.data()
 		for _, c := range arr(v["choices"]) {
-			for _, t := range arr(nested(c, "delta", "tool_calls")) {
-				compiled[int(number(obj(t)["index"]))] += str(nested(t, "function", "name"))
+			for _, call := range arr(nested(c, "delta", "tool_calls")) {
+				index := int(number(obj(call)["index"]))
+				compiled[index] += str(nested(call, "function", "name"))
+				arguments[index] += str(nested(call, "function", "arguments"))
+				if arguments[index] != "" && compiled[index] == "" {
+					t.Fatal("sent arguments before the client knew the tool name", index)
+				}
 			}
 		}
 		return nil
-	}); err != nil || compiled[0] != original || compiled[1] != "kobashi" {
+	}); err != nil || compiled[0] != original || compiled[1] != "kobashi" || arguments[0] != "{}" || arguments[1] != "{}" {
 		t.Fatal("wrong streamed tool identity", compiled, err)
 	}
 	out.Reset()
 	if err := nativeAgyStream(strings.NewReader(chunk(0, object{"name": alias[:5]})), &out, map[string]string{alias: original}); err == nil {
 		t.Fatal("unexpected EOF during a pending name was treated as successful")
+	}
+	if err := nativeAgyStream(strings.NewReader(chunk(0, object{"arguments": "{}"})+tail), &out, map[string]string{alias: original}); err == nil {
+		t.Fatal("accepted a finished call with arguments but no tool name")
 	}
 }
 

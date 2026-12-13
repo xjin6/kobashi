@@ -255,7 +255,7 @@ func anthropicResponse(oai object, model string) object {
 		"usage": object{"input_tokens": number(nested(oai, "usage", "prompt_tokens")), "output_tokens": number(nested(oai, "usage", "completion_tokens")), "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}
 }
 func estimateTokens(body object) int {
-	chars := 0
+	chars, fileTokens := 0, 0
 	length := func(v any) int { return len(utf16.Encode([]rune(str(v)))) }
 	if text, ok := body["system"].(string); ok {
 		chars += length(text)
@@ -271,39 +271,60 @@ func estimateTokens(body object) int {
 			chars += length(string(jsonBytes(tool["input_schema"])))
 		}
 	}
+	var countBlock func(object)
+	countBlock = func(b object) {
+		switch b["type"] {
+		case "text":
+			chars += length(b["text"])
+		case "image":
+			chars += 4000
+		case "document":
+			chars += length(b["title"]) + length(b["context"])
+			src := obj(b["source"])
+			switch src["type"] {
+			case "base64":
+				// Copilot's PDF tokenizer estimates one token per eight decoded
+				// bytes. No file read or renderer is needed for count_tokens.
+				encoded := len(str(src["data"]))
+				fileTokens += (encoded*3/4 + 7) / 8
+			case "text":
+				chars += length(src["data"])
+			case "content":
+				chars += length(src["content"])
+				for _, item := range arr(src["content"]) {
+					part := obj(item)
+					if part["type"] == "text" || part["type"] == "image" {
+						countBlock(part)
+					}
+				}
+			}
+		case "tool_use":
+			input := b["input"]
+			if input == nil {
+				input = object{}
+			}
+			chars += length(string(jsonBytes(input))) + length(b["name"])
+		}
+	}
 	for _, v := range arr(body["messages"]) {
 		m := obj(v)
 		if text, ok := m["content"].(string); ok {
 			chars += length(text)
 			continue
 		}
-		for _, v := range arr(m["content"]) {
-			b := obj(v)
-			switch b["type"] {
-			case "text":
-				chars += length(b["text"])
-			case "image":
-				chars += 4000
-			case "tool_use":
-				input := b["input"]
-				if input == nil {
-					input = object{}
+		for _, raw := range arr(m["content"]) {
+			b := obj(raw)
+			if b["type"] == "tool_result" {
+				chars += length(b["content"])
+				for _, item := range arr(b["content"]) {
+					countBlock(obj(item))
 				}
-				chars += length(string(jsonBytes(input))) + length(b["name"])
-			case "tool_result":
-				if text, ok := b["content"].(string); ok {
-					chars += length(text)
-				} else {
-					v := b["content"]
-					if v == nil {
-						v = ""
-					}
-					chars += length(string(jsonBytes(v)))
-				}
+			} else {
+				countBlock(b)
 			}
 		}
 	}
-	return max(1, (chars*2+4)/5)
+	return max(1, (chars*2+4)/5+fileTokens)
 }
 
 var claudeDotted = regexp.MustCompile(`^(claude-[a-z]+-\d+)-(\d+)(.*)$`)

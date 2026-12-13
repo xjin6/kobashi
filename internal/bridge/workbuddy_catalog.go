@@ -44,7 +44,7 @@ func workbuddyTransport(model object) (string, string) {
 		return "responses", endpoint
 	}
 	id, vendor := strings.ToLower(str(model["id"])), strings.ToLower(str(model["vendor"]))
-	if (strings.HasPrefix(id, "gemini-") || vendor == "google") && strings.HasPrefix(id, "gemini-") {
+	if strings.HasPrefix(id, "gemini-") && (vendor == "" || vendor == "google") {
 		if endpoint := workbuddyChatEndpoint(model); endpoint != "" {
 			return "chat", endpoint
 		}
@@ -200,6 +200,9 @@ func workbuddyModelDefaultEffort(model workbuddyModel) string {
 }
 
 func workbuddyVendor(model workbuddyModel) string {
+	if vendor := strings.TrimSpace(str(model.Model["vendor"])); vendor != "" {
+		return vendor
+	}
 	id := strings.ToLower(model.ID)
 	switch {
 	case strings.HasPrefix(id, "mai-"):
@@ -210,9 +213,6 @@ func workbuddyVendor(model workbuddyModel) string {
 		return "xAI"
 	case strings.HasPrefix(id, "gpt-") || strings.HasPrefix(id, "o1-") || strings.HasPrefix(id, "o3-"):
 		return "OpenAI"
-	}
-	if vendor := strings.TrimSpace(str(model.Model["vendor"])); vendor != "" {
-		return vendor
 	}
 	return "Kobashi"
 }

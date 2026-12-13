@@ -284,10 +284,9 @@ func readSettingsObjectWithRetry(path string, read func(string) ([]byte, error),
 		}
 		v := object{}
 		if b != nil {
-			err = json.Unmarshal(b, &v)
-			if err != nil || v == nil {
-				var syntax *json.SyntaxError
-				if errors.As(err, &syntax) && attempt < len(delays) {
+			v, err = decodeObject(b)
+			if err != nil {
+				if !json.Valid(b) && attempt < len(delays) {
 					wait(delays[attempt])
 					continue
 				}

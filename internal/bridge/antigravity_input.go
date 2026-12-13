@@ -1,12 +1,14 @@
 package bridge
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -124,8 +126,6 @@ func antigravityOpaque(signature, model string) string {
 	return str(v["opaque"])
 }
 
-func antigravitySchema(value any) any { return antigravitySchemaValue(value, false) }
-
 // Copilot's Gemini Chat endpoint rejects a root object without a properties
 // map (including Desktop's zero-argument list_plugin_accounts). An empty map
 // has the same JSON Schema semantics as an omitted one. Nested open maps,
@@ -142,27 +142,38 @@ func antigravityRootProperties(function object) bool {
 	return true
 }
 
-func antigravitySchemaValue(value any, propertyNames bool) any {
+// Walk schema-valued keywords only. Values of default, enum, const and
+// examples are application data and may themselves contain "type" or "$id".
+func antigravitySchema(value any) any {
 	switch v := value.(type) {
 	case object:
 		out := object{}
 		for k, x := range v {
-			if !propertyNames && contains([]string{"propertyOrdering", "$schema", "$id", "$anchor", "$comment"}, k) {
+			switch k {
+			case "propertyOrdering", "$schema", "$id", "$anchor", "$comment":
 				continue
-			}
-			if !propertyNames && k == "type" {
+			case "type":
 				if s, ok := x.(string); ok {
 					x = strings.ToLower(s)
 				}
+			case "properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions":
+				if children := obj(x); children != nil {
+					mapped := object{}
+					for name, child := range children {
+						mapped[name] = antigravitySchema(child)
+					}
+					x = mapped
+				}
+			case "items", "prefixItems", "contains", "propertyNames", "additionalProperties", "additionalItems", "unevaluatedItems", "unevaluatedProperties", "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contentSchema":
+				x = antigravitySchema(x)
 			}
-			childProperties := !propertyNames && contains([]string{"properties", "patternProperties", "$defs", "definitions"}, k)
-			out[k] = antigravitySchemaValue(x, childProperties)
+			out[k] = x
 		}
 		return out
 	case []any:
 		out := make([]any, len(v))
 		for i, x := range v {
-			out[i] = antigravitySchemaValue(x, false)
+			out[i] = antigravitySchema(x)
 		}
 		return out
 	default:
@@ -204,13 +215,40 @@ func antigravityImage(part, model object) (object, error) {
 			return nil, errors.New("Image exceeds the model's input size limit")
 		}
 		address = "data:" + mime + ";base64," + data
-	} else if !strings.HasPrefix(address, "https://") {
-		return nil, errors.New("Google file references cannot be read by Copilot; use inline image bytes")
+	} else {
+		u, err := url.Parse(address)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return nil, errors.New("File references cannot be read by Copilot; use inline image bytes or a public HTTPS image URL")
+		}
+		if strings.EqualFold(u.Hostname(), "generativelanguage.googleapis.com") && strings.Contains(u.Path, "/files/") {
+			return nil, errors.New("Private Gemini Files API references cannot be read by Copilot; use inline image bytes")
+		}
 	}
 	return object{"type": "image_url", "image_url": object{"url": address}}, nil
 }
 
-func antigravityChatRequest(body object, route antigravityModel, stream bool) (object, error) {
+// GenAI uses the same Blob / FileData shapes in user messages and in a
+// FunctionResponse's nested parts. Only the client can resolve its local paths.
+func antigravityMedia(ctx context.Context, part, model object, budget *chatPDFBudget) ([]any, error) {
+	inline, file := obj(part["inlineData"]), obj(part["fileData"])
+	if str(inline["mimeType"]) != "application/pdf" && str(file["mimeType"]) != "application/pdf" {
+		image, err := antigravityImage(part, model)
+		if err != nil {
+			return nil, err
+		}
+		return []any{image}, nil
+	}
+	dataURL, name := str(file["fileUri"]), str(file["displayName"])
+	if inline != nil {
+		dataURL, name = "data:application/pdf;base64,"+str(inline["data"]), str(inline["displayName"])
+	}
+	if !strings.HasPrefix(dataURL, "data:application/pdf;base64,") {
+		return nil, errors.New("A Google or local PDF reference cannot be opened through Copilot; send the PDF as inline data")
+	}
+	return labeledChatPDFPages(ctx, dataURL, name, model, budget)
+}
+
+func antigravityChatRequest(ctx context.Context, body object, route antigravityModel, stream bool) (object, error) {
 	contents := arr(body["contents"])
 	if contents == nil {
 		return nil, errors.New("Expected a contents array")
@@ -223,6 +261,16 @@ func antigravityChatRequest(body object, route antigravityModel, stream bool) (o
 	}
 	if config, ok := body["generationConfig"]; ok && obj(config) == nil {
 		return nil, errors.New("generationConfig must be an object")
+	}
+	if settings := body["safetySettings"]; settings != nil && (arr(settings) == nil || len(arr(settings)) > 0) {
+		return nil, errors.New("custom GenAI safetySettings cannot be applied by this Copilot Chat endpoint")
+	}
+	config := obj(body["generationConfig"])
+	if list, provided := config["responseModalities"]; provided {
+		modalities := arr(list)
+		if modalities == nil || (len(modalities) > 0 && (len(modalities) != 1 || modalities[0] != "TEXT")) {
+			return nil, errors.New("this Copilot Chat route supports TEXT responses only")
+		}
 	}
 	if tools, ok := body["tools"]; ok && arr(tools) == nil {
 		return nil, errors.New("tools must be an array")
@@ -249,6 +297,8 @@ func antigravityChatRequest(body object, route antigravityModel, stream bool) (o
 		done     bool
 	}
 	pending := []*pendingCall{}
+	var supplements []any
+	var files chatPDFBudget
 	images := 0
 	for ci, cv := range contents {
 		c := obj(cv)
@@ -262,6 +312,9 @@ func antigravityChatRequest(body object, route antigravityModel, stream bool) (o
 		parts := arr(c["parts"])
 		if parts == nil {
 			return nil, errors.New("Content parts must be an array")
+		}
+		if role == "user" {
+			parts = geminiToolResultParts(parts)
 		}
 		textParts, calls := []any{}, []any{}
 		thoughts := []string{}
@@ -280,12 +333,12 @@ func antigravityChatRequest(body object, route antigravityModel, stream bool) (o
 				continue
 			}
 			if p["inlineData"] != nil || p["fileData"] != nil {
-				image, err := antigravityImage(p, model)
+				media, err := antigravityMedia(ctx, p, model, &files)
 				if err != nil {
 					return nil, err
 				}
-				textParts = append(textParts, image)
-				images++
+				textParts = append(textParts, media...)
+				images += chatImageCount(media)
 				continue
 			}
 			if call := obj(p["functionCall"]); call != nil {
@@ -331,22 +384,44 @@ func antigravityChatRequest(body object, route antigravityModel, stream bool) (o
 					content = string(jsonBytes(response["response"]))
 				}
 				messages = append(messages, object{"role": "tool", "tool_call_id": match.id, "content": content})
-				for _, rv := range arr(response["parts"]) {
+				responseParts := arr(response["parts"])
+				if len(responseParts) > 0 {
+					supplements = append(supplements, object{"type": "text", "text": fmt.Sprintf("Attachments from %s (tool call %s):", match.name, match.id)})
+				}
+				for _, rv := range responseParts {
 					rp := obj(rv)
 					if text, ok := rp["text"].(string); ok {
-						textParts = append(textParts, object{"type": "text", "text": text})
+						supplements = append(supplements, object{"type": "text", "text": text})
 						continue
 					}
-					image, err := antigravityImage(rp, model)
+					media, err := antigravityMedia(ctx, rp, model, &files)
 					if err != nil {
 						return nil, err
 					}
-					textParts = append(textParts, image)
-					images++
+					supplements = append(supplements, media...)
+					images += chatImageCount(media)
 				}
 				continue
 			}
 			return nil, errors.New("Unsupported GenAI content part; it was not discarded")
+		}
+		// Chat requires all parallel tool replies immediately after the calls.
+		// GenAI may split them across contents. Keep supplemental media after
+		// the entire batch, tied to the individual tool result by name and ID.
+		if len(supplements) > 0 {
+			complete := true
+			for _, call := range pending {
+				complete = complete && call.done
+			}
+			if complete {
+				textParts = append(supplements, textParts...)
+				supplements = nil
+			} else if role == "user" {
+				supplements = append(supplements, textParts...)
+				textParts = nil
+			} else {
+				return nil, errors.New("A conversation turn interrupts pending tool results with attachments")
+			}
 		}
 		if len(textParts) == 0 && len(calls) == 0 && len(thoughts) == 0 && opaque == "" {
 			continue
@@ -380,6 +455,9 @@ func antigravityChatRequest(body object, route antigravityModel, stream bool) (o
 		}
 		messages = append(messages, message)
 	}
+	if len(supplements) != 0 {
+		return nil, errors.New("Missing parallel tool results for the supplied attachments")
+	}
 	if limit := int(number(nested(model, "capabilities", "limits", "vision", "max_prompt_images"))); limit > 0 && images > limit {
 		return nil, errors.New("Too many input images for this model")
 	}
@@ -387,11 +465,10 @@ func antigravityChatRequest(body object, route antigravityModel, stream bool) (o
 	if stream {
 		out["stream_options"] = object{"include_usage": true}
 	}
-	config := obj(body["generationConfig"])
 	if n, ok := config["candidateCount"]; ok && number(n) != 1 {
 		return nil, errors.New("Copilot Antigravity supports one response candidate")
 	}
-	for from, to := range map[string]string{"temperature": "temperature", "topP": "top_p", "stopSequences": "stop", "seed": "seed"} {
+	for from, to := range map[string]string{"temperature": "temperature", "topP": "top_p", "stopSequences": "stop", "seed": "seed", "frequencyPenalty": "frequency_penalty", "presencePenalty": "presence_penalty"} {
 		if v, ok := config[from]; ok {
 			out[to] = v
 		}

@@ -3,11 +3,15 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -397,5 +401,94 @@ func TestWorkBuddyGatewayRequestStopsWhenBridgeIsDisabled(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("disabled WorkBuddy request did not stop")
+	}
+}
+
+func TestWorkBuddyGatewayHandlesUserAndParallelToolPDFsOnBothTransports(t *testing.T) {
+	data, err := os.ReadFile("testdata/document-two-pages.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, endpoint := range []string{"/responses", "/chat/completions"} {
+		t.Run(endpoint, func(t *testing.T) {
+			if endpoint == "/chat/completions" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+				t.Skip("requires a supported native PDF decoder")
+			}
+			model := workbuddyNeonRoute().Model
+			model["supported_endpoints"] = []any{endpoint}
+			file := object{"type": "input_file", "filename": "report.pdf", "file_data": "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(data)}
+			input := []any{
+				object{"role": "user", "content": []any{object{"type": "input_text", "text": "read the document"}, file}},
+				object{"type": "function_call", "name": "read", "arguments": "{}", "call_id": "pdf"},
+				object{"type": "function_call", "name": "stat", "arguments": "{}", "call_id": "size"},
+				object{"type": "function_call_output", "call_id": "pdf", "output": []any{file}},
+				object{"type": "function_call_output", "call_id": "size", "output": "two pages"},
+			}
+			calls := 0
+			a := workbuddyTestApp(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				payload, err := readObject(r.Body, 16<<20)
+				if err != nil || r.URL.Path != endpoint || r.Header.Get("X-Initiator") != "agent" {
+					t.Fatalf("incorrect attachment route, initiator or body: %s %s %v", r.URL.Path, r.Header.Get("X-Initiator"), err)
+				}
+				if endpoint == "/responses" {
+					if !bytes.Equal(jsonBytes(payload["input"]), jsonBytes(input)) {
+						t.Fatal("original Responses file or parallel invocation was rewritten")
+					}
+					return response(200, object{"id": "resp-test", "output": []any{}}), nil
+				}
+				turns := arr(payload["messages"])
+				if len(turns) != 5 || obj(turns[2])["tool_call_id"] != "pdf" || obj(turns[3])["tool_call_id"] != "size" || obj(turns[4])["role"] != "user" {
+					t.Fatalf("interrupted parallel tool reply sequence: %d messages", len(turns))
+				}
+				if r.Header.Get("Copilot-Vision-Request") != "true" || strings.Contains(string(jsonBytes(turns)), "data:application/pdf") {
+					t.Fatal("Chat-only PDF pages were not submitted as vision")
+				}
+				for _, turn := range []any{turns[0], turns[4]} {
+					images := []string{}
+					for _, p := range arr(obj(turn)["content"]) {
+						if obj(p)["type"] != "image_url" {
+							continue
+						}
+						url := str(nested(p, "image_url", "url"))
+						header, encoded, ok := strings.Cut(url, ",")
+						raw, err := base64.StdEncoding.DecodeString(encoded)
+						if !ok || !strings.HasPrefix(header, "data:image/") || err != nil {
+							t.Fatal("page did not contain image data")
+						}
+						if config, _, err := image.DecodeConfig(bytes.NewReader(raw)); err != nil || config.Width == 0 || config.Height == 0 {
+							t.Fatal("undecodable PDF page")
+						}
+						images = append(images, url)
+					}
+					if len(images) != 2 || images[0] == images[1] || !strings.Contains(string(jsonBytes(turn)), "report.pdf") {
+						t.Fatal("PDF pages or filename missing")
+					}
+				}
+				return response(200, object{"id": "chat-pdf", "choices": []any{object{"finish_reason": "stop", "message": object{"role": "assistant", "content": "read"}}}}), nil
+			})
+			a.rawModels = []object{model}
+			result := workbuddyCall(t, a, object{"model": "gemini-4-neon", "input": input}, nil)
+			if result.Code != 200 || calls != 1 {
+				t.Fatalf("HTTP %d, calls %d, %s", result.Code, calls, result.Body.String())
+			}
+		})
+	}
+}
+
+func TestWorkBuddyOpaqueDataWithToolShapedObjectsIsPreserved(t *testing.T) {
+	name := "mcp/namespaced"
+	literal := object{"type": "function", "name": name}
+	body := object{"model": "gpt-6.2-sol", "input": []any{object{"type": "function_call_output", "call_id": "c", "output": literal}},
+		"tools":    []any{object{"type": "function", "name": name, "parameters": object{"type": "object", "examples": []any{literal}}}},
+		"metadata": literal}
+	_, mapping, err := prepareWorkBuddyRequest(jsonBytes(body), body, workbuddyModels([]object{workbuddyTestModel()})[0])
+	if err != nil || mapping.wire(name) == name || str(literal["name"]) != name {
+		t.Fatalf("protocol names were not isolated from user data: %+v, %v", literal, err)
+	}
+	opaque := object{"type": "function_call", "name": mapping.wire(name), "cache_write_tokens_details": object{"verbatim": true}}
+	result, err := workbuddyResponse(jsonBytes(object{"metadata": opaque}), map[string]string{mapping.wire(name): name}, modelAlias{})
+	if err != nil || !bytes.Equal(result, jsonBytes(object{"metadata": opaque})) {
+		t.Fatalf("output metadata was rewritten: %s, %v", result, err)
 	}
 }

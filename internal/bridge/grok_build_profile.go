@@ -31,7 +31,7 @@ type grokBuildPrivateModel struct {
 }
 
 // grokBuildPrivateConfig translates the managed Grok.app profile into the
-// stricter private-inference contract shipped by Grok Build for Windows. That
+// stricter private-inference contract shipped by the supported Grok Build clients. That
 // client rejects literal api_key fields, so the loopback key is supplied only
 // through the named process environment variable.
 func grokBuildPrivateConfig(source string) (string, error) {
@@ -140,7 +140,7 @@ func grokBuildPrivateConfig(source string) (string, error) {
 	}
 	quote := func(value string) string { return string(jsonBytes(value)) }
 	lines := []string{
-		"# Managed by Kobashi for the isolated Windows Grok Build profile.",
+		"# Managed by Kobashi for the isolated Grok Build profile.",
 		"# The gateway key is process-local and is never stored in this file.",
 		"[kobashi]",
 		"owner = " + quote(grokBuildPrivateOwner),
@@ -251,8 +251,11 @@ func ensureGrokBuildPrivateConfig(directory, source string) (string, error) {
 	if err = checkGrokFile(root, true); err != nil {
 		return "", errors.New("profile_conflict")
 	}
+	if err = checkGrokFile(path, false); err != nil {
+		return "", errors.New("profile_conflict")
+	}
 	before, err := os.ReadFile(path)
-	if err != nil || checkGrokFile(path, false) != nil || !grokBuildOwnedConfig(string(before)) {
+	if err != nil || !grokBuildOwnedConfig(string(before)) {
 		return "", errors.New("profile_conflict")
 	}
 	if err = replaceGrokFile(path, before, []byte(content)); err != nil {
@@ -281,7 +284,7 @@ func (a *App) PrepareGrokBuildProfile(ctx context.Context) (string, string, stri
 		return "", "", "", err
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d/v1", a.options.Ports.Grok)
-	// This compatibility source exists only in memory. The Windows profile is
+	// This compatibility source exists only in memory. The Grok Build profile is
 	// written directly in the private-inference shape and never persists a
 	// literal gateway secret in TOML.
 	source := grokProfileConfig(providers, base, "environment-only", nil)
