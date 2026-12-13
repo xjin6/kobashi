@@ -6,11 +6,12 @@ your GitHub Copilot subscription.
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The downloads below are the current
-public release, **3.1.2**. The local **3.1.3-beta.2** candidate adds PDF support
+public release, **3.1.2**. The local **3.1.3-beta.3** candidate adds PDF support
 for vision-capable Chat routes, a launcher for Grok Build on Mac, and verified
 standalone Gemini CLI integration. It also repairs WorkBuddy title requests and
 transient catalog refreshes, improves Windows device-code proxy handling, keeps
-toggle failures on their provider row, and uses fully opaque native windows.
+toggle failures on their provider row, uses fully opaque native windows, and
+aligns the macOS About panel with the Windows developer and project metadata.
 Client versions, tests and remaining limits
 are recorded in the [compatibility report](docs/NON_CODEX_COMPATIBILITY.md).
 
@@ -87,7 +88,7 @@ a version that adds a new MCP tool.
 - Dynamic mapping from the Claude model picker to compatible Copilot models and
   their supported reasoning levels.
 - Claude Code WebSearch through Copilot-hosted search, including source links.
-- In **3.1.3-beta.2**, the gateway preserves an inline PDF as a document on
+- In **3.1.3-beta.3**, the gateway preserves an inline PDF as a document on
   Anthropic Messages and as an input file on Responses. For a vision-capable
   Chat model, Kobashi renders the pages locally. Claude Code's native `Read`
   tool can return a PDF alongside its tool result.
@@ -96,7 +97,7 @@ a version that adds a new MCP tool.
 
 - A local OpenAI-compatible gateway for enabled xAI Grok models.
 - On macOS, v3.1.2 supports the native `Grok.app` and its managed profile.
-  **3.1.3-beta.2** also recognizes the Anysphere-signed `Grok Build.app`
+  **3.1.3-beta.3** also recognizes the Anysphere-signed `Grok Build.app`
   3.33.38 when the older native app is absent. The launcher checks the signed
   bundle and Grok product identity, uses separate user-data and extensions
   directories, and respects a machine-wide Cursor private-inference policy.
@@ -124,7 +125,7 @@ a version that adds a new MCP tool.
 - Selecting a reasoning level maps `model@level` to the Copilot model's advertised
   `reasoning_effort`. The current Neon catalog exposes Low, Medium, High and XHigh;
   Kobashi does not invent or silently downgrade levels.
-- In **3.1.3-beta.2**, the default GenAI mode accepts inline PDFs from both the
+- In **3.1.3-beta.3**, the default GenAI mode accepts inline PDFs from both the
   desktop attachment picker and the client's `read_file` tool. Kobashi sends
   each page, in order, as an image to the selected vision-capable Gemini model.
   Text, diagrams and scanned pages stay visible. The conversion accepts up to
@@ -170,7 +171,7 @@ removes JSON Schema dialect metadata without changing real parameter properties.
 
 ### Standalone Gemini CLI
 
-The **3.1.3-beta.2** candidate also supports the official Gemini CLI 0.73.0
+The **3.1.3-beta.3** candidate also supports the official Gemini CLI 0.73.0
 through the Antigravity GenAI gateway. Enable Antigravity in Kobashi. For a
 separate CLI session, select API-key authentication, set `GOOGLE_GEMINI_BASE_URL`
 to `http://127.0.0.1:18925`, and supply the local key from

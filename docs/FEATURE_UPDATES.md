@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-13**。本地候选源码版本为 **3.1.3-beta.2**，最新公开正式版为
+基线核对日期为 **2026-12-13**。本地候选源码版本为 **3.1.3-beta.3**，最新公开正式版为
 **3.1.2**。原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -210,7 +210,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：公开版 3.1.2 与本地 3.1.3-beta.2 的五模块面板均为 400×456；v3.1.1 为
+- **状态：公开版 3.1.2 与本地 3.1.3-beta.3 的五模块面板均为 400×456；v3.1.1 为
   400×736，v3.1.0 为四模块 400×656。** 新布局保留 336×93 账户卡，把五个
   68 点独立卡片替换为一个连续 panel 内的五个 52 点平台行；平台名不再重复 `Bridge`，
   32×32 launcher、44×24 toggle 与 WorkBuddy 30×30 artwork 保持原尺寸，五项固定
@@ -238,7 +238,9 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   实际 DPI 尺寸的图标缓存复用；主题立即显示并异步保存，失败回滚，不再显示 Working
   或禁用其他控件。无变化状态轮询不重画整窗。
 - macOS 使用系统 About panel，但传入完整 Kobashi 语义版本并清空重复的 build 版本行；
-  只有运行 core 与 bundle 版本确实不同时，才单列 `Core <version>`。
+  只有运行 core 与 bundle 版本确实不同时，才单列 `Core <version>`。3.1.3-beta.3 对齐
+  Windows About 的产品说明、`Developer: xjin6`、Released 日期和项目地址，仓库 HTTPS URL
+  使用标准 attributed link，可在系统 About 面板中点击打开。
 - **macOS v3.1.0 Release 资源修复：** Antigravity 的独立启动按钮与其他 provider
   一样从 `assets/antigravity.png` 绘制；不再因 Cocoa launcher 分支遗漏而落入普通
   按钮文字绘制。Windows 3.1.0 的 `idOpenAntigravity` 原本已走 `p.artwork`，本次经
@@ -571,6 +573,21 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-13 · 3.1.3-beta.3 本地候选：macOS About 对齐开发者与项目地址
+
+- **涉及 KB-009、KB-010。** 用户发现 Windows 托盘 About 已显示产品说明、开发者
+  `xjin6` 和仓库地址，而 macOS 系统 About 只有简写的开发者与日期。Cocoa credits 现在
+  使用多行 `NSMutableAttributedString`，显示 `Native local AI bridge`、
+  `Developer: xjin6`、`Project: https://github.com/xjin6/kobashi`、Released 日期和可选的
+  `Core <version>`。仓库 URL 带标准 HTTPS link attribute，可从系统 About 面板点击。
+- **双目标覆盖。** Windows `aboutText` 已具备同一组信息，本轮源码检查确认后无需修改。
+  macOS 保留完整 prerelease `applicationVersion`，并继续把数字 bundle version 留空，避免
+  AppKit 重复显示版本。Cocoa 生命周期测试新增完整文本、URL link 和 Core 去重断言。
+- **验证、成品与发布状态。** 待本条最终 Cocoa 检查和同源码 Mac/Windows 重新打包后补记。
+  当前没有发布新的 GitHub Release。
+- **TokenX 对齐。** 原生 About 应同时保留完整版本、产品说明、明确开发者、可访问项目地址、
+  Released 日期与条件式 Core 差异。仓库地址需要真实可点击链接，不只是不可操作文本。
 
 ### 2026-12-13 · 3.1.3-beta.2 本地候选：WorkBuddy 标题与目录可靠性、设备码容错及全不透明 UI
 

@@ -33,17 +33,23 @@ check(aboutItem?.target === subject && aboutItem?.action == #selector(AppDelegat
       "The About menu opens the version-aware standard panel")
 let sampleBundle = ["KobashiVersion":"3.0.0-beta.3","CFBundleShortVersionString":"3.0.0","CFBundleVersion":"3.0.0","KobashiBuildDate":"2026-12-09"]
 let startingAbout = subject.aboutPanelOptions(bundleInfo: sampleBundle)
+let startingCredits = startingAbout[.credits] as? NSAttributedString
+let expectedAbout = "Native local AI bridge\nDeveloper: xjin6\nProject: https://github.com/xjin6/kobashi\nReleased 2026-12-09"
+let projectText = startingCredits?.string ?? ""
+let projectRange = (projectText as NSString).range(of:"https://github.com/xjin6/kobashi")
 check(startingAbout[.applicationVersion] as? String == "3.0.0-beta.3" &&
       startingAbout[.version] as? String == "" &&
-      (startingAbout[.credits] as? NSAttributedString)?.string == "xjin6 · 2026-12-09",
-      "About shows the full release version and developer outside the main window")
+      startingCredits?.string == expectedAbout &&
+      projectRange.location != NSNotFound &&
+      (startingCredits?.attribute(.link,at:projectRange.location,effectiveRange:nil) as? URL) == URL(string:"https://github.com/xjin6/kobashi"),
+      "About shows the full release, developer and clickable project address")
 subject.status["version"] = "3.0.0-beta.3"
-check((subject.aboutPanelOptions(bundleInfo: sampleBundle)[.credits] as? NSAttributedString)?.string == "xjin6 · 2026-12-09",
+check((subject.aboutPanelOptions(bundleInfo: sampleBundle)[.credits] as? NSAttributedString)?.string == expectedAbout,
       "About omits a duplicate matching core version")
 subject.status["version"] = "2.4.3"
 let mismatchAbout = subject.aboutPanelOptions(bundleInfo: sampleBundle)
 check(mismatchAbout[.applicationVersion] as? String == "3.0.0-beta.3" &&
-      (mismatchAbout[.credits] as? NSAttributedString)?.string == "xjin6 · 2026-12-09 · Core 2.4.3",
+      (mismatchAbout[.credits] as? NSAttributedString)?.string == expectedAbout + "\nCore 2.4.3",
       "About identifies a different running core separately")
 subject.status.removeValue(forKey: "version")
 let service = Process()

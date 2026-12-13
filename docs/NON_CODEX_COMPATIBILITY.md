@@ -1,6 +1,6 @@
 # 非 Codex 客户端适配报告
 
-2026-12-13，Kobashi 本地候选版 `3.1.3-beta.2`。覆盖 Apple Silicon macOS 和 Windows x64，基线为公开版 `3.1.2`。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
+2026-12-13，Kobashi 本地候选版 `3.1.3-beta.3`。覆盖 Apple Silicon macOS 和 Windows x64，基线为公开版 `3.1.2`。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
 
 ## Antigravity 为什么读不到 PDF
 

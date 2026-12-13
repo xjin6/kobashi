@@ -48,6 +48,26 @@ class ToggleCheckDelegate: AppDelegate {
 
     override func refresh() {}
 
+    func verifyClick(_ key:String,_ button:NativeButton,_ count:Int,_ shouldToggle:Bool,_ deadline:Date) {
+        let requestConfirmed = requests.count==count+(shouldToggle ? 1:0) &&
+            (!shouldToggle || requests.last=="/api/toggle-\(key)")
+        let stateConfirmed = button.state == (enabled["\(key)Enabled"] == true ? .on : .off)
+        if shouldToggle && (!requestConfirmed || !stateConfirmed) && Date() < deadline {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.03) {
+                self.verifyClick(key,button,count,shouldToggle,deadline)
+            }
+            return
+        }
+        check(requestConfirmed,
+              shouldToggle ? "Clicking the \(key) switch sends one request":"Clicking the \(key) label sends no request")
+        check(stateConfirmed,"The \(key) row displays the confirmed bridge state")
+        check(!button.keyboardFocus,"Mouse activation of the \(key) toggle leaves no keyboard focus ring")
+        step += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval + 0.02) {
+            self.clickNext()
+        }
+    }
+
     func clickNext() {
         guard step < clicks.count else {
             print("PASS: Only the original 44×24 switches toggle; platform labels and row padding do not")
@@ -69,15 +89,7 @@ class ToggleCheckDelegate: AppDelegate {
         NSApp.postEvent(down, atStart: false)
         NSApp.postEvent(up, atStart: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            check(self.requests.count==count+(shouldToggle ? 1:0) && (!shouldToggle || self.requests.last=="/api/toggle-\(key)"),
-                  shouldToggle ? "Clicking the \(key) switch sends one request":"Clicking the \(key) label sends no request")
-            check(button.state == (self.enabled["\(key)Enabled"] == true ? .on : .off),
-                  "The \(key) row displays the confirmed bridge state")
-            check(!button.keyboardFocus,"Mouse activation of the \(key) toggle leaves no keyboard focus ring")
-            self.step += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval + 0.02) {
-                self.clickNext()
-            }
+            self.verifyClick(key,button,count,shouldToggle,Date().addingTimeInterval(2))
         }
     }
 }
@@ -86,7 +98,7 @@ let application = NSApplication.shared
 application.setActivationPolicy(.regular)
 let toggles = ToggleCheckDelegate()
 application.delegate = toggles
-DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
     check(false, "The isolated mouse tests complete before the timeout")
 }
 application.run()

@@ -697,12 +697,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         // numeric bundle keys describe the same release; KobashiVersion also
         // identifies prereleases such as 3.0.0-beta.3.
         var options: [NSApplication.AboutPanelOptionKey: Any] = [.applicationVersion: version, .version: ""]
-        var details = ["xjin6"]
-        if let date = bundleInfo["KobashiBuildDate"] as? String, !date.isEmpty { details.append(date) }
+        let project = "https://github.com/xjin6/kobashi"
+        var details = ["Native local AI bridge", "Developer: xjin6", "Project: " + project]
+        if let date = bundleInfo["KobashiBuildDate"] as? String, !date.isEmpty { details.append("Released " + date) }
         if let core = core, !core.isEmpty, core != version {
             details.append("Core " + core)
         }
-        options[.credits] = NSAttributedString(string: details.joined(separator: " · "))
+        let credits = NSMutableAttributedString(string: details.joined(separator: "\n"))
+        let projectRange = (credits.string as NSString).range(of: project)
+        if projectRange.location != NSNotFound, let projectURL = URL(string: project) {
+            credits.addAttribute(.link, value: projectURL, range: projectRange)
+        }
+        options[.credits] = credits
         return options
     }
 
