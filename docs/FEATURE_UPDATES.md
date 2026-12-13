@@ -282,6 +282,9 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   渲染双页夹具。Windows 仍生成单一 EXE，内嵌脚本经系统 Windows PowerShell 5.1 调用
   Windows.Data.Pdf；图标/版本/manifest 资源原生链接。构建入口
   已从 Node/pkg 改为 `cmd/build`，仅携带 Go/Swift 和资源；不包含 Node/V8、HTML UI。
+  3.1.3 抑制 Windows PowerShell 首次模块加载的 progress CLIXML，并把 Windows 单文档
+  WinRT 初始化上限设为 60 秒。共享 bridge 测试使用确定性内存页图，真实 Windows 解码、
+  页序、颜色、PNG/JPEG 和超限拒绝由 `internal/pdfinput` 的 Windows 专项测试与打包自测负责。
   Windows 本机构建会执行 `--self-test`，跨平台构建只验证 x64 GUI PE、Go 程序身份
   及资源；两者均保存源码快照，源码途中变化则拒绝发布该构建。
 - **当前打包选项：** macOS 构建只生成 Apple Silicon 的 `Kobashi-macOS.zip`；
@@ -590,15 +593,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   交叉编译/vet 已通过。Apple Silicon 与 Windows 本地正式包、tag workflow 和线上资产仍按
   发布流程重新生成。Windows PAC、注册表发现和 Win32 交互的本机验收边界继续单列，
   不以交叉编译代替。
-- **本地正式成品与发布状态。** 两份构建清单的 193 个输入文件与提交 `aa41738` 一致。
-  Apple Silicon `Kobashi-macOS.zip` 为 **4,058,207 bytes**，展开 app 为
-  **9,606,714 bytes**，SHA-256
-  `895269f2e907657ee8834d6cf9b87e4173c974e93720be0d67b11bf14a40792d`。解包后通过 arm64、
-  0755、完整签名、core 自测、About 字符串和 PDF helper 双格式渲染。Windows x64
-  `Kobashi.exe` 为 **9,947,136 bytes**，SHA-256
-  `5d46954667b73c05962f85e73003571ccd89e92729444e24099c2bfc9d25737c`，通过 GUI PE、版本、
-  manifest 和资源检查。两项 provenance 当前 `released=false`。正式 tag、GitHub Actions
-  run 与线上三资产数据在验证发布完成后补记。
+- **Windows 原生发布校正。** 首次 main workflow 暴露 Windows PowerShell progress 污染
+  stdout、30 秒 WinRT 首次加载不足，以及安装路径测试对合法 runner 临时路径过严。
+  3.1.3 源码现已按上述平台合同校正。共享 bridge 不再与 `pdfinput` 专项测试并发启动多个
+  首次 PowerShell host，安装链仍逐项拒绝 root、record、versions、version、launcher 和
+  runtime 自身的 reparse point。正式双包、tag run 与线上三资产在修正后的 workflow 完成后补记。
 - **TokenX 对齐。** 以 3.1.3 当前能力基线和下列 beta 历史中的触发证据为准。版本自动化
   也应拒绝 prerelease suffix，不能继续从候选号生成安装包或 tag。
 

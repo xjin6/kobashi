@@ -58,11 +58,7 @@ function PlainInstallItem([string]$path, [bool]$directory) {
   if (!$path -or $path -notmatch '^[A-Za-z]:[\\/]' -or $path.StartsWith('\\')) { return $false }
   $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
   if (!$item) { return $false }
-  $cursor = $item
-  while ($null -ne $cursor) {
-    if ($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
-    $cursor = $cursor.Parent
-  }
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
   if ($directory) { return [bool]$item.PSIsContainer }
   return !$item.PSIsContainer
 }

@@ -55,7 +55,7 @@ func (renderer Renderer) Render(parent context.Context, data []byte, limits Limi
 		(limits.MIME != "image/jpeg" && limits.MIME != "image/png") {
 		return nil, errors.New("invalid PDF rendering limits")
 	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, rendererTimeout)
 	defer cancel()
 	select {
 	case workers <- struct{}{}:

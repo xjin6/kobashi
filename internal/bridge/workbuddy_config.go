@@ -115,13 +115,6 @@ func workbuddyPlainInstallPath(path string, directory bool) bool {
 }
 
 func workbuddySupportedInstall(root, launcher, runtimeName string) bool {
-	if runtime.GOOS == "windows" {
-		absolute, absErr := filepath.Abs(root)
-		resolved, resolveErr := filepath.EvalSymlinks(root)
-		if absErr != nil || resolveErr != nil || !workbuddySamePath(absolute, resolved) {
-			return false
-		}
-	}
 	record, err := os.ReadFile(filepath.Join(root, "activation.record"))
 	fields := strings.Fields(string(record))
 	if err != nil || len(fields) < 4 || fields[0] != "WB-ACTIVATION-1" || fields[2] != "healthy" || fields[3] != "5.12.3" {

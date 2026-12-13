@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"image"
-	_ "image/jpeg"
-	_ "image/png"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +24,49 @@ import (
 // go test runs outside the .app. Compile the exact bundled decoder only if a
 // test exercises PDF input. A released executable never consults this hook.
 func TestMain(m *testing.M) {
+	if runtime.GOOS == "windows" {
+		// The pdfinput package exercises the real Windows PowerShell / WinRT
+		// decoder. Bridge tests use deterministic in-memory pages so parallel
+		// package execution does not launch competing first-use PowerShell hosts.
+		fixtures := map[string][]pdfinput.Page{}
+		for _, mime := range []string{"image/jpeg", "image/png"} {
+			pages := []pdfinput.Page{}
+			for _, fill := range []color.NRGBA{{R: 210, G: 30, B: 25, A: 255}, {R: 20, G: 130, B: 65, A: 255}} {
+				canvas := image.NewNRGBA(image.Rect(0, 0, pdfinput.PageEdge, pdfinput.PageEdge*4/5))
+				draw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: fill}, image.Point{}, draw.Src)
+				var encoded bytes.Buffer
+				if mime == "image/jpeg" {
+					if err := jpeg.Encode(&encoded, canvas, &jpeg.Options{Quality: 90}); err != nil {
+						panic(err)
+					}
+				} else if err := png.Encode(&encoded, canvas); err != nil {
+					panic(err)
+				}
+				pages = append(pages, pdfinput.Page{Data: encoded.Bytes(), MIME: mime})
+			}
+			fixtures[mime] = pages
+		}
+		renderChatPDF = func(ctx context.Context, _ []byte, limits pdfinput.Limits) ([]pdfinput.Page, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			pages := fixtures[limits.MIME]
+			if len(pages) == 0 || limits.MaxPages < len(pages) {
+				return nil, errors.New("PDF exceeds the remaining page limit")
+			}
+			out := make([]pdfinput.Page, len(pages))
+			remaining := limits.MaxTotalBytes
+			for i, page := range pages {
+				if len(page.Data) > limits.MaxPageBytes || len(page.Data) > remaining {
+					return nil, errors.New("rendered PDF exceeds the image-size budget")
+				}
+				out[i] = pdfinput.Page{Data: append([]byte(nil), page.Data...), MIME: page.MIME}
+				remaining -= len(page.Data)
+			}
+			return out, nil
+		}
+		os.Exit(m.Run())
+	}
 	if runtime.GOOS != "darwin" {
 		os.Exit(m.Run())
 	}

@@ -6,7 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"time"
 )
+
+const rendererTimeout = 30 * time.Second
 
 func (renderer Renderer) command(ctx context.Context, dir string, limits Limits) (*exec.Cmd, error) {
 	path := renderer.MacHelper

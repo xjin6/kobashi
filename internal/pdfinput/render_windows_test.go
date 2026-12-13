@@ -9,11 +9,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Exercise the actual inbox Windows PowerShell / .NET Framework WinRT
 // projection. Go cross-compilation alone cannot run these checks.
 func TestWindowsPDFRendererUsesDesktopWinRT(t *testing.T) {
+	if rendererTimeout < time.Minute || !strings.Contains(windowsScript, "$ProgressPreference = 'SilentlyContinue'") {
+		t.Fatal("Windows renderer lost its first-use timeout or quiet progress contract")
+	}
 	fixture, err := os.ReadFile(filepath.Join("..", "bridge", "testdata", "document-two-pages.pdf"))
 	if err != nil {
 		t.Fatal(err)

@@ -334,7 +334,9 @@ image limit. Never open a client-supplied local path or fetch a document URL to
 implement this conversion. macOS stages the arm64 Core Graphics renderer at
 `Contents/Helpers/kobashi-pdf` and verifies its mode, architecture and signature
 inside the extracted app. Windows uses the bundled script with the system
-Windows PowerShell and Windows.Data.Pdf. On each matching host, packaging checks
+Windows PowerShell and Windows.Data.Pdf. Suppress PowerShell progress records so
+stdout contains only the page count, and allow up to 60 seconds for Windows
+first-use WinRT initialization. On each matching host, packaging checks
 the two-page fixture with the native decoder. For renderer changes, use the
 shared fixture to check the printed first page, scanned second page and their
 colored features in the rendered coordinates.

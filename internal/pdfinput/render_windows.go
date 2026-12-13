@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 )
+
+const rendererTimeout = 60 * time.Second
 
 //go:embed render.ps1
 var windowsScript string
