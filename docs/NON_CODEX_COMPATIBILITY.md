@@ -1,6 +1,6 @@
 # 非 Codex 客户端适配报告
 
-2026-12-13，Kobashi 本地候选版 `3.1.3-beta.3`。覆盖 Apple Silicon macOS 和 Windows x64，基线为公开版 `3.1.2`。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
+2026-12-13，Kobashi 正式版 `3.1.3`。覆盖 Apple Silicon macOS 和 Windows x64，基线为公开版 `3.1.3`。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
 
 ## Antigravity 为什么读不到 PDF
 
@@ -18,7 +18,7 @@ Antigravity 的输入框已经把 PDF 作为 `application/pdf` 发给了 Kobashi
 | --- | --- | --- |
 | Antigravity Desktop 2.40.0、agy 1.5.30 | 处理输入框和工具返回的 PDF，保护并行调用 ID、图像顺序、推理签名和工具参数里的字面值。协议无法表达的响应模态和自定义安全设置返回具体错误。 | Mac 桌面输入框上传双页 PDF，模拟上游对收到的两张图做离线 OCR 和颜色检查。主对话显示第一页 `ORCHID 724`（红图）、第二页 `JADE 381`（绿色扫描图）。另一次对话显示原生搜索步骤，最终回答含可点击的 Go Downloads 链接。agy CLI 检查了 GenAI 和 OpenAI 两种协议。 |
 | Claude Code 2.1.72、Claude Desktop | 修复 Chat 路径把 PDF 替换成占位文本、Read 续轮误认成用户消息，以及并行读取多个 PDF 时的文件归属。保留工具定义、大整数参数和用户修改过的 Desktop 网关配置。 | 官方 CLI 在 Messages、Responses、Chat 三条路线上各完成单读与并行双读，合计六次。并行时，一份 PDF 有两页，另一份只有一页扫描图。Messages 保留原始文件与返回顺序，Responses 两份文件各归对应调用 ID，Chat 按两个 ID 分组提供两页和一页。六次 CLI 主回复都给出正确标记。Desktop 配置写入、刷新和恢复经过隔离测试。 |
-| 国内 WorkBuddy、国际 WorkBuddy AI 5.12.3 | 两版共用原生 Responses 协议。Chat-only Gemini 转换路径可处理 PDF、UTF-8 文本和并行工具结果，保留签名与结构化输出，正确传播拒绝、错误和流中断。标题服务请求 `none` 但所选模型只能推理时，使用该模型最低可用档。瞬态目录刷新失败有短重试，权限拒绝和过期目录继续 fail-closed。 | 国际版内置 CLI 2.181.0 向候选网关发送了与原件字节一致的 PDF。网关转入 Gemini Chat 后，模拟上游解码并核对红、绿两页和视觉请求头，CLI 收到成功回答。两版配置的增量写入和恢复、原生 Responses 透传均有回归。 |
+| 国内 WorkBuddy、国际 WorkBuddy AI 5.12.3 | 两版共用原生 Responses 协议。Chat-only Gemini 转换路径可处理 PDF、UTF-8 文本和并行工具结果，保留签名与结构化输出，正确传播拒绝、错误和流中断。标题服务请求 `none` 但所选模型只能推理时，使用该模型最低可用档。瞬态目录刷新失败有短重试，权限拒绝和过期目录继续 fail-closed。 | 国际版内置 CLI 2.181.0 向 3.1.3 网关发送了与原件字节一致的 PDF。网关转入 Gemini Chat 后，模拟上游解码并核对红、绿两页和视觉请求头，CLI 收到成功回答。两版配置的增量写入和恢复、原生 Responses 透传均有回归。 |
 | 独立 Google Gemini CLI 0.73.0 | 将紧跟工具结果的文件归入对应调用。识别该版 `google_web_search` 的专用请求。只有查询词进入账号可用的搜索模型，来源随后交回原来的 Gemini 会话。 | 官方 CLI 实际执行本地 `read_file`、`countTokens` 和 `google_web_search`。网关收到两页图片以及原来的工具签名，CLI 收到带来源链接的答案。 |
 | Grok、Grok Build | Chat 和 Responses 保留工具名称、参数与返回图片，Chat 可读内联 PDF。macOS 启动器识别经过签名和版本核实的 Grok Build 3.33.38，保留原生 Grok.app 的优先级。两个平台都隔离个人 Cursor/Grok 配置。 | 用签名应用自带的解析器读取托管配置，在 Mac 隔离启动并再次打开时复用同一托管进程。网关测试覆盖 Responses 原 PDF 透传、Chat 页面、工具图片与流式工具名。Grok 编辑器内的最终模型回复尚未实测。 |
 

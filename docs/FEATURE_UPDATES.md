@@ -4,8 +4,8 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-13**。本地候选源码版本为 **3.1.3-beta.3**，最新公开正式版为
-**3.1.2**。原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
+基线核对日期为 **2026-12-13**。当前源码与最新公开正式版为 **3.1.3**。
+原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
 本文没有检查 TokenX 当前源码，因此不预设它缺少哪些能力。
@@ -47,7 +47,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Copilot token；面板显示从服务取得的实际额度信息，而非用本地请求数估算。
 - 识别系统 HTTP/HTTPS/SOCKS5 代理；直连失败时可发现常用本地代理端口。代理设置
   作用于 Kobashi 自己的上游请求，不改系统全局配置；本地桥接请求保持直连。
-- 3.1.3-beta.2 把无代理直连的 DNS/TCP/TLS 总预算提高到 5 秒。设备码起始请求只在尚未
+- 3.1.3 把无代理直连的 DNS/TCP/TLS 总预算提高到 5 秒。设备码起始请求只在尚未
   收到 HTTP 响应的 EOF、timeout、reset 或 broken pipe 上进行最多三次短退避，OAuth
   轮询和已有 HTTP 响应均不重放。Windows 通过 WinHTTP 按目标地址解析当前用户 PAC/WPAD
   和机器默认代理，并兼容带协议前缀与分协议 `ProxyServer`。失败提示直接给出代理检查和
@@ -126,7 +126,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - Desktop 发现接口同时返回 `supports_1m` 及已知的真实 `max_input_tokens`。输入预算与
   总上下文分别处理。对恰好 200K 且最高为 Low/Medium/High 的合适模型使用匹配的 200K 模板。
   CCD 的网关 profile 无法表达任意精确总窗口，部分模型的界面数字与实际 Copilot 限额可能不同。
-- 3.1.3-beta.1 的 Claude Code/Desktop 接受消息或 Read 工具返回的内联 PDF。Messages 路由保留
+- 3.1.3 的 Claude Code/Desktop 接受消息或 Read 工具返回的内联 PDF。Messages 路由保留
   `document`，Responses 路由传 `input_file`，仅有 Chat 且支持视觉的路由传按顺序渲染的每一页。
   Read 在 `tool_result` 后单独附上文档或图片时仍算工具续轮；并行结果先全部回传，再发送附图。
   本地 `count_tokens` 纳入文档与工具结果，数值为估算。用户改作其他网关的 Desktop profile
@@ -175,7 +175,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - 网关目录、Grok 选择器中的模型及其 TOML 配置均使用该模型最新公布的有效数值窗口和力度。
   点击已确认归属的 Grok 窗口时也刷新受管模型配置。准备失败会显示目录、配置或身份冲突的
   对应错误；用户在发现期间关闭网关或切换账号，旧目录不能写入。上游流开始时立即发送响应头。
-- 3.1.3-beta.1 增加 macOS 已审查的 Anysphere 签名 Grok Build 3.33.38，通过封装身份、
+- 3.1.3 增加 macOS 已审查的 Anysphere 签名 Grok Build 3.33.38，通过封装身份、
   版本和 `product.json` 中的品牌及 commit 区分同标识的个人 Cursor。使用隔离的
   private-inference 配置、用户数据和扩展目录，密钥仅通过声明的环境变量传递；再次前置窗口时
   校验受管 IPC socket、PID 和可执行文件。旧原生 Grok.app 仍采用既有 profile。
@@ -210,7 +210,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：公开版 3.1.2 与本地 3.1.3-beta.3 的五模块面板均为 400×456；v3.1.1 为
+- **状态：正式版 3.1.3 的五模块面板为 400×456；v3.1.1 为
   400×736，v3.1.0 为四模块 400×656。** 新布局保留 336×93 账户卡，把五个
   68 点独立卡片替换为一个连续 panel 内的五个 52 点平台行；平台名不再重复 `Bridge`，
   32×32 launcher、44×24 toggle 与 WorkBuddy 30×30 artwork 保持原尺寸，五项固定
@@ -224,7 +224,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   不再占用 header；Cocoa 的 switch/launcher accessibility value 与 VoiceOver announcement、
   Win32 原生 checkbox accessible name/value change 事件同步相同状态。支持系统明暗主题
   跟随及手动切换。
-- **平台材质。** 3.1.3-beta.2 的 Cocoa 与 Win32 主窗均使用完全不透明背景和实色
+- **平台材质。** 3.1.3 的 Cocoa 与 Win32 主窗均使用完全不透明背景和实色
   shell、panel、button、code 与 tile。macOS 不再创建 `NSVisualEffectView`，窗口始终
   `isOpaque`。Windows 原本已经将半透明设计 token 预合成为 alpha 255 的最终像素，本轮
   保留该实色 renderer 并把它纳入双端不透明回归。系统明暗主题、High Contrast、正常
@@ -238,7 +238,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   实际 DPI 尺寸的图标缓存复用；主题立即显示并异步保存，失败回滚，不再显示 Working
   或禁用其他控件。无变化状态轮询不重画整窗。
 - macOS 使用系统 About panel，但传入完整 Kobashi 语义版本并清空重复的 build 版本行；
-  只有运行 core 与 bundle 版本确实不同时，才单列 `Core <version>`。3.1.3-beta.3 对齐
+  只有运行 core 与 bundle 版本确实不同时，才单列 `Core <version>`。3.1.3 对齐
   Windows About 的产品说明、`Developer: xjin6`、Released 日期和项目地址，仓库 HTTPS URL
   使用标准 attributed link，可在系统 About 面板中点击打开。
 - **macOS v3.1.0 Release 资源修复：** Antigravity 的独立启动按钮与其他 provider
@@ -277,7 +277,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   取得原生图标，替代统一放大/缩小同一张 32px 图。Windows 的圆角白底图标使用完整
   系统图标槽位、原品牌 SVG 比例和抗锯齿边缘；EXE 内嵌 16～256px 共 11 档资源，
   与运行时使用同一生成器。macOS Dock 素材和构图不变。
-- macOS Apple Silicon 打包为 ZIP。3.1.3-beta.1 解压后复验 launcher、Go core 和
+- macOS Apple Silicon 打包为 ZIP。3.1.3 解压后复验 launcher、Go core 和
   `Contents/Helpers/kobashi-pdf` 的权限、架构及完整 bundle 签名，在 Mac 主机上用成品 helper
   渲染双页夹具。Windows 仍生成单一 EXE，内嵌脚本经系统 Windows PowerShell 5.1 调用
   Windows.Data.Pdf；图标/版本/manifest 资源原生链接。构建入口
@@ -461,7 +461,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   函数调用与签名/图片往返、登录边界、配置恢复和双目标 UI。CC Switch 的透传适配器
   本身不证明 GenAI→Copilot 转换已经验证；不能只复制配置键或新增一个开关。
 
-- 3.1.3-beta.1 在 GenAI 接受普通消息、`functionResponse.parts` 或紧随工具结果的内联 PDF，
+- 3.1.3 在 GenAI 接受普通消息、`functionResponse.parts` 或紧随工具结果的内联 PDF，
   为 Chat-only Gemini 渲染有序页图，和普通图片合并检查模型限制。显式 OpenAI 模式可以处理
   已提供字节的 PDF；agy 1.5.30 的 `read_file` 若仅给出二进制类型提示，网关会明确提示改用
   受管 GenAI 模式。受保护的 Google 文件引用需要客户端提供文件字节。
@@ -496,12 +496,12 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Chat 流缺 finish/[DONE] 时不合成成功完成事件。真实 WorkBuddy 5.12.3 还会在正文已显示后
   因 Copilot object 型 `cache_write_tokens_details` 拒绝 final usage；出口只删除这个非数字
   扩展、保留标准 totals/cache reads，并补缺失的 `output_text.annotations: []`。
-- 3.1.3-beta.1 在两种 5.12.3 客户端继续使用原生 Responses。其 `input_file` 走原生
+- 3.1.3 在两种 5.12.3 客户端继续使用原生 Responses。其 `input_file` 走原生
   Responses 时保留原始文件；走 Gemini/Neon Chat 时，用户和工具提供的 PDF 均转为页图，
   UTF-8 文本文件还原为文字，外部 file ID/URL 会给出错误。并行工具的结果和图片按调用 ID
   关联。签名回放按实际模型再分隔，支持结构化输出、拒绝及失败事件；上游中断或回放上下文
   不完整时显式报错。已有非空且无法回收的客户端文件锁在取消或超时后结束等待。
-- 3.1.3-beta.2 兼容 WorkBuddy 5.12.3 `SessionTitleService` 继承当前 only-reasoning 模型
+- 3.1.3 兼容 WorkBuddy 5.12.3 `SessionTitleService` 继承当前 only-reasoning 模型
   却显式请求 `reasoning.effort=none` 的合同。仅这个不可能满足的值会映射到模型实际公布的
   最低档，其他未知或不受支持的 effort 仍返回 400。严格模型目录继续拒绝 stale 权限，
   仅对 408、5xx 与读取中断执行最多三次、总退避 600 毫秒的刷新，403 不重试，最终 503
@@ -555,7 +555,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `/Applications/WorkBuddy AI.app` / `com.workbuddy.workbuddy-ai` 和
   `/Applications/WorkBuddy.app` / `com.tencent.workbuddy.mac`。启动脚本不枚举模糊名字、
   不停止进程；只有一个 WorkBuddy 图标和 toggle。
-- Windows 3.1.3-beta.2 还能从当前用户与机器的卸载注册表读取精确 `WorkBuddy` /
+- Windows 3.1.3 还能从当前用户与机器的卸载注册表读取精确 `WorkBuddy` /
   `WorkBuddy AI` `InstallLocation`，支持安装在其他本地盘符。注册表候选仍须满足
   `WB-ACTIVATION-1`、`healthy`、精确 5.12.3、active runtime 和变体文件名，并逐级拒绝
   root、`versions`、版本目录、launcher 或 runtime 的 reparse point。固定路径优先，
@@ -573,6 +573,27 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-13 · v3.1.3：非 Codex 文档、WorkBuddy 可靠性、设备码网络与原生 UI 正式版
+
+- **涉及 KB-001、KB-005、KB-006、KB-007、KB-008、KB-009、KB-010、KB-014、KB-015。**
+  3.1.3 汇总本日三个候选阶段中已经完成的真实客户端和本地隔离验收。Claude、Antigravity、
+  WorkBuddy、Gemini CLI 与 Grok 的 PDF、工具结果、签名、搜索和流式兼容进入正式版本。
+  WorkBuddy 标题 effort、严格目录短重试与失败冷却、Windows 受信自定义盘符、GitHub 设备码
+  PAC/WPAD/代理容错、双端行内 toggle 错误、全不透明 UI 和 macOS About 项目链接一并纳入。
+- **正式版本约束。** `package.json` 使用稳定 `3.1.3`。`cmd/build` 和 tag release workflow
+  同时拒绝 alpha、beta、rc、build suffix 或缺少三段的版本。今后构建和发布只使用
+  `MAJOR.MINOR.PATCH`，历史候选记录作为验证历史保留。
+- **双目标源码与验证。** 共享 Go 核心覆盖两个目标。Cocoa 实现不透明窗口、行内错误、
+  About link 与 Mac Grok Build。Win32 保持实色 renderer、对应行内状态、WinHTTP 与注册表
+  安装发现。正式源码的全量 race/vet、88 项 oracle、Cocoa lifecycle/visual 和 Windows x64
+  交叉编译/vet 已通过。Apple Silicon 与 Windows 本地正式包、tag workflow 和线上资产仍按
+  发布流程重新生成。Windows PAC、注册表发现和 Win32 交互的本机验收边界继续单列，
+  不以交叉编译代替。
+- **发布状态。** 当前为正式发布源，正式 tag、GitHub Actions run 与线上三资产数据在验证
+  发布完成后补记。
+- **TokenX 对齐。** 以 3.1.3 当前能力基线和下列 beta 历史中的触发证据为准。版本自动化
+  也应拒绝 prerelease suffix，不能继续从候选号生成安装包或 tag。
 
 ### 2026-12-13 · 3.1.3-beta.3 本地候选：macOS About 对齐开发者与项目地址
 

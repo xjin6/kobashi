@@ -73,10 +73,10 @@ func versionResource(version string) []byte {
 	return versionBlock("VS_VERSION_INFO", fixed, 52, false, stringsBlock, varBlock)
 }
 
-// Native resource formats require four numeric components even for prereleases.
+// Native resource formats require four numeric components. The build entry point
+// has already limited product versions to stable MAJOR.MINOR.PATCH releases.
 func numericVersion(version string) string {
-	core := strings.SplitN(strings.SplitN(version, "+", 2)[0], "-", 2)[0]
-	parts := strings.Split(core, ".")
+	parts := strings.Split(version, ".")
 	numbers := [4]uint64{}
 	for i := 0; i < len(parts) && i < 4; i++ {
 		numbers[i], _ = strconv.ParseUint(parts[i], 10, 16)

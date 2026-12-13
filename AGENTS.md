@@ -303,8 +303,11 @@ go run ./cmd/build -target darwin -arch arm64 # explicit Apple Silicon target
 
 Go 1.26 and macOS 12+ are required for the native app; Cocoa builds require a
 macOS host with Xcode Command Line Tools. Windows targets Windows 10/11 x64.
-Version comes from `package.json` only. `cmd/build` stages sources and compiler
-caches in a unique local temporary directory outside OneDrive, injects version
+Version comes from `package.json` only and must be a stable
+`MAJOR.MINOR.PATCH` value. Do not create alpha, beta, rc or other prerelease
+versions or tags. Historical prerelease records remain factual history, but every
+future build and release uses a stable version number. `cmd/build` stages sources
+and compiler caches in a unique local temporary directory outside OneDrive, injects version
 through linker flags, and removes the workspace on success or failure. It compares
 source hashes before publication and rejects a build if source changed meanwhile.
 Do not bypass staging.

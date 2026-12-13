@@ -113,11 +113,16 @@ func TestSnapshotRejectsChangesBeforePublishing(t *testing.T) {
 	}
 }
 
-func TestPrereleaseUsesNumericPlatformMetadata(t *testing.T) {
-	if got := numericVersion("3.0.0-beta.1"); got != "3.0.0.0" {
-		t.Fatal(got)
+func TestBuildVersionRequiresStableSemanticRelease(t *testing.T) {
+	if !stableVersion.MatchString("3.1.3") {
+		t.Fatal("stable release version was rejected")
 	}
-	if got := numericVersion("2.4.3"); got != "2.4.3.0" {
+	for _, value := range []string{"3.1.3-beta.3", "3.1.3-rc.1", "3.1", "v3.1.3", "3.1.3+build"} {
+		if stableVersion.MatchString(value) {
+			t.Fatalf("prerelease or malformed version was accepted: %s", value)
+		}
+	}
+	if got := numericVersion("3.1.3"); got != "3.1.3.0" {
 		t.Fatal(got)
 	}
 }

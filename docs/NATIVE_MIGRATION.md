@@ -4,7 +4,7 @@ The native implementation targets the behavior of **Kobashi v2.4.3**, source
 baseline `52b60cc`. The existing JavaScript implementation remains a development
 reference during migration; it is not part of the native application's runtime.
 
-The current native source and public release is **3.1.1**. Release status and
+The current native source and public release is **3.1.3**. Release status and
 artifact verification are recorded in the feature ledger.
 Go 1.26 requires macOS 12 or newer on Apple Silicon. Windows remains Windows
 10/11 x64. Kobashi 3.0.0 is the final Intel-compatible release. Older macOS

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -18,6 +19,8 @@ import (
 	"github.com/xjin6/kobashi/internal/pdfinput"
 	"github.com/xjin6/kobashi/internal/winicon"
 )
+
+var stableVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 func main() {
 	target := flag.String("target", runtime.GOOS, "windows or darwin")
@@ -177,6 +180,9 @@ func build(target, destination, architecture string) error {
 	var pkg struct{ Version string }
 	if err = json.Unmarshal(data, &pkg); err != nil || pkg.Version == "" {
 		return errors.New("package.json must contain the app version")
+	}
+	if !stableVersion.MatchString(pkg.Version) {
+		return errors.New("package.json version must be a stable MAJOR.MINOR.PATCH release")
 	}
 	scratchRoot := os.Getenv("KOBASHI_BUILD_TMPDIR")
 	if scratchRoot == "" {

@@ -4,7 +4,7 @@ The v2.4.3 `assets/ui.html` is the visual specification. Native beta.1 preserved
 the screens and actions but approximated several dimensions, colors and effects;
 it did not establish visual equivalence. Beta.2 corrects those differences.
 
-For the unreleased 3.1.2 compact composition, the native screen uses a 400×456
+For the 3.1.3 compact composition, the native screen uses a 400×456
 viewport. The retained HTML remains the historical style baseline;
 `visual-reference.swift` composes Antigravity and WorkBuddy, then applies the
 reviewed compact geometry: a fixed 336×93 account card, one continuous five-row
@@ -30,7 +30,7 @@ pair was **0.516 / 0.679**; every pair remained above **98.26%** of pixels withi
 The previous no-Dither 400×438 compact 20-pair run produced connected dark/light MAE of
 **3.108 / 3.944** and **95.89% / 94.74%** of pixels within 8 levels. Both screenshot
 renderers use the same deterministic opaque background. Starting with
-3.1.3-beta.2, this is also the production Cocoa contract. The remaining raster difference is
+3.1.3, this is also the production Cocoa contract. The remaining raster difference is
 native font/control/background compositing versus WebKit. Manual review confirmed
 the same 400×438 geometry, five rows, account card, status placement and empty
 bottom margin; the metric is not treated as proof of interaction behavior. The
