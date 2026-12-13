@@ -584,8 +584,17 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **双目标覆盖。** Windows `aboutText` 已具备同一组信息，本轮源码检查确认后无需修改。
   macOS 保留完整 prerelease `applicationVersion`，并继续把数字 bundle version 留空，避免
   AppKit 重复显示版本。Cocoa 生命周期测试新增完整文本、URL link 和 Core 去重断言。
-- **验证、成品与发布状态。** 待本条最终 Cocoa 检查和同源码 Mac/Windows 重新打包后补记。
-  当前没有发布新的 GitHub Release。
+- **验证、成品与发布状态。** 最终 `go test -race -count=1 ./...`、`go vet ./...`、88 项
+  行为 oracle、Windows x64 交叉编译/vet 和完整 `go run ./cmd/build -test-mac` 通过。
+  Cocoa 生命周期实际核对完整 credits 文本、精确 URL link、版本去重和条件式 Core。
+  两份构建清单的 193 个输入文件与提交 `e89ae47` 一致。Apple Silicon
+  `Kobashi-macOS.zip` 为 **4,058,238 bytes**，展开 app 为 **9,606,721 bytes**，SHA-256
+  `1e29362bf0c089c71e680a9d695bc88ba092aa20aefe0566b16602544f99acf4`。解包后通过 arm64、
+  0755、完整签名、core 自测、About 字符串和 PDF helper 双格式渲染复核。Windows x64
+  `Kobashi.exe` 为 **9,947,136 bytes**，SHA-256
+  `04b1754e22c9a1fa79bd48cf40d17391b8e2adb9bc51807a0f3e95f6560a599e`，通过 GUI PE、版本、
+  manifest 和资源验证。Windows About 源码无需修改，真实 Win32 交互沿用 beta.2 待验范围。
+  两个包为本地候选，当前没有发布新的 GitHub Release。
 - **TokenX 对齐。** 原生 About 应同时保留完整版本、产品说明、明确开发者、可访问项目地址、
   Released 日期与条件式 Core 差异。仓库地址需要真实可点击链接，不只是不可操作文本。
 
