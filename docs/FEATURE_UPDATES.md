@@ -603,6 +603,13 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Windows 普通路径也不能用 `EvalSymlinks` 后的字符串拼写做相等判断。上述路径已分别补上
   生产同形校验、独立整数页数解析和 `Lstat` reparse 语义。最终本地双包、tag run 与线上
   三资产在本次修正后重新生成并补记。
+- **最终本地正式成品。** 两份构建清单的 193 个输入文件与提交 `5c13354` 一致。
+  Apple Silicon `Kobashi-macOS.zip` 为 **4,058,355 bytes**，展开 app 为
+  **9,606,714 bytes**，SHA-256
+  `e5c4c1b72728d4b93592dc749319b31717d42c586abe129a2fc4a5711b777a34`。Windows x64
+  `Kobashi.exe` 为 **9,947,136 bytes**，SHA-256
+  `7ea193ede7f898b4408658a13b3ed22e4db47d590fffbd35d069b62a4bcc9b22`。两项 provenance
+  为 `released=false`，等待修正后的 main/tag workflow 验证并发布线上资产。
 - **TokenX 对齐。** 以 3.1.3 当前能力基线和下列 beta 历史中的触发证据为准。版本自动化
   也应拒绝 prerelease suffix，不能继续从候选号生成安装包或 tag。
 
