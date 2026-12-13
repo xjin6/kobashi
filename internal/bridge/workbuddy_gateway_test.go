@@ -95,6 +95,49 @@ func TestWorkBuddyGatewayPreservesNativeResponsesHarnessAndCredentialBoundary(t 
 	}
 }
 
+func TestWorkBuddyTitleEffortNoneUsesLeastSupportedReasoning(t *testing.T) {
+	route := workbuddyModels([]object{workbuddyTestModel()})[0]
+	route.Efforts = []string{"medium", "high", "low"}
+	request := object{
+		"model":             route.ID,
+		"input":             "Generate a concise session title.",
+		"max_output_tokens": 80,
+		"reasoning":         object{"effort": "none", "summary": "auto"},
+	}
+	wire, names, err := prepareWorkBuddyRequest(jsonBytes(request), request, route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := decodeObject(wire)
+	if err != nil || nested(prepared, "reasoning", "effort") != "low" || nested(prepared, "reasoning", "summary") != "auto" {
+		t.Fatalf("title effort was not narrowly repaired: %#v, %v", prepared, err)
+	}
+
+	chatRoute := route
+	chatRoute.Format, chatRoute.Endpoint = "chat", "/chat/completions"
+	a := testApp(t, nil)
+	payload, _, err := a.workbuddyChatRequest(t.Context(), prepared, chatRoute, names)
+	if err != nil || payload["reasoning_effort"] != "low" {
+		t.Fatalf("Chat facade lost the repaired title effort: %#v, %v", payload, err)
+	}
+
+	for _, unsupported := range []string{"minimal", "ultra-fast", "max"} {
+		body := object{"model": route.ID, "input": "title", "reasoning": object{"effort": unsupported}}
+		if _, _, err := prepareWorkBuddyRequest(jsonBytes(body), body, route); err == nil {
+			t.Fatalf("unsupported ordinary effort %q was silently changed", unsupported)
+		}
+	}
+
+	allowsNone := route
+	allowsNone.Efforts = append([]string{"none"}, route.Efforts...)
+	body := object{"model": route.ID, "input": "title", "reasoning": object{"effort": "none"}}
+	original := jsonBytes(body)
+	unchanged, _, err := prepareWorkBuddyRequest(original, body, allowsNone)
+	if err != nil || !bytes.Equal(unchanged, original) {
+		t.Fatalf("a supported none effort was rewritten: %s, %v", unchanged, err)
+	}
+}
+
 func TestWorkBuddyFriendlyClientIDMapsToAndFromNativeUpstreamModel(t *testing.T) {
 	const clientID = "GPT-6.2 Sol · Kobashi"
 	a := workbuddyTestApp(t, func(r *http.Request) (*http.Response, error) {
@@ -320,7 +363,7 @@ func TestWorkBuddyGatewayRejectsLocalAuthAndPermissionFailuresBeforeInference(t 
 		return nil, errors.New("inference must not run after permission refresh failed")
 	})
 	w = workbuddyCall(t, a, object{"model": "gpt-6.2-sol", "input": "hi"}, nil)
-	if w.Code != 503 || calls.Load() != 1 {
+	if w.Code != 503 || calls.Load() != 3 || !strings.Contains(w.Body.String(), "model directory refresh failed after 3 attempt") {
 		t.Fatalf("permission failure used stale catalog or inferred: HTTP %d calls %d body %s", w.Code, calls.Load(), w.Body.String())
 	}
 }

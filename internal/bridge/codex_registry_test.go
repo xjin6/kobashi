@@ -107,11 +107,11 @@ func TestStrictDiscoveryRejectsExpiredPermissionsOnRefreshFailure(t *testing.T) 
 	if models, err := a.discoverStrict(context.Background(), false); err == nil || models != nil || calls != 1 {
 		t.Fatal("expired permission snapshot authorized request", models, err, calls)
 	}
-	if models, err := a.discover(context.Background(), false); err != nil || len(models) != 1 || calls != 2 {
+	if models, err := a.discover(context.Background(), false); err != nil || len(models) != 1 || calls != 1 {
 		t.Fatal("Codex startup discarded prior snapshot", models, err, calls)
 	}
 	a.rawAt = time.Now()
-	if models, err := a.discoverStrict(context.Background(), false); err != nil || len(models) != 1 || calls != 2 {
+	if models, err := a.discoverStrict(context.Background(), false); err != nil || len(models) != 1 || calls != 1 {
 		t.Fatal("fresh account cache was not reused", models, err, calls)
 	}
 }

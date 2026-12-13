@@ -79,6 +79,7 @@ func TestClaudeActivationPublishesCapabilitiesBeforeSelectingProfile(t *testing.
 		a.state.Token = account
 		a.rawModels = nil
 		a.rawAt = time.Time{}
+		a.accountGeneration++
 		a.mu.Unlock()
 		toggle()
 	}

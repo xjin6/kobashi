@@ -44,8 +44,9 @@ struct NativeColors {
     }
 }
 
-// CSS radial backgrounds and backdrop-filter are evaluated once per theme.
-// The runtime image is generated from the original CSS constants, not a screenshot.
+// The historical CSS radial background and card tint are precomposited once per
+// theme into alpha-255 pixels. The runtime image is generated from the original
+// constants, not a screenshot or a live behind-window material.
 enum NativeBackground {
     static var cache: [Bool:NSImage] = [:]
     static func image(dark: Bool) -> NSImage {
@@ -290,8 +291,7 @@ final class FlippedView: NSView {
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         let c = NativeColors.current
-        let shellOpacity:CGFloat = owner?.materialIsActive == true ? (NativeColors.dark ? 0.88:0.86):1
-        NativeBackground.image(dark:NativeColors.dark).draw(in:bounds,from:.zero,operation:.sourceOver,fraction:shellOpacity,respectFlipped:true,hints:nil)
+        NativeBackground.image(dark:NativeColors.dark).draw(in:bounds,from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
         let ctx=NSGraphicsContext.current!.cgContext,mark=CGMutablePath()
         mark.move(to:CGPoint(x:35.875,y:34));mark.addLine(to:CGPoint(x:48.125,y:25.25))
         mark.move(to:CGPoint(x:35.875,y:34));mark.addLine(to:CGPoint(x:48.125,y:42.75))
@@ -480,13 +480,14 @@ final class NativeButton: NSButton {
             nativeText(title,in:NSRect(x:57,y:8,width:190,height:15),font:.systemFont(ofSize:12),color:c.muted)
             let on = state == .on
             let launch = owner?.providerLaunchStatus[key]
-            let value = launch == .opening ? "Opening…" : launch == .failed ? "Open failed" : launch == .restartRequired ? "Restart required" : on ? "Active" : "Paused"
-            let dotColor = launch == .failed || launch == .restartRequired ? c.danger : launch == .opening || on ? c.dot:c.dotGray
-            let valueColor = launch == .failed || launch == .restartRequired ? c.danger:c.text
+            let value = owner?.providerStatusText(key) ?? (on ? "Active":"Paused")
+            let rowError = owner?.providerStatusIsError(key) == true
+            let dotColor = rowError ? c.danger : launch == .opening || on ? c.dot:c.dotGray
+            let valueColor = rowError ? c.danger:c.text
             let time=owner?.dither.frozen == true ? owner?.dither.phase ?? 0:CACurrentMediaTime()-pulseStarted
-            NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current?.cgContext.setAlpha(on || launch == .opening ? cssPulse(time):1)
+            NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current?.cgContext.setAlpha((on || launch == .opening) && !rowError ? cssPulse(time):1)
             NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo:nil)
-            withShadow(on || launch == .opening ? c.dotShadow:.clear,blur:8) {let dot=NSBezierPath(ovalIn:NSRect(x:57,y:31,width:8,height:8));dotColor.setFill();dot.fill()}
+            withShadow((on || launch == .opening) && !rowError ? c.dotShadow:.clear,blur:8) {let dot=NSBezierPath(ovalIn:NSRect(x:57,y:31,width:8,height:8));dotColor.setFill();dot.fill()}
             NSGraphicsContext.current?.cgContext.endTransparencyLayer()
             NSGraphicsContext.restoreGraphicsState()
             nativeText(value, in: NSRect(x:77,y:27,width:165,height:16),
@@ -579,9 +580,6 @@ enum ProviderLaunchStatus: Equatable {case opening, failed, restartRequired}
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, NSMenuDelegate {
     var window: NSWindow!
     var dashboardView: FlippedView!
-    var materialView: NSVisualEffectView!
-    var materialIsActive = false
-    var forcedReduceTransparency: Bool?
     var forcedIncreaseContrast: Bool?
     var serverProcess: Process?
     var serverInput: Pipe?
@@ -626,6 +624,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     var launchMessages: [String: String] = [:]
     var providerLaunchStatus: [String: ProviderLaunchStatus] = [:]
     var providerLaunchRevision: [String: UUID] = [:]
+    var providerToggleError: [String: String] = [:]
     var providerAccessibilityState: [String: String] = [:]
     weak var actionFocus: NSResponder?
     lazy var localSession: URLSession = {
@@ -707,15 +706,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         return options
     }
 
-    var reduceTransparencyRequested: Bool {
-        forcedReduceTransparency ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    }
     var increaseContrastRequested: Bool {
         forcedIncreaseContrast ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     }
     func panelFill(_ colors: NativeColors) -> NSColor {
         let rgb:UInt32=NativeColors.dark ? 0x1f242b:0xf5fdf7
-        return NativeColors.rgba(rgb,materialIsActive ? (NativeColors.dark ? 0.90:0.88):1)
+        return NativeColors.rgb(rgb)
     }
     func panelBorder(_ colors: NativeColors) -> NSColor {
         if increaseContrastRequested {return colors.text}
@@ -727,16 +723,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
     func tileFill(_ colors: NativeColors) -> NSColor {
         let rgb:UInt32=NativeColors.dark ? 0x2f343d:0xfefffe
-        return NativeColors.rgba(rgb,materialIsActive ? 0.94:1)
+        return NativeColors.rgb(rgb)
     }
-    func syncMaterial() {
+    func syncWindowBackground() {
         guard window != nil else{return}
-        let enabled = !reduceTransparencyRequested && !increaseContrastRequested
-        materialIsActive=enabled
-        materialView?.isHidden = !enabled
-        materialView?.state = enabled ? .active:.inactive
-        window.isOpaque = !enabled
-        window.backgroundColor = enabled ? .clear:NativeColors.current.background
+        window.isOpaque = true
+        window.backgroundColor = NativeColors.current.background
         dashboardView?.needsDisplay=true
         controls["connectedDecoration"]?.needsDisplay=true
         controls["deviceDecoration"]?.needsDisplay=true
@@ -760,7 +752,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     func providerName(_ key:String)->String {
         ["claude":"Claude","codex":"Codex","grok":"Grok","antigravity":"Antigravity","workbuddy":"WorkBuddy"][key] ?? key
     }
+    func toggleProvider(_ path:String)->String? {
+        ["/api/toggle-claude":"claude","/api/toggle-codex":"codex","/api/toggle-grok":"grok",
+         "/api/toggle-antigravity":"antigravity","/api/toggle-workbuddy":"workbuddy"][path]
+    }
+    func toggleFailureLabel(_ key:String,_ message:String)->String {
+        let value=message.lowercased()
+        if (value.contains("no verified") && value.contains("workbuddy")) || value.contains("unsupported installation") {return "Unsupported app"}
+        if value.contains("no_workbuddy_models") || value.contains("no available") && value.contains("model") {return "No models"}
+        if value.contains("config") || value.contains("models.json") || value.contains("profile") {return "Config failed"}
+        if value.contains("network") || value.contains("timeout") || value.contains("timed out") || value.contains("connection") || value.contains("eof") {return "Network failed"}
+        return status[key+"Enabled"] as? Bool == true ? "Pause failed":"Enable failed"
+    }
+    func setProviderToggleError(_ key:String,_ value:String?) {
+        if let value {providerToggleError[key]=value}else{providerToggleError.removeValue(forKey:key)}
+        controls[key]?.needsDisplay=true;controls[key+"Launch"]?.needsDisplay=true
+        updateProviderAccessibility(key,announce:true)
+    }
     func providerStatusText(_ key:String)->String {
+        if let value=providerToggleError[key] {return value}
         switch providerLaunchStatus[key] {
         case .opening: return "Opening…"
         case .failed: return "Open failed"
@@ -768,6 +778,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         case nil:
             return status[key+"Enabled"] as? Bool == true ? "Active":"Paused"
         }
+    }
+    func providerStatusIsError(_ key:String)->Bool {
+        if providerToggleError[key] != nil {return true}
+        return providerLaunchStatus[key] == .failed || providerLaunchStatus[key] == .restartRequired
     }
     func postProviderAnnouncement(_ message:String,element:NSView) {
         NSAccessibility.post(element:element,notification:.announcementRequested,userInfo:[
@@ -972,12 +986,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         window.isReleasedWhenClosed = false
         let root=NSView(frame:NSRect(x:0,y:0,width:400,height:456))
         window.contentView=root
-        materialView=NSVisualEffectView(frame:root.bounds)
-        materialView.autoresizingMask=[.width,.height]
-        materialView.material = .underWindowBackground
-        materialView.blendingMode = .behindWindow
-        materialView.state = .active
-        root.addSubview(materialView)
         dashboardView=FlippedView(frame:root.bounds)
         dashboardView.owner=self
         dashboardView.autoresizingMask=[.width,.height]
@@ -1052,7 +1060,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             guard let self else{return};for name in ["claude","codex","grok","antigravity","workbuddy","deviceDecoration"] {self.controls[name]?.needsDisplay=true}
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(syncAnimation), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        syncMaterial();render()
+        syncWindowBackground();render()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.makeFirstResponder(controls["connect"])
@@ -1208,6 +1216,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         activePath=path
         if path == "/api/token-login" {tokenInvalid=false}
         let launchProvider=["/api/claude/open":"claude","/api/codex/open":"codex","/api/grok/open":"grok","/api/antigravity/open":"antigravity","/api/workbuddy/open":"workbuddy"][path]
+        let toggleProviderKey=toggleProvider(path)
+        if let provider=launchProvider ?? toggleProviderKey {
+            providerToggleError.removeValue(forKey:provider)
+            if toggleProviderKey != nil {
+                providerLaunchStatus.removeValue(forKey:provider)
+                (controls[provider+"Launch"] as? NativeButton)?.failed=false
+            }
+            controls[provider]?.needsDisplay=true;controls[provider+"Launch"]?.needsDisplay=true
+        }
         let launchKey=launchProvider.map{$0+"Launch"}
         if let launchKey {(controls[launchKey] as? NativeButton)?.failed=false}
         if let launchProvider {setProviderLaunchStatus(launchProvider,.opening)}
@@ -1225,9 +1242,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             guard !self.terminating,!self.backendExited,self.startupState == .ready else{return}
             self.busy = false
             self.activePath=nil
-            self.notice = launchProvider == nil ? error ?? "":""
+            self.notice = launchProvider == nil && toggleProviderKey == nil ? error ?? "":""
             if let launchKey {(self.controls[launchKey] as? NativeButton)?.failed=error != nil}
             if let launchProvider,error != nil {self.setProviderLaunchStatus(launchProvider,.failed,clearAfter:6)}
+            if let toggleProviderKey,let error {self.setProviderToggleError(toggleProviderKey,self.toggleFailureLabel(toggleProviderKey,error))}
             if path=="/api/token-login", error != nil {self.tokenInvalid=true;self.actionFocus=self.controls["token"]}
             if let value, error == nil {
                 switch path {
@@ -1274,9 +1292,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                     for field in ["codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"] {
                         if let enabled = value[field] as? Bool { self.status[field] = enabled }
                     }
+                    if let toggleProviderKey {self.setProviderToggleError(toggleProviderKey,nil)}
                 case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open", "/api/workbuddy/open":
                     if let launchProvider {self.setProviderLaunchStatus(launchProvider,nil)}
                 case "/api/disconnect":
+                    self.providerToggleError.removeAll()
                     self.currentView = value["next"] as? String == "token" ? "token" : "idle"
                     self.actionFocus = self.controls["connect"]
                     if self.currentView == "token" { self.actionFocus = self.controls["token"] }
@@ -1286,7 +1306,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                 default: self.refresh()
                 }
                 if value["restartRequired"] as? Bool == true {
-                    if let launchProvider {self.setProviderLaunchStatus(launchProvider,.restartRequired,clearAfter:10)}
+                    if let provider=launchProvider ?? toggleProviderKey {self.setProviderLaunchStatus(provider,.restartRequired,clearAfter:10)}
                     else {
                         self.notice = self.launchMessages["antigravity_restart_required"] ?? "Quit and reopen the Kobashi Antigravity profile to refresh its models. Your personal Antigravity window is separate."
                         DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
@@ -1359,7 +1379,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         renderedView=currentView
         let appearance = status["appearance"] as? String ?? "system"
         NSApp.appearance = appearance == "dark" ? NSAppearance(named: .darkAqua) : appearance == "light" ? NSAppearance(named: .aqua) : nil
-        syncMaterial()
+        syncWindowBackground()
         let colors = NativeColors.current
         controls["connect"]?.frame.origin.y = currentView == "token" ? 250-tokenShift:230
         controls["token"]?.frame.origin.y=300-tokenShift
@@ -1530,7 +1550,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         return false
     }
     @objc func syncAnimation() {
-        syncMaterial()
+        syncWindowBackground()
         dither.sync()
         if !window.isVisible || window.isMiniaturized || !window.occlusionState.contains(.visible) || NSApp.isHidden || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             for view in controls.values {

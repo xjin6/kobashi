@@ -376,6 +376,59 @@ func TestFailedTokenPastePreservesWorkingAccount(t *testing.T) {
 		t.Fatal("failed paste changed session")
 	}
 }
+
+func TestDeviceCodeRetriesOnlyTransientPreResponseFailures(t *testing.T) {
+	var calls atomic.Int32
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/login/device/code" {
+			t.Fatalf("unexpected device endpoint %s", r.URL.Path)
+		}
+		if calls.Add(1) < 3 {
+			return nil, io.EOF
+		}
+		return response(200, object{"device_code": "device", "user_code": "ABCD-EFGH"}), nil
+	})
+	value, err := a.device(t.Context(), "/login/device/code", "client_id=test")
+	if err != nil || value["user_code"] != "ABCD-EFGH" || calls.Load() != 3 {
+		t.Fatal(value, err, calls.Load())
+	}
+
+	calls.Store(0)
+	a.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return response(503, object{"message": "unavailable"}), nil
+	})}
+	if _, err = a.device(t.Context(), "/login/device/code", "client_id=test"); err == nil || calls.Load() != 1 || !strings.Contains(err.Error(), "returned 503") {
+		t.Fatal("an HTTP response was replayed", err, calls.Load())
+	}
+
+	calls.Store(0)
+	a.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, io.EOF
+	})}
+	if _, err = a.device(t.Context(), "/login/oauth/access_token", "device_code=test"); err == nil || calls.Load() != 1 {
+		t.Fatal("the polling request was retried", err, calls.Load())
+	}
+}
+
+func TestDeviceCodeFailureProvidesActionableControlError(t *testing.T) {
+	var calls atomic.Int32
+	a := testApp(t, func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("certificate rejected")
+	})
+	r := controlCall(a, "/api/start", object{})
+	if r.Code != 400 || calls.Load() != 1 {
+		t.Fatal(r.Code, calls.Load(), r.Body.String())
+	}
+	var failure object
+	if err := json.Unmarshal(r.Body.Bytes(), &failure); err != nil || failure["reason"] != "github_device_network" ||
+		!strings.Contains(str(failure["error"]), "Paste it instead") || strings.Contains(str(failure["error"]), "certificate rejected") {
+		t.Fatal("device failure was not safe and actionable", failure, err)
+	}
+}
+
 func TestLoginUsesSupportedGitHubAPIVersion(t *testing.T) {
 	for _, method := range []string{"device", "token"} {
 		t.Run(method, func(t *testing.T) {

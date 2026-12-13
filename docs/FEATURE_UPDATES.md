@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-13**。本地候选源码版本为 **3.1.3-beta.1**，最新公开正式版为
+基线核对日期为 **2026-12-13**。本地候选源码版本为 **3.1.3-beta.2**，最新公开正式版为
 **3.1.2**。原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -39,7 +39,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 | KB-010 | `cmd/build`、`cmd/kobashi`、`macos/tests`、`internal/desktop`、`internal/pdfinput`、`macos/pdf_renderer.swift` |
 | KB-012 | `internal/bridge/images.go`、`internal/imagemcp`、`config.go`、`models.go` |
 | KB-014 | `internal/bridge/antigravity_{catalog,config,input,openai,output,gateway,launch,search,pdf}.go`、`gemini_cli.go`、两套原生 UI |
-| KB-015 | `internal/bridge/workbuddy_{catalog,config,gateway,chat}.go`、`desktop_launch.go`、两套原生 UI |
+| KB-015 | `internal/bridge/workbuddy_{catalog,config,gateway,chat,install_windows,install_other}.go`、`desktop_launch.go`、`desktop_launch_workbuddy_scripts.go`、两套原生 UI |
 
 ### KB-001 · GitHub 登录、额度与代理连接
 
@@ -47,6 +47,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   Copilot token；面板显示从服务取得的实际额度信息，而非用本地请求数估算。
 - 识别系统 HTTP/HTTPS/SOCKS5 代理；直连失败时可发现常用本地代理端口。代理设置
   作用于 Kobashi 自己的上游请求，不改系统全局配置；本地桥接请求保持直连。
+- 3.1.3-beta.2 把无代理直连的 DNS/TCP/TLS 总预算提高到 5 秒。设备码起始请求只在尚未
+  收到 HTTP 响应的 EOF、timeout、reset 或 broken pipe 上进行最多三次短退避，OAuth
+  轮询和已有 HTTP 响应均不重放。Windows 通过 WinHTTP 按目标地址解析当前用户 PAC/WPAD
+  和机器默认代理，并兼容带协议前缀与分协议 `ProxyServer`。失败提示直接给出代理检查和
+  token paste 入口。TLS 证书验证保持严格。
 - **实现：** [legacy/index.js](../legacy/index.js) 的登录、`ensureCopilotToken`、`getCopilotUsage`
   及上游连接逻辑；[assets/ui.html](../assets/ui.html) 的账户及额度面板。
 - **TokenX 对齐：** 核对登录恢复、失效 token 的有限重试、真实额度来源、系统代理和
@@ -205,7 +210,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-009 · 面板尺寸、主题与 hover glow
 
-- **状态：公开版 3.1.2 与本地 3.1.3-beta.1 的五模块面板均为 400×456；v3.1.1 为
+- **状态：公开版 3.1.2 与本地 3.1.3-beta.2 的五模块面板均为 400×456；v3.1.1 为
   400×736，v3.1.0 为四模块 400×656。** 新布局保留 336×93 账户卡，把五个
   68 点独立卡片替换为一个连续 panel 内的五个 52 点平台行；平台名不再重复 `Bridge`，
   32×32 launcher、44×24 toggle 与 WorkBuddy 30×30 artwork 保持原尺寸，五项固定
@@ -219,13 +224,14 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   不再占用 header；Cocoa 的 switch/launcher accessibility value 与 VoiceOver announcement、
   Win32 原生 checkbox accessible name/value change 事件同步相同状态。支持系统明暗主题
   跟随及手动切换。
-- **平台材质。** macOS 12+ 使用公开 `NSVisualEffectView` 的
-  `.underWindowBackground` / `.behindWindow`，shell、panel、tile 分别保留约
-  86～94% tint，文字与控件完全不降透明度；Reduce Transparency 或 Increase Contrast
-  时自动恢复实色。Windows 由用户明确选择全实色：不再包含 Mica、DWM frame extension、
-  AlphaBlend、系统透明度检测、径向 backdrop 或预计算 blur；canvas 及 account/platform
-  panel、button、code、tile 的主填充均为 alpha 255，只保留正常抗锯齿、语义边框、badge
-  与 hover/status shadow。High Contrast 继续取系统色。该差异是明确产品行为，不是 parity 缺口。
+- **平台材质。** 3.1.3-beta.2 的 Cocoa 与 Win32 主窗均使用完全不透明背景和实色
+  shell、panel、button、code 与 tile。macOS 不再创建 `NSVisualEffectView`，窗口始终
+  `isOpaque`。Windows 原本已经将半透明设计 token 预合成为 alpha 255 的最终像素，本轮
+  保留该实色 renderer 并把它纳入双端不透明回归。系统明暗主题、High Contrast、正常
+  抗锯齿、语义边框、badge、hover 和状态 shadow 保持可用。
+- 任意 Bridge toggle 失败会在对应 provider 行显示短错误状态，并同步 VoiceOver 或 Win32
+  accessible value。重新尝试该 toggle 时先清除旧错误，成功后恢复 Active/Paused。设备码
+  网络失败仍在登录页展示完整的可操作说明，不占用 connected 页 header。
 - **Windows 3.1.0 修复：** 空反馈控件不再覆盖两行路由说明；说明与登录
   提示高度按实际 Segoe UI/DPI 测量。保留原生按钮与 checkbox 语义，将其状态消息的
   同步默认绘制延迟到统一的自绘路径，避免主题切换时泄露按钮内部文字。两套背景与
@@ -493,6 +499,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   UTF-8 文本文件还原为文字，外部 file ID/URL 会给出错误。并行工具的结果和图片按调用 ID
   关联。签名回放按实际模型再分隔，支持结构化输出、拒绝及失败事件；上游中断或回放上下文
   不完整时显式报错。已有非空且无法回收的客户端文件锁在取消或超时后结束等待。
+- 3.1.3-beta.2 兼容 WorkBuddy 5.12.3 `SessionTitleService` 继承当前 only-reasoning 模型
+  却显式请求 `reasoning.effort=none` 的合同。仅这个不可能满足的值会映射到模型实际公布的
+  最低档，其他未知或不受支持的 effort 仍返回 400。严格模型目录继续拒绝 stale 权限，
+  仅对 408、5xx 与读取中断执行最多三次、总退避 600 毫秒的刷新，403 不重试，最终 503
+  明确记录尝试次数。
 - **同 profile 共存：** 一个 WorkBuddy toggle 同时向精确识别为 5.12.3、显式 override
   或已有 ownership journal 的国内 `~/.workbuddy/models.json` 与国际
   `~/.workbuddy-ai/models.json` 累加相同的
@@ -542,6 +553,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `/Applications/WorkBuddy AI.app` / `com.workbuddy.workbuddy-ai` 和
   `/Applications/WorkBuddy.app` / `com.tencent.workbuddy.mac`。启动脚本不枚举模糊名字、
   不停止进程；只有一个 WorkBuddy 图标和 toggle。
+- Windows 3.1.3-beta.2 还能从当前用户与机器的卸载注册表读取精确 `WorkBuddy` /
+  `WorkBuddy AI` `InstallLocation`，支持安装在其他本地盘符。注册表候选仍须满足
+  `WB-ACTIVATION-1`、`healthy`、精确 5.12.3、active runtime 和变体文件名，并逐级拒绝
+  root、`versions`、版本目录、launcher 或 runtime 的 reparse point。固定路径优先，
+  自定义候选稳定排序。UNC、设备路径、相对路径和相似产品名不会取得启动或配置资格。
 - **生效与限制：** WorkBuddy 企业 custom-model policy 可以隐藏/拒绝本地条目，Kobashi
   不绕过。已验证的客户端合同是国内 WorkBuddy 与国际 WorkBuddy AI 5.12.3；更旧或未来
   不满足相同 Responses contract 的版本不静默降级成 bare Chat。自动发现要求 Windows
@@ -555,6 +571,33 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-13 · 3.1.3-beta.2 本地候选：WorkBuddy 标题与目录可靠性、设备码容错及全不透明 UI
+
+- **涉及 KB-001、KB-008、KB-009、KB-010、KB-015。** 同事在 Windows WorkBuddy
+  5.13.1 上报告自动标题 400、旧会话变慢、开关失败无提示、设备码偶发 EOF 和自定义盘符
+  无法发现。只读复核还确认正式 WorkBuddy AI 5.12.3 的标题服务会继承当前模型并请求
+  `reasoning.effort=none`。本条按已证实的协议和源码边界实施修复。
+- **WorkBuddy。** only-reasoning 标题请求映射到最低可用 effort。严格目录刷新对瞬态错误
+  短重试且继续 fail-closed，用短暂失败冷却合并同一故障，并在持续失败时返回带尝试次数的
+  诊断。Windows 支持经过完整身份、
+  版本和 reparse 校验的卸载注册表安装路径。5.13.1 自动发现仍保持关闭，因为现有证据只
+  覆盖显式 override 后的热加载和普通对话，尚未完成工具、图片、reasoning、SSE、加密 key、
+  锁与恢复合同验收。该版本可继续使用显式单目标 override。
+- **登录与 UI。** 设备码直连预算、瞬态重试、Windows PAC/WPAD/WinHTTP 与代理地址解析已
+  收敛，错误提示给出 token paste 入口。Cocoa 移除 behind-window material，双端统一为
+  不透明背景。所有 provider toggle 失败都停留在对应行，不再成为 connected 页隐藏 notice。
+- **源码覆盖。** 共享 Go 网关和配置覆盖 Apple Silicon 与 Windows。Cocoa 和 Win32 分别
+  实现相同的不透明窗口及行内失败交互。Windows PAC、注册表自定义安装发现和真实 5.13.1
+  客户端合同仍属于 Windows 主机待验项。
+- **验证状态。** 最终源码的 `go test -race -count=1 ./...`、`go vet ./...`、88 项保留
+  行为 oracle 及完整 `go run ./cmd/build -test-mac` 通过。Cocoa 检查覆盖始终不透明窗口、
+  toggle 行内失败、VoiceOver、设备码文案和既有生命周期。Windows x64 完成全包交叉编译
+  与 `go vet`。PAC/WPAD、注册表自定义安装、PowerShell launcher、Win32 绘制与无障碍仍待
+  Windows 真机运行。本地双目标成品待本条打包后补记，当前没有发布新的 GitHub Release。
+- **TokenX 对齐。** 对照 title auxiliary request、慢轮后的目录刷新、toggle rollback、
+  设备码瞬态错误和 PAC、自定义盘符的受信安装链以及双端实色窗口。保留未知 WorkBuddy
+  版本 fail-closed，不能用大版本范围替代客户端合同验收。
 
 ### 2026-12-13 · 3.1.3-beta.1 本地候选：非 Codex 客户端的 PDF、工具回合与隔离配置
 

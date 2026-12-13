@@ -48,8 +48,45 @@ func TestProviderLaunchStateStaysOnItsRow(t *testing.T) {
 	if label, kind := w.bridgeRowState(0); label != "Restart required" || kind != "error" {
 		t.Fatal(label, kind)
 	}
+	w.launchRestartID, w.toggleErrors = 0, map[int]string{idOpenClaude: "Enable failed"}
+	if label, kind := w.bridgeRowState(0); label != "Enable failed" || kind != "error" {
+		t.Fatal(label, kind)
+	}
+	w.toggleErrors[idOpenWorkBuddy] = "Config failed"
+	if label, kind := w.bridgeRowState(4); label != "Config failed" || kind != "error" {
+		t.Fatal("a second provider did not retain its own toggle error", label, kind)
+	}
+	if label, kind := w.bridgeRowState(0); label != "Enable failed" || kind != "error" {
+		t.Fatal("a second provider overwrote the first toggle error", label, kind)
+	}
 	if label, kind := w.bridgeRowState(1); label != "Paused" || kind != "paused" {
 		t.Fatal(label, kind)
+	}
+}
+
+func TestProviderToggleFailureLabelsStayShortAndSpecific(t *testing.T) {
+	for _, test := range []struct {
+		enabled bool
+		message string
+		want    string
+	}{
+		{false, "no verified WorkBuddy 5.12.3 installation or explicit profile", "Unsupported app"},
+		{false, "no verified supported WorkBuddy installation or explicit profile", "Unsupported app"},
+		{false, "no_workbuddy_models", "No models"},
+		{false, "models.json configuration conflict", "Config failed"},
+		{false, "network connection timed out", "Network failed"},
+		{false, "synthetic failure", "Enable failed"},
+		{true, "synthetic failure", "Pause failed"},
+	} {
+		if got := bridgeToggleFailureLabel(test.enabled, test.message); got != test.want {
+			t.Fatalf("%q: got %q want %q", test.message, got, test.want)
+		}
+	}
+	for index, row := range dashboardBridges {
+		path := "/api/toggle-" + strings.ToLower(strings.TrimSuffix(row.field, "Enabled"))
+		if got := bridgeToggleIndex(path); got != index {
+			t.Fatalf("%s mapped to %d, want %d", path, got, index)
+		}
 	}
 }
 

@@ -126,6 +126,7 @@ type Window struct {
 	usageAt                                                                                    time.Time
 	launchErrorID                                                                              int
 	launchRestartID                                                                            int
+	toggleErrors                                                                               map[int]string
 	aboutVersion, aboutReleaseDate                                                             string
 	pendingLaunchID                                                                            int
 	staticSurface                                                                              *image.NRGBA
@@ -419,6 +420,16 @@ func (w *Window) post(path string, value map[string]any) {
 	w.stateRevision++
 	w.notice = "Working..."
 	w.noticeUntil = time.Time{}
+	if index := bridgeToggleIndex(path); index >= 0 {
+		row := dashboardBridges[index]
+		delete(w.toggleErrors, row.openID)
+		if w.launchErrorID == row.openID {
+			w.launchErrorID = 0
+		}
+		if w.launchRestartID == row.openID {
+			w.launchRestartID = 0
+		}
+	}
 	if name := launchName(path); name != "" {
 		w.launchErrorID = 0
 		w.launchRestartID = 0
@@ -619,6 +630,14 @@ func (w *Window) accept(e event) {
 			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[e.path]
 			w.noticeUntil = time.Now().Add(6 * time.Second)
 		}
+		if index := bridgeToggleIndex(e.path); index >= 0 {
+			row := dashboardBridges[index]
+			if w.toggleErrors == nil {
+				w.toggleErrors = map[int]string{}
+			}
+			w.toggleErrors[row.openID] = bridgeToggleFailureLabel(w.status[row.field] == true, e.err.Error())
+			w.notice = ""
+		}
 		if e.path == "/api/token-login" {
 			w.tokenInvalid = true
 			w.focus = w.control(idToken)
@@ -686,6 +705,7 @@ func (w *Window) accept(e event) {
 	case "/api/disconnect":
 		w.launchErrorID = 0
 		w.launchRestartID = 0
+		w.toggleErrors = nil
 		w.view = "idle"
 		w.focus = w.control(idConnect)
 		if text(e.value["next"]) == "token" {
@@ -701,6 +721,9 @@ func (w *Window) accept(e event) {
 		}
 		w.noticeUntil = time.Now().Add(6 * time.Second)
 	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity", "/api/toggle-workbuddy":
+		if index := bridgeToggleIndex(e.path); index >= 0 {
+			delete(w.toggleErrors, dashboardBridges[index].openID)
+		}
 		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
 			if enabled, ok := e.value[field].(bool); ok {
 				w.status[field] = enabled

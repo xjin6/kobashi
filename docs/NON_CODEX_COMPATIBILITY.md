@@ -1,6 +1,6 @@
 # 非 Codex 客户端适配报告
 
-2026-12-13，Kobashi 本地候选版 `3.1.3-beta.1`。覆盖 Apple Silicon macOS 和 Windows x64，基线为公开版 `3.1.2`。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
+2026-12-13，Kobashi 本地候选版 `3.1.3-beta.2`。覆盖 Apple Silicon macOS 和 Windows x64，基线为公开版 `3.1.2`。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
 
 ## Antigravity 为什么读不到 PDF
 
@@ -18,7 +18,7 @@ Antigravity 的输入框已经把 PDF 作为 `application/pdf` 发给了 Kobashi
 | --- | --- | --- |
 | Antigravity Desktop 2.40.0、agy 1.5.30 | 处理输入框和工具返回的 PDF，保护并行调用 ID、图像顺序、推理签名和工具参数里的字面值。协议无法表达的响应模态和自定义安全设置返回具体错误。 | Mac 桌面输入框上传双页 PDF，模拟上游对收到的两张图做离线 OCR 和颜色检查。主对话显示第一页 `ORCHID 724`（红图）、第二页 `JADE 381`（绿色扫描图）。另一次对话显示原生搜索步骤，最终回答含可点击的 Go Downloads 链接。agy CLI 检查了 GenAI 和 OpenAI 两种协议。 |
 | Claude Code 2.1.72、Claude Desktop | 修复 Chat 路径把 PDF 替换成占位文本、Read 续轮误认成用户消息，以及并行读取多个 PDF 时的文件归属。保留工具定义、大整数参数和用户修改过的 Desktop 网关配置。 | 官方 CLI 在 Messages、Responses、Chat 三条路线上各完成单读与并行双读，合计六次。并行时，一份 PDF 有两页，另一份只有一页扫描图。Messages 保留原始文件与返回顺序，Responses 两份文件各归对应调用 ID，Chat 按两个 ID 分组提供两页和一页。六次 CLI 主回复都给出正确标记。Desktop 配置写入、刷新和恢复经过隔离测试。 |
-| 国内 WorkBuddy、国际 WorkBuddy AI 5.12.3 | 两版共用原生 Responses 协议。Chat-only Gemini 转换路径可处理 PDF、UTF-8 文本和并行工具结果，保留签名与结构化输出，正确传播拒绝、错误和流中断。修正配置目录的异常陈旧锁导致的等待。 | 国际版内置 CLI 2.181.0 向候选网关发送了与原件字节一致的 PDF。网关转入 Gemini Chat 后，模拟上游解码并核对红、绿两页和视觉请求头，CLI 收到成功回答。两版配置的增量写入和恢复、原生 Responses 透传均有回归。 |
+| 国内 WorkBuddy、国际 WorkBuddy AI 5.12.3 | 两版共用原生 Responses 协议。Chat-only Gemini 转换路径可处理 PDF、UTF-8 文本和并行工具结果，保留签名与结构化输出，正确传播拒绝、错误和流中断。标题服务请求 `none` 但所选模型只能推理时，使用该模型最低可用档。瞬态目录刷新失败有短重试，权限拒绝和过期目录继续 fail-closed。 | 国际版内置 CLI 2.181.0 向候选网关发送了与原件字节一致的 PDF。网关转入 Gemini Chat 后，模拟上游解码并核对红、绿两页和视觉请求头，CLI 收到成功回答。两版配置的增量写入和恢复、原生 Responses 透传均有回归。 |
 | 独立 Google Gemini CLI 0.73.0 | 将紧跟工具结果的文件归入对应调用。识别该版 `google_web_search` 的专用请求。只有查询词进入账号可用的搜索模型，来源随后交回原来的 Gemini 会话。 | 官方 CLI 实际执行本地 `read_file`、`countTokens` 和 `google_web_search`。网关收到两页图片以及原来的工具签名，CLI 收到带来源链接的答案。 |
 | Grok、Grok Build | Chat 和 Responses 保留工具名称、参数与返回图片，Chat 可读内联 PDF。macOS 启动器识别经过签名和版本核实的 Grok Build 3.33.38，保留原生 Grok.app 的优先级。两个平台都隔离个人 Cursor/Grok 配置。 | 用签名应用自带的解析器读取托管配置，在 Mac 隔离启动并再次打开时复用同一托管进程。网关测试覆盖 Responses 原 PDF 透传、Chat 页面、工具图片与流式工具名。Grok 编辑器内的最终模型回复尚未实测。 |
 
@@ -31,5 +31,6 @@ Antigravity 的输入框已经把 PDF 作为 `application/pdf` 发给了 Kobashi
 - **工具和账号。** 客户端本机工具仍由客户端执行。只有适配了对应接口且账号有权限时，托管搜索才可用。`countTokens` 为本地估算。Google 登录关联的 Voice、插件和 Marketplace、Grok Voice/Imagine、WorkBuddy 企业自定义模型策略，以及 Grok Build 的 private-inference 权限，均由原服务控制。WorkBuddy 的 Chat-only 模型需要客户端重放会话内容，无法仅凭其他服务的 `previous_response_id` 取回旧会话。
 - **Windows 真机。** 本轮在 Apple Silicon 执行了共享核心竞态测试、Cocoa 隔离检查、系统 PDF 解码和表中的客户端验证。Windows 端完成共享源码与 Win32/WinRT 适配检查、x64 交叉编译和静态检查。实际 Windows 桌面及 WinRT PDF 的运行结果仍待 Windows 主机复核。
 - **其他桌面验收。** 已装的 Claude Desktop 18.35363.2 即使使用临时用户目录，其凭据后端仍会访问当前用户的 macOS 钥匙串，主输入框的隔离验收需要单独的测试登录用户。本机安装的是国际版 WorkBuddy AI，国内 5.12.3 只有配置和协议测试覆盖。Grok Build 的桌面验证止于托管实例的启动与复用。商业上游的推理表现和账号权益未在这轮测试中测量。
+- **未来 WorkBuddy 版本。** 自动配置仍限定经过完整合同验收的 5.12.3。Windows 国内版 5.13.1 的现有反馈覆盖显式 override、模型热加载和普通对话，尚未覆盖工具、图片、PDF、encrypted reasoning、并行调用、SSE 中断、加密 key、锁和恢复，因此继续使用显式单目标 opt-in。Windows 的受支持 5.12.3 可通过经过 activation/runtime/reparse 校验的卸载注册表路径发现。
 
 接口实现与可复核的回归样本见 [网关源码与测试](../internal/bridge)、[系统 PDF 解码器](../internal/pdfinput)、[双页 PDF 样本](../internal/bridge/testdata/document-two-pages.pdf) 和 [打包验证](../cmd/build/verify.go)。

@@ -489,6 +489,37 @@ var dashboardBridges = []struct {
 	{"WorkBuddy", "workbuddyEnabled", "workbuddyDesktopLaunchSupported", idOpenWorkBuddy},
 }
 
+func bridgeToggleIndex(path string) int {
+	key, ok := strings.CutPrefix(path, "/api/toggle-")
+	if !ok {
+		return -1
+	}
+	for i, row := range dashboardBridges {
+		if strings.EqualFold(strings.TrimSuffix(row.field, "Enabled"), key) {
+			return i
+		}
+	}
+	return -1
+}
+
+func bridgeToggleFailureLabel(enabled bool, message string) string {
+	value := strings.ToLower(message)
+	switch {
+	case strings.Contains(value, "no verified") && strings.Contains(value, "workbuddy"), strings.Contains(value, "unsupported installation"):
+		return "Unsupported app"
+	case strings.Contains(value, "no_workbuddy_models"), strings.Contains(value, "no available") && strings.Contains(value, "model"):
+		return "No models"
+	case strings.Contains(value, "config"), strings.Contains(value, "models.json"), strings.Contains(value, "profile"):
+		return "Config failed"
+	case strings.Contains(value, "network"), strings.Contains(value, "timeout"), strings.Contains(value, "timed out"), strings.Contains(value, "connection"), strings.Contains(value, "eof"):
+		return "Network failed"
+	case enabled:
+		return "Pause failed"
+	default:
+		return "Enable failed"
+	}
+}
+
 func (w *Window) bridgeLauncherEnabled(id int) bool {
 	if w.status["connected"] != true {
 		return false
@@ -514,6 +545,9 @@ func (w *Window) bridgeRowState(index int) (label, kind string) {
 	}
 	if w.launchErrorID == row.openID {
 		return "Open failed", "error"
+	}
+	if label := w.toggleErrors[row.openID]; label != "" {
+		return label, "error"
 	}
 	if w.status[row.field] == true {
 		return "Active", "active"

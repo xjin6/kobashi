@@ -119,6 +119,19 @@ func flushNativePaint(w *Window) {
 	gdi.NewProc("GdiFlush").Call()
 }
 
+func TestWindowsWindowAndCanvasStayFullyOpaque(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	const wsExLayered = uintptr(0x00080000)
+	if style := proc("GetWindowLongW", w.Handle, ^uintptr(19)); style&wsExLayered != 0 {
+		t.Fatalf("dashboard unexpectedly uses whole-window alpha: exstyle=%#x", style)
+	}
+	for _, point := range [][2]int{{0, 0}, {200, 80}, {399, dashboardHeight - 1}} {
+		if alpha := w.surface.NRGBAAt(point[0], point[1]).A; alpha != 255 {
+			t.Fatalf("dashboard pixel at %v is translucent: alpha=%d", point, alpha)
+		}
+	}
+}
+
 func TestWindowsLiveHeaderAndNativeStateRepaints(t *testing.T) {
 	w := isolatedPaintWindow(t, 144)
 	for _, theme := range []string{"dark", "light", "dark", "light"} {
@@ -265,6 +278,53 @@ func TestWindowsAppearanceRespondsBeforePersistenceAndRollsBackFailure(t *testin
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("appearance request did not finish")
+	}
+}
+
+func TestWindowsToggleFailureStaysOnRowAndDeviceErrorIsVisible(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	root := t.TempDir()
+	a, err := bridge.New(bridge.Options{Home: root, CodexHome: filepath.Join(root, ".codex")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	defer a.Stop()
+	w.client = &http.Client{Transport: previewTransport(func(r *http.Request) (*http.Response, error) {
+		message := "no verified supported WorkBuddy installation or explicit profile"
+		if r.URL.Path == "/api/start" {
+			message = "Couldn't reach GitHub device login. Check your connection or proxy, or use Paste it instead."
+		}
+		data, _ := json.Marshal(map[string]any{"error": message})
+		return &http.Response{StatusCode: 400, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	})}
+	w.polling.Store(true)
+	defer w.polling.Store(false)
+	w.post("/api/toggle-workbuddy", map[string]any{})
+	select {
+	case e := <-w.events:
+		w.accept(e)
+	case <-time.After(5 * time.Second):
+		t.Fatal("toggle failure request did not finish")
+	}
+	if label, kind := w.bridgeRowState(4); label != "Unsupported app" || kind != "error" || w.notice != "" {
+		t.Fatal("toggle failure was not retained on the WorkBuddy row", label, kind, w.notice)
+	}
+	if proc("IsWindowVisible", w.control(12)) != 0 {
+		t.Fatal("connected toggle failure restored the removed header notice")
+	}
+	w.view = "idle"
+	w.status["connected"] = false
+	w.render()
+	w.post("/api/start", map[string]any{})
+	select {
+	case e := <-w.events:
+		w.accept(e)
+	case <-time.After(5 * time.Second):
+		t.Fatal("device-code failure request did not finish")
+	}
+	if !strings.Contains(w.notice, "Paste it instead") || proc("IsWindowVisible", w.control(12)) == 0 {
+		t.Fatal("device-code failure did not show the backend's actionable message", w.notice)
 	}
 }
 

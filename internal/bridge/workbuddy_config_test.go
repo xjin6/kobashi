@@ -598,13 +598,13 @@ func TestWorkBuddySecondEditionPublicationFailureRollsBackFirstExactly(t *testin
 	}
 }
 
-func TestWorkBuddyInstallDetectionRequiresVerified5123Layout(t *testing.T) {
+func TestWorkBuddyInstallDetectionRequiresReviewedVersionAndLayout(t *testing.T) {
 	root := t.TempDir()
 	launcher := filepath.Join(root, "WorkBuddy.exe")
 	if err := os.WriteFile(launcher, []byte("launcher"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"5.12.2", "5.12.4"} {
+	for _, version := range []string{"5.12.2", "5.12.4", "5.13.1"} {
 		runtimePath := filepath.Join(root, "versions", version, "WorkBuddy-app.exe")
 		if err := os.MkdirAll(filepath.Dir(runtimePath), 0700); err != nil {
 			t.Fatal(err)
@@ -634,6 +634,75 @@ func TestWorkBuddyInstallDetectionRequiresVerified5123Layout(t *testing.T) {
 	}
 	if !workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
 		t.Fatal("the reviewed WorkBuddy 5.12.3 layout was not detected")
+	}
+	if err := os.WriteFile(filepath.Join(root, "activation.record"), []byte("WB-ACTIVATION-1\n1\nhealthy\n5.13.1\n-\n0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
+		t.Fatal("an unreviewed domestic WorkBuddy 5.13.1 installation was accepted")
+	}
+	if err := os.WriteFile(filepath.Join(root, "WorkBuddyAI.exe"), []byte("launcher"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	internationalRuntime := filepath.Join(root, "versions", "5.13.1", "WorkBuddyAI-app.exe")
+	if err := os.WriteFile(internationalRuntime, []byte("runtime"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if workbuddySupportedInstall(root, "WorkBuddyAI.exe", "WorkBuddyAI-app.exe") {
+		t.Fatal("domestic 5.13.1 evidence broadened the international client contract")
+	}
+}
+
+func TestWorkBuddyRegistryRootsAcceptOnlyExactProductsAndLocations(t *testing.T) {
+	domestic, international := `/custom/domestic`, `/custom/international`
+	if runtime.GOOS == "windows" {
+		domestic, international = `D:\Apps\WorkBuddy`, `E:\Tools\WorkBuddy AI`
+	}
+	roots := workbuddyRegistryRoots([]workbuddyRegistryInstall{
+		{Name: " WorkBuddy ", Location: domestic},
+		{Name: "WorkBuddy AI", Location: international},
+		{Name: "WorkBuddyAI", Location: international},
+		{Name: "WorkBuddy Preview", Location: `/custom/preview`},
+		{Name: "WorkBuddy", Location: "bad\npath"},
+		{Name: "WorkBuddy", Location: `relative\path`},
+		{Name: "WorkBuddy", Location: ""},
+	})
+	if !reflect.DeepEqual(roots[workbuddyDomestic], []string{filepath.Clean(domestic)}) ||
+		!reflect.DeepEqual(roots[workbuddyInternational], []string{filepath.Clean(international)}) || len(roots) != 2 {
+		t.Fatalf("unsafe or unknown uninstall entries were accepted: %#v", roots)
+	}
+	if runtime.GOOS == "windows" {
+		for _, redirected := range []string{`\\server\WorkBuddy`, `\\?\D:\WorkBuddy`, `\\.\D:\WorkBuddy`} {
+			if got := workbuddyRegistryRoots([]workbuddyRegistryInstall{{Name: "WorkBuddy", Location: redirected}}); len(got) != 0 {
+				t.Fatalf("redirected or device install root was accepted: %q %#v", redirected, got)
+			}
+		}
+	}
+}
+
+func TestWorkBuddyInstallDetectionRejectsRedirectedRuntimeChain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("junction coverage runs in the Windows native acceptance suite")
+	}
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "activation.record"), []byte("WB-ACTIVATION-1\n1\nhealthy\n5.12.3\n-\n0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "WorkBuddy.exe"), []byte("launcher"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtimePath := filepath.Join(outside, "5.12.3", "WorkBuddy-app.exe")
+	if err := os.MkdirAll(filepath.Dir(runtimePath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runtimePath, []byte("runtime"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "versions")); err != nil {
+		t.Fatal(err)
+	}
+	if workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
+		t.Fatal("a redirected WorkBuddy versions directory was accepted")
 	}
 }
 

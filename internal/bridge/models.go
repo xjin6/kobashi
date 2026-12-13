@@ -60,6 +60,9 @@ type modelRegistry struct {
 	discoveryDone                  chan struct{}
 	active, queued                 int
 	semaphore                      chan struct{}
+	catalogFailure                 error
+	catalogFailureAt               time.Time
+	catalogFailureGeneration       uint64
 }
 
 func newModelRegistry(a *App) *modelRegistry {
@@ -555,6 +558,79 @@ func (a *App) discover(ctx context.Context, force bool) ([]object, error) {
 func (a *App) discoverStrict(ctx context.Context, force bool) ([]object, error) {
 	return a.discoverCatalog(ctx, force, false)
 }
+
+func retryableCatalogStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status >= http.StatusInternalServerError
+}
+
+const strictCatalogFailureCooldown = 3 * time.Second
+
+func waitCatalogRetry(ctx context.Context, attempt int) error {
+	delays := [...]time.Duration{150 * time.Millisecond, 450 * time.Millisecond}
+	timer := time.NewTimer(delays[min(attempt, len(delays)-1)])
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Model permissions gate every external client request, so an expired catalog
+// cannot fall back to stale data. A short bounded retry absorbs transient 5xx
+// responses and interrupted response bodies before that strict boundary returns
+// 503. The discovery mutex around this call coalesces concurrent refreshes. A
+// successful waiter reuses the newly published catalog instead of issuing another
+// request.
+func (a *App) refreshModelCatalog(ctx context.Context) ([]object, error) {
+	const attempts = 3
+	var last error
+	for attempt := 0; attempt < attempts; attempt++ {
+		response, err := a.copilot(ctx, "GET", "/models", nil)
+		retry := false
+		if err == nil {
+			status := response.StatusCode
+			data, readErr := readResponse(response, 4<<20)
+			switch {
+			case readErr != nil:
+				last = readErr
+				// readResponse returns limit+1 bytes for an oversized body. That is
+				// a deterministic contract failure, while a shorter read error can
+				// be a transient interrupted response.
+				retry = len(data) <= 4<<20
+			case status != http.StatusOK:
+				last = fmt.Errorf("Copilot model list returned %d", status)
+				retry = retryableCatalogStatus(status)
+			default:
+				var raw struct {
+					Data []object `json:"data"`
+				}
+				last = json.Unmarshal(data, &raw)
+				if last == nil && raw.Data == nil {
+					last = errors.New("Copilot model list has no data array")
+				}
+				if last == nil {
+					return raw.Data, nil
+				}
+			}
+		} else {
+			last = err
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !retry || attempt+1 == attempts {
+			return nil, fmt.Errorf("Copilot model directory refresh failed after %d attempt(s): %w", attempt+1, last)
+		}
+		log.Printf("Copilot model directory refresh attempt %d/%d failed: %v", attempt+1, attempts, last)
+		if err := waitCatalogRetry(ctx, attempt); err != nil {
+			return nil, err
+		}
+	}
+	return nil, last
+}
+
 func (a *App) discoverCatalog(ctx context.Context, force, allowStale bool) ([]object, error) {
 	a.discoveryMu.Lock()
 	defer a.discoveryMu.Unlock()
@@ -564,33 +640,30 @@ func (a *App) discoverCatalog(ctx context.Context, force, allowStale bool) ([]ob
 	if !force && previous != nil && time.Since(at) < time.Minute {
 		return previous, nil
 	}
+	if !force && a.models != nil && a.models.catalogFailure != nil &&
+		a.models.catalogFailureGeneration == gen && time.Since(a.models.catalogFailureAt) < strictCatalogFailureCooldown {
+		if previous != nil && allowStale {
+			return previous, nil
+		}
+		return nil, a.models.catalogFailure
+	}
 	bounded, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	response, err := a.copilot(bounded, "GET", "/models", nil)
-	var models []object
-	if err == nil {
-		data, e := readResponse(response, 4<<20)
-		err = e
-		if err == nil && response.StatusCode != 200 {
-			err = fmt.Errorf("Copilot model list returned %d", response.StatusCode)
-		}
-		if err == nil {
-			var raw struct {
-				Data []object `json:"data"`
-			}
-			err = json.Unmarshal(data, &raw)
-			if err == nil && raw.Data == nil {
-				err = errors.New("Copilot model list has no data array")
-			}
-			models = raw.Data
-		}
-	}
+	models, err := a.refreshModelCatalog(bounded)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if gen != a.accountGeneration {
 		return nil, errors.New("account changed during model discovery")
 	}
 	if err != nil {
+		// A caller cancellation belongs only to that request. Internal refresh
+		// timeouts and completed transport failures are safe to share briefly
+		// with waiters for the same account generation.
+		if ctx.Err() == nil && a.models != nil {
+			a.models.catalogFailure = err
+			a.models.catalogFailureAt = time.Now()
+			a.models.catalogFailureGeneration = gen
+		}
 		if previous != nil && allowStale {
 			log.Printf("Model refresh failed, retaining account snapshot: %v", err)
 			return previous, nil
@@ -599,6 +672,11 @@ func (a *App) discoverCatalog(ctx context.Context, force, allowStale bool) ([]ob
 	}
 	a.rawModels = models
 	a.rawAt = time.Now()
+	if a.models != nil {
+		a.models.catalogFailure = nil
+		a.models.catalogFailureAt = time.Time{}
+		a.models.catalogFailureGeneration = 0
+	}
 	return models, nil
 }
 func (a *App) copilot(ctx context.Context, method, path string, body []byte) (*http.Response, error) {

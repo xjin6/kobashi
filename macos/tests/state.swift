@@ -6,11 +6,15 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 final class DeferredStatusDelegate: AppDelegate {
     var pending: (([String:Any]?,String?)->Void)?
     var launchPending: (([String:Any]?,String?)->Void)?
+    var togglePending: (([String:Any]?,String?)->Void)?
+    var startPending: (([String:Any]?,String?)->Void)?
     var announcements:[String]=[]
     override func postProviderAnnouncement(_ message:String,element:NSView) {announcements.append(message)}
     override func request(_ path: String, body: [String:Any]? = nil, completion: @escaping ([String:Any]?,String?)->Void) {
         if path=="/api/status" {pending=completion}
         else if path=="/api/toggle-codex" {completion(["codexEnabled":true],nil)}
+        else if path=="/api/toggle-workbuddy" {togglePending=completion}
+        else if path=="/api/start" {startPending=completion}
         else if path=="/api/claude/open" {launchPending=completion}
         else if path=="/api/settings" {completion(["startAtLogin":false,"closeToTray":true],nil)}
         else {completion(nil,"Unexpected test request")}
@@ -61,6 +65,24 @@ check(subject.providerLaunchStatus["claude"] == nil && subject.notice.isEmpty,
 check((subject.controls["claude"] as? NativeButton)?.accessibilityValue() as? String == "Active" &&
       subject.announcements.last == "Claude: Active",
       "VoiceOver receives the confirmed Active state after launch")
+subject.status["workbuddyEnabled"]=false;subject.toggleWorkBuddy()
+subject.togglePending?(nil,"no verified supported WorkBuddy installation or explicit profile")
+check(subject.providerToggleError["workbuddy"] == "Unsupported app" && subject.notice.isEmpty &&
+      subject.providerStatusIsError("workbuddy"),
+      "Toggle failure stays on its provider row with a specific short reason")
+check((subject.controls["workbuddy"] as? NativeButton)?.accessibilityValue() as? String == "Unsupported app" &&
+      subject.announcements.last == "WorkBuddy: Unsupported app",
+      "VoiceOver announces the row-local toggle failure")
+subject.toggleWorkBuddy()
+check(subject.providerToggleError["workbuddy"] == nil,
+      "Retrying a provider clears its previous toggle failure")
+subject.togglePending?(["workbuddyEnabled":true],nil)
+check(subject.providerStatusText("workbuddy") == "Active" && subject.notice.isEmpty,
+      "Successful retry restores the confirmed provider status")
+subject.currentView="idle";subject.status["connected"]=false;subject.render();subject.connect()
+subject.startPending?(nil,"Couldn't reach GitHub device login. Check your connection or proxy, or use Paste it instead.")
+check(subject.notice.contains("Paste it instead") && subject.controls["notice"]?.frame != .zero,
+      "Device-code failure displays the backend's actionable message")
 subject.currentView="device";subject.notice="";subject.render()
 subject.showCopiedState()
 check(subject.copied && (subject.controls["copy"] as? NSButton)?.title=="Copied!" && subject.notice.isEmpty,"Copy success updates only its button and preserves waiting text")

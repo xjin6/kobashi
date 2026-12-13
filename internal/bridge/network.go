@@ -24,6 +24,8 @@ type upstreamRoute struct {
 	at    time.Time
 }
 
+const directTLSTimeout = 5 * time.Second
+
 func newHTTPClient() *http.Client {
 	route := &upstreamRoute{}
 	tr := &http.Transport{
@@ -34,26 +36,137 @@ func newHTTPClient() *http.Client {
 	}
 	return &http.Client{Transport: tr}
 }
-func configuredProxy() (*url.URL, error) {
+func parseProxyURL(value, defaultScheme string) (*url.URL, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	if !strings.Contains(value, "://") {
+		value = defaultScheme + "://" + value
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Hostname() == "" {
+		return nil, errors.New("invalid proxy address")
+	}
+	if !contains([]string{"http", "https", "socks5", "socks5h"}, strings.ToLower(u.Scheme)) {
+		return nil, fmt.Errorf("unsupported proxy scheme: %s", u.Scheme)
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	return u, nil
+}
+
+func parseWindowsProxyServer(value string) (*url.URL, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	if strings.Contains(value, "=") {
+		parts := map[string]string{}
+		for _, part := range strings.Split(value, ";") {
+			key, candidate, ok := strings.Cut(part, "=")
+			if ok {
+				parts[strings.ToLower(strings.TrimSpace(key))] = strings.TrimSpace(candidate)
+			}
+		}
+		for _, key := range []string{"https", "http", "socks", "socks5"} {
+			if candidate := parts[key]; candidate != "" {
+				scheme := "http"
+				if strings.HasPrefix(key, "socks") {
+					scheme = "socks5"
+				}
+				return parseProxyURL(candidate, scheme)
+			}
+		}
+		return nil, nil
+	}
+	// WinHTTP can return a fallback list. Use the first candidate and let a
+	// later connection retry re-evaluate the current system policy.
+	if fields := strings.FieldsFunc(value, func(r rune) bool { return r == ';' || r == ' ' || r == '\t' || r == '\r' || r == '\n' }); len(fields) > 0 {
+		value = fields[0]
+	}
+	return parseProxyURL(value, "http")
+}
+
+func windowsProxyWildcardMatch(value, pattern string) bool {
+	if pattern == "" {
+		return value == ""
+	}
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return value == pattern
+	}
+	position := 0
+	for index, part := range parts {
+		if part == "" {
+			continue
+		}
+		found := strings.Index(value[position:], part)
+		if found < 0 || (index == 0 && !strings.HasPrefix(pattern, "*") && found != 0) {
+			return false
+		}
+		position += found + len(part)
+	}
+	return strings.HasSuffix(pattern, "*") || strings.HasSuffix(value, parts[len(parts)-1])
+}
+
+func windowsProxyBypasses(address, raw string) bool {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		host = address
+		port = ""
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" {
+		return false
+	}
+	target := host
+	if port != "" {
+		target = strings.ToLower(net.JoinHostPort(host, port))
+	}
+	for _, entry := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ';' || r == ',' || r == ' ' || r == '\r' || r == '\n' || r == '\t'
+	}) {
+		pattern := strings.ToLower(strings.TrimSpace(entry))
+		if pattern == "" {
+			continue
+		}
+		if pattern == "<local>" {
+			if !strings.Contains(host, ".") && !strings.Contains(host, ":") {
+				return true
+			}
+			continue
+		}
+		if parsed, parseErr := url.Parse(pattern); parseErr == nil && parsed.Host != "" {
+			pattern = parsed.Host
+		}
+		pattern = strings.TrimSuffix(pattern, "/")
+		if strings.HasPrefix(pattern, "[") && strings.HasSuffix(pattern, "]") {
+			pattern = strings.TrimSuffix(strings.TrimPrefix(pattern, "["), "]")
+		}
+		if strings.HasPrefix(pattern, ".") {
+			pattern = "*" + pattern
+		}
+		if windowsProxyWildcardMatch(host, pattern) || windowsProxyWildcardMatch(target, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+func configuredProxy(address string) (*url.URL, error) {
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		if value := os.Getenv(key); value != "" {
-			if !strings.Contains(value, "://") {
-				value = "http://" + value
-			}
-			u, err := url.Parse(value)
-			if err != nil || u.Hostname() == "" {
-				return nil, fmt.Errorf("invalid %s proxy", key)
-			}
-			if !contains([]string{"http", "https", "socks5", "socks5h"}, u.Scheme) {
-				return nil, fmt.Errorf("unsupported proxy scheme: %s", u.Scheme)
+			u, err := parseProxyURL(value, "http")
+			if err != nil {
+				return nil, fmt.Errorf("%s proxy: %w", key, err)
 			}
 			return u, nil
 		}
 	}
-	return systemProxy()
+	return systemProxy(address)
 }
 func (r *upstreamRoute) dialTLS(ctx context.Context, network, address string) (net.Conn, error) {
-	proxy, err := configuredProxy()
+	proxy, err := configuredProxy(address)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +187,7 @@ func (r *upstreamRoute) dialTLS(ctx context.Context, network, address string) (n
 		}
 		r.mu.Unlock()
 	}
-	direct, err := tunnelTLS(ctx, address, nil, 2500*time.Millisecond)
+	direct, err := tunnelTLS(ctx, address, nil, directTLSTimeout)
 	if err == nil {
 		return direct, nil
 	}

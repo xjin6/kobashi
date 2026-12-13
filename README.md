@@ -6,9 +6,12 @@ your GitHub Copilot subscription.
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The downloads below are the current
-public release, **3.1.2**. The local **3.1.3-beta.1** candidate adds PDF support
+public release, **3.1.2**. The local **3.1.3-beta.2** candidate adds PDF support
 for vision-capable Chat routes, a launcher for Grok Build on Mac, and verified
-standalone Gemini CLI integration. Client versions, tests and remaining limits
+standalone Gemini CLI integration. It also repairs WorkBuddy title requests and
+transient catalog refreshes, improves Windows device-code proxy handling, keeps
+toggle failures on their provider row, and uses fully opaque native windows.
+Client versions, tests and remaining limits
 are recorded in the [compatibility report](docs/NON_CODEX_COMPATIBILITY.md).
 
 Kobashi 3.1 uses a native Go core with Cocoa on macOS and Win32 on Windows.
@@ -84,7 +87,7 @@ a version that adds a new MCP tool.
 - Dynamic mapping from the Claude model picker to compatible Copilot models and
   their supported reasoning levels.
 - Claude Code WebSearch through Copilot-hosted search, including source links.
-- In **3.1.3-beta.1**, the gateway preserves an inline PDF as a document on
+- In **3.1.3-beta.2**, the gateway preserves an inline PDF as a document on
   Anthropic Messages and as an input file on Responses. For a vision-capable
   Chat model, Kobashi renders the pages locally. Claude Code's native `Read`
   tool can return a PDF alongside its tool result.
@@ -93,7 +96,7 @@ a version that adds a new MCP tool.
 
 - A local OpenAI-compatible gateway for enabled xAI Grok models.
 - On macOS, v3.1.2 supports the native `Grok.app` and its managed profile.
-  **3.1.3-beta.1** also recognizes the Anysphere-signed `Grok Build.app`
+  **3.1.3-beta.2** also recognizes the Anysphere-signed `Grok Build.app`
   3.33.38 when the older native app is absent. The launcher checks the signed
   bundle and Grok product identity, uses separate user-data and extensions
   directories, and respects a machine-wide Cursor private-inference policy.
@@ -121,7 +124,7 @@ a version that adds a new MCP tool.
 - Selecting a reasoning level maps `model@level` to the Copilot model's advertised
   `reasoning_effort`. The current Neon catalog exposes Low, Medium, High and XHigh;
   Kobashi does not invent or silently downgrade levels.
-- In **3.1.3-beta.1**, the default GenAI mode accepts inline PDFs from both the
+- In **3.1.3-beta.2**, the default GenAI mode accepts inline PDFs from both the
   desktop attachment picker and the client's `read_file` tool. Kobashi sends
   each page, in order, as an image to the selected vision-capable Gemini model.
   Text, diagrams and scanned pages stay visible. The conversion accepts up to
@@ -167,7 +170,7 @@ removes JSON Schema dialect metadata without changing real parameter properties.
 
 ### Standalone Gemini CLI
 
-The **3.1.3-beta.1** candidate also supports the official Gemini CLI 0.73.0
+The **3.1.3-beta.2** candidate also supports the official Gemini CLI 0.73.0
 through the Antigravity GenAI gateway. Enable Antigravity in Kobashi. For a
 separate CLI session, select API-key authentication, set `GOOGLE_GEMINI_BASE_URL`
 to `http://127.0.0.1:18925`, and supply the local key from
@@ -199,6 +202,14 @@ from `google_web_search`. [Compatibility and validation](docs/NON_CODEX_COMPATIB
   `cache_write_tokens_details` extension is removed only at this client boundary.
   Model entries keep their real upstream vendor, and MAI models use a
   version-pinned Microsoft artwork URL from the MIT LobeHub icon package.
+- WorkBuddy 5.12.3 uses the selected conversation model for its automatic title
+  request and explicitly asks for reasoning effort `none`. When that model is
+  reasoning-only, Kobashi maps this impossible value to the model's lowest
+  advertised effort. Other unsupported effort values still fail explicitly.
+- Expired model permissions remain fail-closed. A transient 408, 5xx, or
+  interrupted model-directory response receives two short retries before the
+  WorkBuddy request returns a diagnostic 503. Permission denials are never
+  retried and an expired catalog is never used to authorize inference.
 - Personal login, official models, conversations, workspaces and Remote settings
   remain inside each edition's original profile. Kobashi does not touch WorkBuddy
   cookies, account files, `settings.json`, databases or Electron user data.
@@ -221,11 +232,17 @@ from `google_web_search`. [Compatibility and validation](docs/NON_CODEX_COMPATIB
   and international WorkBuddy AI. `WORKBUDDY_CONFIG_DIR` and
   `CODEBUDDY_CONFIG_DIR` overrides remain single-target explicit overrides.
   Automatic discovery requires the reviewed 5.12.3 active-version record/runtime
-  on Windows or exact bundle/version on macOS;
-  an old leftover profile directory by itself is not modified. Redirected profile
+  on Windows or exact bundle/version on macOS. Windows also checks exact
+  WorkBuddy uninstall-registry entries for installations on another local drive,
+  then applies the same activation, runtime and redirected-path checks.
+  An old leftover profile directory by itself is not modified. Redirected profile
   directories or `models.json` symlinks/junctions fail closed.
   Enterprise policy may hide local custom models; Kobashi does not bypass that
   policy.
+  Domestic WorkBuddy 5.13.1 has only been observed through an explicit
+  `WORKBUDDY_CONFIG_DIR` override with model hot-load and a normal conversation.
+  Automatic discovery remains disabled until its tools, images, reasoning, SSE,
+  key encryption, locking and restore contract are exercised.
 - The fifth platform row and desktop launcher are implemented for Windows and
   Apple Silicon macOS. The public 3.1.2 release uses a compact 400×456
   logical-pixel dashboard with one continuous five-row panel; the launcher
@@ -243,8 +260,12 @@ from `google_web_search`. [Compatibility and validation](docs/NON_CODEX_COMPATIB
 - Surgical client configuration injection and restoration. Unrelated settings,
   credentials, conversation history, and user changes are preserved.
 - System HTTP, HTTPS, and SOCKS proxy discovery while loopback bridge traffic stays
-  direct.
-- Light and dark themes, compact native windows, and desktop launch shortcuts.
+  direct. Windows device login also follows the current user's PAC or WPAD result
+  and the machine WinHTTP proxy. Transient pre-response device-code failures use
+  a short bounded retry and return an actionable fallback message.
+- Light and dark themes, fully opaque compact native windows, and desktop launch
+  shortcuts. A failed bridge toggle stays visible on its provider row on both
+  platforms.
 - The managed Codex image MCP binds itself to the Kobashi bridge that injected it,
   so it exits after the bridge quits even while Codex remains open. Upgrading from
   a markerless 2.4.3 image MCP requires one full Codex restart to load this binding.

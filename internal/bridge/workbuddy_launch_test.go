@@ -88,7 +88,7 @@ func TestWorkBuddyWindowsLauncherUsesBoundedKnownExecutableScript(t *testing.T) 
 				t.Fatalf("unexpected Windows launcher: %s %#v", file, args)
 			}
 			script := args[len(args)-1]
-			for _, required := range []string{"WorkBuddyAI.exe", "WorkBuddyAI-app.exe", "WorkBuddy.exe", "WorkBuddy-app.exe", "GetTopWindow", "SetForegroundWindow", "GetForegroundWindow", "launch_failed"} {
+			for _, required := range []string{"WorkBuddyAI.exe", "WorkBuddyAI-app.exe", "WorkBuddy.exe", "WorkBuddy-app.exe", "InstallLocation", "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE", "activation.record", "WB-ACTIVATION-1", "healthy", "5.12.3", "PlainInstallItem", "ReparsePoint", "GetTopWindow", "SetForegroundWindow", "GetForegroundWindow", "launch_failed"} {
 				if !strings.Contains(script, required) {
 					t.Fatalf("Windows launcher missing %s", required)
 				}

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -53,6 +54,10 @@ type workbuddyConfigJournal struct {
 	Entries map[string]string                 `json:"entries,omitempty"`
 	Routes  map[string]string                 `json:"routes,omitempty"`
 	Targets map[string]workbuddyTargetJournal `json:"targets,omitempty"`
+}
+
+type workbuddyRegistryInstall struct {
+	Name, Location string
 }
 
 func (a *App) explicitWorkBuddyDataDir() string {
@@ -98,11 +103,79 @@ func workbuddySamePath(left, right string) bool {
 	return workbuddyPathKey(left) == workbuddyPathKey(right)
 }
 
+func workbuddyPlainInstallPath(path string, directory bool) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() != directory || (!directory && !info.Mode().IsRegular()) {
+		return false
+	}
+	resolvedParent, parentErr := filepath.EvalSymlinks(filepath.Dir(path))
+	resolved, resolveErr := filepath.EvalSymlinks(path)
+	expected := filepath.Join(resolvedParent, filepath.Base(path))
+	return parentErr == nil && resolveErr == nil && workbuddySamePath(resolved, expected)
+}
+
 func workbuddySupportedInstall(root, launcher, runtimeName string) bool {
+	if runtime.GOOS == "windows" {
+		absolute, absErr := filepath.Abs(root)
+		resolved, resolveErr := filepath.EvalSymlinks(root)
+		if absErr != nil || resolveErr != nil || !workbuddySamePath(absolute, resolved) {
+			return false
+		}
+	}
 	record, err := os.ReadFile(filepath.Join(root, "activation.record"))
 	fields := strings.Fields(string(record))
-	return err == nil && len(fields) >= 4 && fields[0] == "WB-ACTIVATION-1" && fields[2] == "healthy" && fields[3] == "5.12.3" &&
-		workbuddyPathExists(filepath.Join(root, launcher)) && workbuddyPathExists(filepath.Join(root, "versions", fields[3], runtimeName))
+	if err != nil || len(fields) < 4 || fields[0] != "WB-ACTIVATION-1" || fields[2] != "healthy" || fields[3] != "5.12.3" {
+		return false
+	}
+	versions := filepath.Join(root, "versions")
+	version := filepath.Join(versions, fields[3])
+	return workbuddyPlainInstallPath(root, true) &&
+		workbuddyPlainInstallPath(filepath.Join(root, "activation.record"), false) &&
+		workbuddyPlainInstallPath(filepath.Join(root, launcher), false) &&
+		workbuddyPlainInstallPath(versions, true) &&
+		workbuddyPlainInstallPath(version, true) &&
+		workbuddyPlainInstallPath(filepath.Join(version, runtimeName), false)
+}
+
+func workbuddyRegistryRoots(installs []workbuddyRegistryInstall) map[string][]string {
+	roots := map[string][]string{}
+	seen := map[string]bool{}
+	for _, install := range installs {
+		name := strings.ToLower(strings.TrimSpace(install.Name))
+		variant := ""
+		switch name {
+		case "workbuddy ai", "workbuddyai":
+			variant = workbuddyInternational
+		case "workbuddy":
+			variant = workbuddyDomestic
+		}
+		location := strings.TrimSpace(install.Location)
+		if variant == "" || location == "" || strings.ContainsAny(location, "\x00\r\n") {
+			continue
+		}
+		location = filepath.Clean(location)
+		if !filepath.IsAbs(location) {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			volume := filepath.VolumeName(location)
+			if len(volume) != 2 || volume[1] != ':' || strings.HasPrefix(location, `\\`) {
+				continue
+			}
+		}
+		key := variant + "\x00" + strings.ToLower(location)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		roots[variant] = append(roots[variant], location)
+	}
+	for variant := range roots {
+		sort.Slice(roots[variant], func(i, j int) bool {
+			return strings.ToLower(roots[variant][i]) < strings.ToLower(roots[variant][j])
+		})
+	}
+	return roots
 }
 
 func workbuddyMacBundleSupported(plist, bundle string) bool {
@@ -137,6 +210,9 @@ func (a *App) workbuddyHostInstallations() map[string]bool {
 				roots[workbuddyInternational] = append(roots[workbuddyInternational], filepath.Join(base, "WorkBuddy AI"))
 				roots[workbuddyDomestic] = append(roots[workbuddyDomestic], filepath.Join(base, "WorkBuddy"))
 			}
+		}
+		for variant, discovered := range workbuddyRegistryRoots(workbuddyRegistryInstallations()) {
+			roots[variant] = append(roots[variant], discovered...)
 		}
 		for _, root := range roots[workbuddyInternational] {
 			installed[workbuddyInternational] = installed[workbuddyInternational] || workbuddySupportedInstall(root, "WorkBuddyAI.exe", "WorkBuddyAI-app.exe")
@@ -748,7 +824,7 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 		if entries == nil {
 			return nil
 		}
-		return errors.New("no verified WorkBuddy 5.12.3 installation or explicit profile")
+		return errors.New("no verified supported WorkBuddy installation or explicit profile")
 	}
 	targetNames := map[string]string{}
 	for _, target := range targets {

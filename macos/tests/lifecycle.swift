@@ -60,19 +60,13 @@ defer {
 }
 subject.setUpStatusItem()
 check(subject.createWindow(), "The native window loads its existing brand artwork")
-check(subject.materialView.material == .underWindowBackground &&
-      subject.materialView.blendingMode == .behindWindow,
-      "The native window uses a behind-window under-background material")
-subject.forcedReduceTransparency=false;subject.forcedIncreaseContrast=false;subject.syncMaterial()
-check(subject.materialIsActive && !subject.materialView.isHidden && !subject.window.isOpaque,
-      "The restrained material keeps only the window background translucent")
-subject.forcedReduceTransparency=true;subject.syncMaterial()
-check(!subject.materialIsActive && subject.materialView.isHidden && subject.window.isOpaque,
-      "Reduce Transparency restores the fully opaque fallback")
-subject.forcedReduceTransparency=false;subject.forcedIncreaseContrast=true;subject.syncMaterial()
-check(!subject.materialIsActive && subject.materialView.isHidden && subject.window.isOpaque,
-      "Increase Contrast also restores the fully opaque fallback")
-subject.forcedIncreaseContrast=false;subject.syncMaterial()
+subject.forcedIncreaseContrast=false;subject.syncWindowBackground()
+check(subject.window.isOpaque && subject.window.backgroundColor.alphaComponent == 1,
+      "The native window always uses a fully opaque background")
+subject.forcedIncreaseContrast=true;subject.syncWindowBackground()
+check(subject.window.isOpaque && subject.window.backgroundColor.alphaComponent == 1,
+      "Increase Contrast keeps the same opaque window contract")
+subject.forcedIncreaseContrast=false;subject.syncWindowBackground()
 check(subject.currentView=="starting" && subject.controls["connect"]?.isHidden==true && subject.notice.isEmpty,
       "The first frame is neutral loading, never a guessed signed-out screen")
 subject.startupState = .ready

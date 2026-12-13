@@ -80,7 +80,7 @@ modules, never a running bridge or a real upstream account.
 | KB-006 | Copilot-hosted WebSearch and result citations |
 | KB-007 | Grok gateway, persisted toggle/revision, native macOS profile and identity-verified isolated Windows Grok Build profile |
 | KB-008 | Five desktop launch actions, window reuse and constrained local control |
-| KB-009 | Compact five-row panel, 400×456 content, macOS material/Windows solid theme, usage, icon hover and About metadata |
+| KB-009 | Compact five-row panel, 400×456 fully opaque Cocoa/Win32 content, usage, icon hover, row-local failures and About metadata |
 | KB-010 | Native windows, close/reopen, graceful quit, isolated builds and package checks |
 | KB-011 | Verified exact Fast sibling routes, hidden Fast endpoints and response aliases |
 | KB-012 | Image discovery/gateway, local MCP, cancellation, limits and original bytes |

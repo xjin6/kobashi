@@ -37,28 +37,63 @@ foreach ($programs in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
     $specs[1].Roots += (Join-Path $programs 'WorkBuddy')
   }
 }
+$uninstallPatterns = @(
+  'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'Registry::HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'Registry::HKEY_LOCAL_MACHINE\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+$registryRoots = @{ international = @(); domestic = @() }
+foreach ($entry in @(Get-ItemProperty -Path $uninstallPatterns -ErrorAction SilentlyContinue)) {
+  $root = [Environment]::ExpandEnvironmentVariables([string]$entry.InstallLocation).Trim().Trim('"')
+  if (!$root -or $root.Contains([char]0) -or $root.Contains([char]13) -or $root.Contains([char]10)) { continue }
+  if ($entry.DisplayName -eq 'WorkBuddy AI' -or $entry.DisplayName -eq 'WorkBuddyAI') {
+    $registryRoots.international += $root
+  } elseif ($entry.DisplayName -eq 'WorkBuddy') {
+    $registryRoots.domestic += $root
+  }
+}
+$specs[0].Roots += @($registryRoots.international | Sort-Object -Unique)
+$specs[1].Roots += @($registryRoots.domestic | Sort-Object -Unique)
+function PlainInstallItem([string]$path, [bool]$directory) {
+  if (!$path -or $path -notmatch '^[A-Za-z]:[\\/]' -or $path.StartsWith('\\')) { return $false }
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (!$item) { return $false }
+  $cursor = $item
+  while ($null -ne $cursor) {
+    if ($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $cursor = $cursor.Parent
+  }
+  if ($directory) { return [bool]$item.PSIsContainer }
+  return !$item.PSIsContainer
+}
+function ReviewedWorkBuddyApp($spec, [string]$root) {
+  try { $root = [IO.Path]::GetFullPath($root) } catch { return $null }
+  $record = Join-Path $root 'activation.record'
+  if (!(PlainInstallItem $root $true) -or !(PlainInstallItem $record $false)) { return $null }
+  $fields = @((Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -split '\s+' | Where-Object { $_ })
+  if ($fields.Count -lt 4 -or $fields[0] -ne 'WB-ACTIVATION-1' -or $fields[2] -ne 'healthy' -or $fields[3] -ne '5.12.3') { return $null }
+  $versions = Join-Path $root 'versions'
+  $versionRoot = Join-Path $versions $fields[3]
+  $launcher = Join-Path $root $spec.Launcher
+  $runtime = Join-Path $versionRoot $spec.Runtime
+  if (!(PlainInstallItem $versions $true) -or !(PlainInstallItem $versionRoot $true) -or
+      !(PlainInstallItem $launcher $false) -or !(PlainInstallItem $runtime $false)) { return $null }
+  return [pscustomobject]@{
+    Variant = $spec.Variant
+    LauncherPath = $launcher
+    RuntimePaths = @($launcher, $runtime)
+    ProcessNames = $spec.ProcessNames
+  }
+}
 $apps = @()
 foreach ($spec in $specs) {
+  $seenRoots = @{}
   foreach ($root in $spec.Roots) {
-    $launcher = Join-Path $root $spec.Launcher
-    if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { continue }
-    $runtimePaths = @($launcher)
-    foreach ($container in @((Join-Path $root 'versions'), $root)) {
-      Get-ChildItem -LiteralPath $container -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $container -ne $root -or $_.Name -Match '^app-' } | ForEach-Object {
-          $runtime = Join-Path $_.FullName $spec.Runtime
-          if (Test-Path -LiteralPath $runtime -PathType Leaf) { $runtimePaths += $runtime }
-        }
-    }
-    if (!($apps.LauncherPath -contains $launcher)) {
-      $apps += [pscustomobject]@{
-        Variant = $spec.Variant
-        LauncherPath = $launcher
-        RuntimePaths = @($runtimePaths | Select-Object -Unique)
-        ProcessNames = $spec.ProcessNames
-      }
-    }
-    }
+    if ($seenRoots.ContainsKey($root)) { continue }
+    $seenRoots[$root] = $true
+    $app = ReviewedWorkBuddyApp $spec $root
+    if ($null -ne $app -and !($apps.LauncherPath -contains $app.LauncherPath)) { $apps += $app }
+  }
 }
 if (!$apps.Count) { 'desktop_not_found'; return }
 Add-Type -TypeDefinition @'

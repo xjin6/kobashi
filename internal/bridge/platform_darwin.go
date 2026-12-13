@@ -43,7 +43,7 @@ func osCommand(name string, args ...string) ([]byte, error) {
 	defer cancel()
 	return exec.CommandContext(ctx, name, args...).Output()
 }
-func systemProxy() (*url.URL, error) {
+func systemProxy(_ string) (*url.URL, error) {
 	out, err := osCommand("/usr/sbin/scutil", "--proxy")
 	if err != nil {
 		return nil, err

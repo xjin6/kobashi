@@ -18,7 +18,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         try! FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","all-paused"] {fixtures.append((theme,view))}}
+        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused"] {fixtures.append((theme,view))}}
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addUserScript(WKUserScript(source: """
@@ -95,6 +95,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           dashboardNotice('claude-launch-feedback');
           \(view=="token-error" ? "document.getElementById('token-input').value='example';tokenFail('invalid_token');document.getElementById('token-input').setSelectionRange(0,0);document.getElementById('token-input').blur();" : "")
           \(view=="connected-launch-error" ? "document.getElementById('claude-launch').classList.add('launch-error');document.getElementById('claude-text').textContent='Open failed';document.getElementById('claude-dot').className='dot dot-error';" : "")
+          \(view=="connected-toggle-error" ? "document.getElementById('workbuddy-text').textContent='Unsupported app';document.getElementById('workbuddy-text').style.color='var(--disconnect-color)';document.getElementById('workbuddy-dot').className='dot dot-error';" : "")
           document.getElementById('visual-style')?.remove();
           let style=document.createElement('style');style.id='visual-style';
           style.textContent=`

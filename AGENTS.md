@@ -52,6 +52,13 @@ window/tray lifecycle and packaging. Parity is not limited to UI changes.
   debt; they are not evidence of parity. When a touched capability cannot be
   aligned, report the exact limitation rather than presenting it as complete.
 
+The compact native dashboard is fully opaque on both targets. Cocoa must not add
+an `NSVisualEffectView` or behind-window material. Win32 must resolve design alpha
+into final opaque pixels and must not add Mica, Acrylic, frame extension or a
+layered whole-window alpha. Normal antialiasing, shadows, hover interpolation and
+image alpha remain part of control rendering. A bridge toggle failure belongs on
+the affected provider row with an accessible status on both targets.
+
 Source synchronization and artifact production are separate obligations. Make
 the required two-target source changes together; build on the appropriate hosts
 afterward. Windows can cross-compile the Go core, but the complete macOS
@@ -106,6 +113,13 @@ normal operation, not a stale process to clean up. Isolated runs use temporary
 `--home` directories and unused `--port-offset` values; `--home` also isolates
 user-environment writes. Never use live credentials or installed client settings
 as automated test fixtures.
+
+GitHub device-code startup may retry only a transient transport failure that
+occurred before any HTTP response. Keep retries short, bounded and cancellable.
+Do not replay OAuth polling or an HTTP response. TLS verification stays strict.
+On Windows, prefer the system WinHTTP interpretation of the current user's
+PAC/WPAD/static proxy for the actual target URL, then the machine proxy and the
+legacy registry value. Never log proxy credentials.
 
 ## Configuration ownership and session state
 
@@ -209,6 +223,11 @@ override is a deliberate single-target opt-in. Profiles already present in an
 ownership journal remain eligible for surgical refresh/restore so upgrades or
 uninstalls do not orphan owned rows, but that does not expand the verified client
 contract.
+Windows uninstall-registry discovery may add an exact WorkBuddy or WorkBuddy AI
+`InstallLocation` on another local drive only after applying that same active
+version/runtime contract. Reject relative, UNC and device paths. The root,
+activation record, `versions`, active version directory, launcher and runtime
+must all be ordinary non-reparse entries. Fixed reviewed paths retain priority.
 
 Keep the WorkBuddy-facing wire native Responses even when a permitted Google
 Gemini/Neon model is Chat-only upstream. The internal Responses↔Chat façade must
@@ -224,6 +243,13 @@ vendor in model metadata; Kobashi ownership comes from the name suffix and seman
 owner field, not by replacing vendor identity. MAI/Microsoft uses an exact,
 version-pinned HTTPS icon URL with recorded provenance; never use a mutable
 `@latest` asset or attach account credentials to that request.
+WorkBuddy 5.12.3's title service inherits the selected conversation model while
+requesting reasoning effort `none`. When the selected model advertises reasoning
+but no `none`, map only that impossible value at the WorkBuddy boundary to its
+lowest advertised effort. Keep other unsupported efforts as errors. Strict model
+catalog refreshes may use short bounded retries for transient 408/5xx or interrupted
+responses, but an expired catalog must never authorize inference after refresh
+failure and permission denials must not be retried.
 WorkBuddy's Responses adapter emits legal EasyInputMessage shorthand with no
 top-level `type`; accept it only when `content` exists with string/array shape and
 role is system/developer/user/assistant. Do not treat arbitrary untyped objects as

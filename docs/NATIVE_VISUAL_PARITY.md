@@ -29,9 +29,8 @@ pair was **0.516 / 0.679**; every pair remained above **98.26%** of pixels withi
 
 The previous no-Dither 400×438 compact 20-pair run produced connected dark/light MAE of
 **3.108 / 3.944** and **95.89% / 94.74%** of pixels within 8 levels. Both screenshot
-renderers deliberately force the solid accessibility fallback so their backdrop
-is deterministic; the real Cocoa material and its Reduce Transparency fallback
-are covered by the lifecycle harness instead. The remaining raster difference is
+renderers use the same deterministic opaque background. Starting with
+3.1.3-beta.2, this is also the production Cocoa contract. The remaining raster difference is
 native font/control/background compositing versus WebKit. Manual review confirmed
 the same 400×438 geometry, five rows, account card, status placement and empty
 bottom margin; the metric is not treated as proof of interaction behavior. The
@@ -40,9 +39,10 @@ these pre-inset numbers forward as current evidence.
 The 400×456 comparison and the full Cocoa lifecycle suite passed on the macOS 26
 Apple Silicon runner in workflow run 48263666760; this establishes the updated
 geometry/reference check without re-labeling the older 400×438 numeric metrics.
-Windows intentionally no longer participates in the material comparison: its
-production canvas and primary surfaces are fully opaque theme colors with no
-Mica, DWM frame extension, AlphaBlend, radial backdrop or simulated blur.
+Both production targets use fully opaque theme backgrounds and primary surfaces.
+Cocoa no longer creates a visual-effect material. Windows retains its existing
+alpha-255 renderer with no Mica, DWM frame extension, AlphaBlend, radial backdrop
+or simulated blur.
 
 ## Reproducible evidence
 
@@ -82,17 +82,17 @@ and lifecycle harnesses also passed separately from the screenshot comparison.
 
 | Area | Retained specification |
 | --- | --- |
-| Background | macOS retains the reviewed radial/material composition; Windows uses one opaque theme canvas and opaque primary surfaces, without blur or glass simulation |
+| Background | macOS and Windows use the reviewed final optical colors on an opaque theme canvas, without live blur or glass simulation |
 | Header | 28×28 original vector mark, 20 px bold gradient title and theme button at y=19; no main-window subtitle |
 | Account card | y=60; fixed 336×93 with independent badge and disconnect border colors |
 | Platform list | One continuous panel at y=165; five 52-point rows, weak theme-aware dividers and no scrollbar |
 | Launcher | Original 32×32 tile, independent launch action, blue hover glow and theme-specific border |
 | Switch | Original 44×24 target; 18 px knob, 0.3 s motion/color transition and active glow |
-| Status | Active/Paused plus launcher Opening/Open failed/Restart required in the affected row; active glow and pulse |
+| Status | Active/Paused, launcher Opening/Open failed/Restart required, and bridge-toggle failure in the affected row; active glow and pulse |
 | Quota | Bold used value, normal total, gradient fill and original tiny-value rule |
 | Metadata | Removed from the main window; semantic version, date, developer and optional Core difference are in About |
 | Bottom | No Dither, feather or footer; the platform panel ends at y=425 with 31 points of clear shell below, matching the 32-point side inset optically |
-| Material | macOS uses the under-window visual effect with 86–94% tints and an accessibility solid fallback; Windows deliberately has no material/transparency path |
+| Material | Both targets are fully opaque. Cocoa has no `NSVisualEffectView`; Win32 resolves design alpha into final alpha-255 pixels |
 | Theme icons | Exact sun/moon SVG paths extracted from the HTML, rendered as shared alpha assets |
 | Dock icon | 804×1024 source fitted to 518×660, original optical offset and white rounded backing |
 

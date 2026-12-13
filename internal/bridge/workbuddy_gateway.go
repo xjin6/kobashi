@@ -57,6 +57,24 @@ func responseToolFields(body object) []object {
 	return fields
 }
 
+// WorkBuddy 5.12.3's SessionTitleService explicitly requests effort "none"
+// while retaining the conversation's selected model. For a model declared as
+// reasoning-only, the request cannot be honored literally. Keep this repair at
+// the WorkBuddy boundary and map only that single impossible value to the
+// model's least expensive advertised effort. Other unsupported values remain
+// errors so ordinary user requests and future client mistakes stay visible.
+func workbuddyCompatibleEffort(requested string, available []string) (string, bool) {
+	if requested != "none" || len(available) == 0 || contains(available, "none") {
+		return requested, false
+	}
+	for _, candidate := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
+		if contains(available, candidate) {
+			return candidate, true
+		}
+	}
+	return requested, false
+}
+
 func prepareWorkBuddyRequest(raw []byte, body object, route workbuddyModel) ([]byte, antigravityToolNames, error) {
 	var names antigravityToolNames
 	if value, exists := body["stream"]; exists {
@@ -70,7 +88,12 @@ func prepareWorkBuddyRequest(raw []byte, body object, route workbuddyModel) ([]b
 		changed = true
 	}
 	if effort := str(nested(body, "reasoning", "effort")); effort != "" && !contains(route.Efforts, effort) {
-		return nil, names, errors.New("unsupported reasoning effort for this Copilot model")
+		compatible, repaired := workbuddyCompatibleEffort(effort, route.Efforts)
+		if !repaired {
+			return nil, names, errors.New("unsupported reasoning effort for this Copilot model")
+		}
+		obj(body["reasoning"])["effort"] = compatible
+		changed = true
 	}
 	fields := responseToolFields(body)
 	for _, field := range fields {

@@ -2,10 +2,22 @@ package bridge
 
 import (
 	"crypto/rand"
+	"reflect"
 	"syscall"
 	"testing"
 	"unsafe"
 )
+
+func TestWindowsProxyNativeABILayout(t *testing.T) {
+	// WinHTTP ABI structures use pointer-aligned fields on the supported x64
+	// target. A layout drift would pass compilation but corrupt native output.
+	if unsafe.Sizeof(winHTTPCurrentUserProxy{}) != 32 || unsafe.Sizeof(winHTTPAutoProxyOptions{}) != 32 || unsafe.Sizeof(winHTTPProxyInfo{}) != 24 {
+		t.Fatal("unexpected WinHTTP ABI layout", unsafe.Sizeof(winHTTPCurrentUserProxy{}), unsafe.Sizeof(winHTTPAutoProxyOptions{}), unsafe.Sizeof(winHTTPProxyInfo{}))
+	}
+	if reflect.TypeOf(winHTTPProxyInfo{}).Field(1).Offset != 8 {
+		t.Fatal("WinHTTP proxy pointer lost x64 alignment")
+	}
+}
 
 func TestRegistryDeleteUsesWriteAccess(t *testing.T) {
 	path := `Software\KobashiNativeTest-` + rand.Text()

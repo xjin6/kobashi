@@ -911,7 +911,12 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		a.report(err)
-		respond(w, 400, object{"error": err.Error()})
+		failure := object{"error": err.Error()}
+		var coded interface{ ControlReason() string }
+		if errors.As(err, &coded) && coded.ControlReason() != "" {
+			failure["reason"] = coded.ControlReason()
+		}
+		respond(w, 400, failure)
 		return
 	}
 	a.mu.Lock()
@@ -919,13 +924,88 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	respond(w, 200, result)
 }
+
+type deviceFlowNetworkError struct{ cause error }
+
+func (e *deviceFlowNetworkError) Error() string {
+	return "Couldn't reach GitHub device login. Check your connection or proxy, or use Paste it instead."
+}
+func (e *deviceFlowNetworkError) Unwrap() error         { return e.cause }
+func (e *deviceFlowNetworkError) ControlReason() string { return "github_device_network" }
+
+func transientDeviceError(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var network net.Error
+	if errors.As(err, &network) && (network.Timeout() || network.Temporary()) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	for _, fragment := range []string{"connection reset", "connection aborted", "broken pipe", "forcibly closed"} {
+		if strings.Contains(message, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+func waitDeviceRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (a *App) device(ctx context.Context, path, body string) (object, error) {
 	bounded, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	h := headers("")
 	h.Set("Content-Type", "application/x-www-form-urlencoded")
-	r, err := a.request(bounded, "POST", "https://github.com"+path, []byte(body), h)
+	attempts := 1
+	if path == "/login/device/code" {
+		attempts = 3
+	}
+	var r *http.Response
+	var err error
+	attempted := 0
+	for attempt := 0; attempt < attempts; attempt++ {
+		attempted++
+		r, err = a.request(bounded, "POST", "https://github.com"+path, []byte(body), h)
+		if err == nil {
+			break
+		}
+		if r != nil {
+			if r.Body != nil {
+				r.Body.Close()
+			}
+			return nil, err
+		}
+		if bounded.Err() != nil {
+			if errors.Is(bounded.Err(), context.Canceled) {
+				return nil, bounded.Err()
+			}
+			break
+		}
+		if attempt+1 == attempts || !transientDeviceError(err) {
+			break
+		}
+		if waitErr := waitDeviceRetry(bounded, time.Duration(attempt+1)*150*time.Millisecond); waitErr != nil {
+			if errors.Is(waitErr, context.Canceled) {
+				return nil, waitErr
+			}
+			break
+		}
+	}
 	if err != nil {
+		if path == "/login/device/code" {
+			log.Printf("GitHub device login transport failed after %d attempts: %v", attempted, err)
+			return nil, &deviceFlowNetworkError{cause: err}
+		}
 		return nil, err
 	}
 	b, err := readResponse(r, 1<<20)

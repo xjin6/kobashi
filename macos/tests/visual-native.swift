@@ -19,19 +19,18 @@ final class VisualNative: AppDelegate {
     override func startServer() {fatalError("No bridge in visual checks")}
     override func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        forcedReduceTransparency=true
         guard createWindow() else {exit(1)}
         startupState = .ready
         dither.frozen=true
         window.title="Kobashi Native Visual Test — isolated"
         if testingFonts {fixtures=fontVariants.map{_ in ("dark","device")}}
-        else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","all-paused"] {fixtures.append((theme,view))}}}
+        else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused"] {fixtures.append((theme,view))}}}
         nextFixture()
     }
     func nextFixture() {
         guard index<fixtures.count else {NSApp.terminate(nil);return}
         let (theme,view)=fixtures[index]
-        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","all-paused"].contains(view) ? "connected":view=="token-error" ? "token":view
+        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","connected-toggle-error","all-paused"].contains(view) ? "connected":view=="token-error" ? "token":view
         status=["connected":true,"username":"example","version":"2.4.3","releaseDate":"2026-11-28","appearance":theme,
                 "claudeEnabled":view != "all-paused","codexEnabled":view != "all-paused","grokEnabled":false,"antigravityEnabled":false,"workbuddyEnabled":view=="workbuddy-hover","desktopLaunchSupported":true,
                 "claudeDesktopLaunchSupported":true,"grokDesktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true,"workbuddyDesktopLaunchSupported":true]
@@ -40,7 +39,9 @@ final class VisualNative: AppDelegate {
         (controls["token"] as? NSTextField)?.stringValue=view=="token-error" ? "example":""
         if view=="token-error" {tokenInvalid=true;notice="That token isn't valid. Check you copied the whole thing."}
         providerLaunchStatus.removeAll()
+        providerToggleError.removeAll()
         if view=="connected-launch-error" {providerLaunchStatus["claude"] = .failed}
+        if view=="connected-toggle-error" {providerToggleError["workbuddy"] = "Unsupported app"}
         setLabel("code","ABCD-1234")
         if testingFonts {(controls["code"] as? NativeLabel)?.font=fontVariants[index].1}
         verificationURL="https://github.com/login/device"
@@ -62,7 +63,7 @@ final class VisualNative: AppDelegate {
             let filename=self.testingFonts ? "native-device-dark-"+self.fontVariants[self.index].0:"native-\(view)-\(theme)"
             try! png.write(to:self.output.appendingPathComponent(filename+".png"))
             let elements=self.controls.map{key,value -> [String:Any] in ["key":key,"x":value.frame.minX,"y":value.frame.minY,"width":value.frame.width,"height":value.frame.height,"hidden":value.isHidden]}
-            let json=try! JSONSerialization.data(withJSONObject:["theme":theme,"view":view,"phase":self.fixedPhase,"elements":elements,"materialActive":self.materialIsActive,"providerPanel":["x":32,"y":165,"width":336,"height":260],"ditherVisible":false],options:[.prettyPrinted,.sortedKeys])
+            let json=try! JSONSerialization.data(withJSONObject:["theme":theme,"view":view,"phase":self.fixedPhase,"elements":elements,"opaqueBackground":true,"providerPanel":["x":32,"y":165,"width":336,"height":260],"ditherVisible":false],options:[.prettyPrinted,.sortedKeys])
             try! json.write(to:self.output.appendingPathComponent(filename+".json"))
             print(filename);self.index+=1;self.nextFixture()
         }
