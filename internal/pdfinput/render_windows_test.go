@@ -56,7 +56,8 @@ func TestWindowsPDFRendererUsesDesktopWinRT(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || strings.TrimSpace(string(output)) != "2" {
+			count, countErr := renderedPageCount(string(output))
+			if err != nil || countErr != nil || count != 2 {
 				t.Fatalf("renderer: %v, output: %q", err, output)
 			}
 			for i, file := range []string{"page-01", "page-02"} {

@@ -28,3 +28,16 @@ func TestPDFCancellationRemovesScratch(t *testing.T) {
 		t.Fatal("cancelled PDF left transient files", err, entries)
 	}
 }
+
+func TestRenderedPageCountIgnoresWindowsProgressEnvelope(t *testing.T) {
+	for _, output := range []string{"2\n", "#< CLIXML\r\n2\r\n<Objs>progress</Objs>\r\n"} {
+		if count, err := renderedPageCount(output); err != nil || count != 2 {
+			t.Fatalf("page count %q: %d, %v", output, count, err)
+		}
+	}
+	for _, output := range []string{"", "0\n", "2\n3\n", "13\n"} {
+		if _, err := renderedPageCount(output); err == nil {
+			t.Fatalf("invalid page count was accepted: %q", output)
+		}
+	}
+}

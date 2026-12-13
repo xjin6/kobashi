@@ -598,13 +598,11 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   3.1.3 源码现已按上述平台合同校正。共享 bridge 不再与 `pdfinput` 专项测试并发启动多个
   首次 PowerShell host，安装链仍逐项拒绝 root、record、versions、version、launcher 和
   runtime 自身的 reparse point。
-- **校正后本地成品。** 两份构建清单的 193 个输入文件与提交 `b06edab` 一致。
-  Apple Silicon `Kobashi-macOS.zip` 为 **4,058,222 bytes**，展开 app 为
-  **9,606,714 bytes**，SHA-256
-  `3f2e16fe9e6ba8e1dabc858a78f1c51ac7441e8f5e738715a23cd9c2d859108d`。Windows x64
-  `Kobashi.exe` 为 **9,946,624 bytes**，SHA-256
-  `69098bd2af913df04c045e2f4cb44657ea9b71366ce18125e1f07c69b0f62bab`。两项 provenance
-  仍为 `released=false`。tag run 与线上三资产在修正后的 workflow 完成后补记。
+- **Windows runner 复核。** 第二次 main workflow 进一步确认 bridge 的内存页图替身必须
+  保留 `%PDF` 基础校验，PowerShell 页数读取需忽略可能残留的 CLIXML progress envelope，
+  Windows 普通路径也不能用 `EvalSymlinks` 后的字符串拼写做相等判断。上述路径已分别补上
+  生产同形校验、独立整数页数解析和 `Lstat` reparse 语义。最终本地双包、tag run 与线上
+  三资产在本次修正后重新生成并补记。
 - **TokenX 对齐。** 以 3.1.3 当前能力基线和下列 beta 历史中的触发证据为准。版本自动化
   也应拒绝 prerelease suffix，不能继续从候选号生成安装包或 tag。
 

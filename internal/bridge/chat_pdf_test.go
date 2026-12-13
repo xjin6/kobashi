@@ -46,9 +46,12 @@ func TestMain(m *testing.M) {
 			}
 			fixtures[mime] = pages
 		}
-		renderChatPDF = func(ctx context.Context, _ []byte, limits pdfinput.Limits) ([]pdfinput.Page, error) {
+		renderChatPDF = func(ctx context.Context, data []byte, limits pdfinput.Limits) ([]pdfinput.Page, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			if len(data) > pdfinput.MaxFileBytes || !bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-")) {
+				return nil, errors.New("invalid or oversized inline PDF")
 			}
 			pages := fixtures[limits.MIME]
 			if len(pages) == 0 || limits.MaxPages < len(pages) {

@@ -36,6 +36,24 @@ type Page struct {
 	MIME string
 }
 
+func renderedPageCount(output string) (int, error) {
+	count := 0
+	for _, line := range strings.Split(output, "\n") {
+		value, err := strconv.Atoi(strings.TrimSpace(line))
+		if err != nil {
+			continue
+		}
+		if value < 1 || value > MaxPages || count != 0 {
+			return 0, errors.New("PDF renderer returned an invalid page count")
+		}
+		count = value
+	}
+	if count == 0 {
+		return 0, errors.New("PDF renderer returned an invalid page count")
+	}
+	return count, nil
+}
+
 var workers = make(chan struct{}, 2)
 
 // Renderer uses the installed system decoder. A test may supply the path to a
@@ -95,8 +113,8 @@ func (renderer Renderer) Render(parent context.Context, data []byte, limits Limi
 		}
 		return nil, errors.New("the local PDF renderer could not render this document")
 	}
-	count, err := strconv.Atoi(strings.TrimSpace(result.String()))
-	if err != nil || count < 1 || count > limits.MaxPages {
+	count, err := renderedPageCount(result.String())
+	if err != nil || count > limits.MaxPages {
 		return nil, errors.New("PDF renderer returned an invalid page count")
 	}
 	pages := make([]Page, 0, count)

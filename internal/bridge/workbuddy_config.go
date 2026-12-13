@@ -108,6 +108,12 @@ func workbuddyPlainInstallPath(path string, directory bool) bool {
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() != directory || (!directory && !info.Mode().IsRegular()) {
 		return false
 	}
+	if runtime.GOOS == "windows" {
+		// Lstat reports Windows name-surrogate reparse points as symlinks. Do
+		// not compare EvalSymlinks text here: Windows may canonicalize an
+		// ordinary 8.3/case-preserving runner path into a different spelling.
+		return true
+	}
 	resolvedParent, parentErr := filepath.EvalSymlinks(filepath.Dir(path))
 	resolved, resolveErr := filepath.EvalSymlinks(path)
 	expected := filepath.Join(resolvedParent, filepath.Base(path))
