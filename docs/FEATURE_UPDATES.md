@@ -590,8 +590,15 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   交叉编译/vet 已通过。Apple Silicon 与 Windows 本地正式包、tag workflow 和线上资产仍按
   发布流程重新生成。Windows PAC、注册表发现和 Win32 交互的本机验收边界继续单列，
   不以交叉编译代替。
-- **发布状态。** 当前为正式发布源，正式 tag、GitHub Actions run 与线上三资产数据在验证
-  发布完成后补记。
+- **本地正式成品与发布状态。** 两份构建清单的 193 个输入文件与提交 `aa41738` 一致。
+  Apple Silicon `Kobashi-macOS.zip` 为 **4,058,207 bytes**，展开 app 为
+  **9,606,714 bytes**，SHA-256
+  `895269f2e907657ee8834d6cf9b87e4173c974e93720be0d67b11bf14a40792d`。解包后通过 arm64、
+  0755、完整签名、core 自测、About 字符串和 PDF helper 双格式渲染。Windows x64
+  `Kobashi.exe` 为 **9,947,136 bytes**，SHA-256
+  `5d46954667b73c05962f85e73003571ccd89e92729444e24099c2bfc9d25737c`，通过 GUI PE、版本、
+  manifest 和资源检查。两项 provenance 当前 `released=false`。正式 tag、GitHub Actions
+  run 与线上三资产数据在验证发布完成后补记。
 - **TokenX 对齐。** 以 3.1.3 当前能力基线和下列 beta 历史中的触发证据为准。版本自动化
   也应拒绝 prerelease suffix，不能继续从候选号生成安装包或 tag。
 
