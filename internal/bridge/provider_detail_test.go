@@ -12,6 +12,7 @@ func TestProviderFailureDetailsAreFixedAndSafe(t *testing.T) {
 		message, expected string
 	}{
 		{`rename C:\Users\private\codex-model-catalog.json: Access is denied.`, "catalog_write"},
+		{`Codex provider kobashi already belongs to another configuration`, "external_change"},
 		{"The process cannot access the file because it is being used by another process.", "file_access"},
 		{"candidate TOML: key model_provider is already defined", "invalid_config"},
 		{"Codex config.toml changed during preparation and has been preserved", "external_change"},

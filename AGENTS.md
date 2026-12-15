@@ -296,8 +296,8 @@ alone is not ownership evidence.
 go test -race ./...
 go vet ./...
 go run ./cmd/build -test-mac       # isolated Cocoa tests, on macOS
-go run ./cmd/build -target darwin  # Apple Silicon ZIP, on macOS
-go run ./cmd/build -target windows # Go + native PE resources → dist/Kobashi.exe
+go run ./cmd/build -target darwin  # Apple Silicon → dist/Kobashi_Mac.zip
+go run ./cmd/build -target windows # x64 GUI PE inside dist/Kobashi_Windows.zip
 go run ./cmd/build -target darwin -arch arm64 # explicit Apple Silicon target
 ```
 
@@ -312,19 +312,31 @@ through linker flags, and removes the workspace on success or failure. It compar
 source hashes before publication and rejects a build if source changed meanwhile.
 Do not bypass staging.
 
-Only finished `Kobashi-macOS.zip`, `Kobashi.exe`
-and `SHA256SUMS.txt` go in `dist`; provenance goes in ignored `output`. Keep compiler
-output, `.app` bundles and intermediate binaries outside the synced checkout.
+Only finished `Kobashi_Mac.zip` and `Kobashi_Windows.zip` go in `dist`;
+provenance goes in ignored `output`. `Kobashi_Windows.zip` contains exactly one
+top-level `Kobashi.exe`. Keep compiler output, `.app` bundles, unpacked Windows
+binaries and other intermediate files outside the synced checkout.
 `KOBASHI_BUILD_TMPDIR` may select another local scratch directory outside OneDrive
 and the checkout.
-Every packaging run replaces the three canonical files already in `dist`; do not
-retain versioned installers, `.old` files or prior-package backups there. Atomic
-publication may use temporary backups in staging, but remove them after success.
+The paired packaging run replaces both canonical files already in `dist`; a
+single-target run replaces its matching ZIP and preserves the other target. Do
+not retain versioned installers, checksum manifests, `.old` files or prior-package
+backups there. Atomic publication may use temporary backups in staging, but
+remove them after success.
+
+A GitHub Release uploads exactly these two ZIP assets. Do not upload a separate
+checksum manifest. GitHub's displayed SHA-256 asset digests are the public
+download checksums. Every tag-backed GitHub Release also shows automatic
+`Source code (zip)` and `Source code (tar.gz)` links. Those links are generated
+by GitHub and cannot be removed or renamed, so they are not counted as Kobashi
+installer assets.
 
 macOS uses `ditto`, followed by extraction, verification of every executable's
 mode (755), Apple Silicon architecture, full bundle signature and a no-side-effect
-runtime `--self-test`. Windows builds
-validate x64 GUI PE and resources; Windows-host builds also execute `--self-test`.
+runtime `--self-test`. Windows builds validate the unpacked x64 GUI PE and
+resources before creating `Kobashi_Windows.zip`; Windows-host builds also execute
+the unpacked `Kobashi.exe --self-test`. Packaging then verifies the ZIP contains
+exactly that one top-level executable and that extraction preserves its bytes.
 Only host-matching architectures are executed.
 
 Keep inline PDF bytes on the native Messages and Responses document paths.

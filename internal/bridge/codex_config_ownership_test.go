@@ -2,7 +2,9 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -187,5 +189,109 @@ func TestCodexConfigUpgradeWithExistingBackup(t *testing.T) {
 	}
 	if got := codexConfigText(t, path); !strings.Contains(got, "model_provider = 'openai'") || !strings.Contains(got, "[plugins.mine]") || strings.Contains(got, "kobashi") {
 		t.Fatal(got)
+	}
+}
+
+func TestCodexConfigUpgradeRetainsExtendedLegacyProvider(t *testing.T) {
+	a, path := codexConfigFixture(t, "")
+	catalog := a.path("codex-model-catalog.json")
+	backup := "model_provider = 'openai'\r\n\r\n[plugins.mine]\r\nwindows_path = 'C:\\Users\\Test User\\plugin.exe'\r\n"
+	source := "model_provider = 'kobashi'\r\n" +
+		markedDefault("model_catalog_json", string(jsonBytes(catalog))) + "\r\n\r\n" +
+		"[model_providers.kobashi]\r\n" +
+		"name = 'Kobashi'\r\n" +
+		fmt.Sprintf("base_url = 'http://127.0.0.1:%d/v1'\r\n", a.options.Ports.Codex) +
+		"requires_openai_auth = true\r\n" +
+		"wire_api = 'responses'\r\n" +
+		"client_added = 'C:\\Program Files\\Codex\\provider.json'\r\n\r\n" +
+		"[mcp_servers.kobashi_image]\r\n" +
+		"command = 'C:\\Program Files\\Kobashi\\Kobashi.exe'\r\n" +
+		"args = ['--image-mcp']\r\n" +
+		"startup_timeout_sec = 15\r\n" +
+		"tool_timeout_sec = 660\r\n\r\n" +
+		"[plugins.mine]\r\nwindows_path = 'C:\\Users\\Test User\\plugin.exe'\r\n"
+	if err := writeAtomic(path, []byte(source)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomic(path+".bak", []byte(backup)); err != nil {
+		t.Fatal(err)
+	}
+
+	for cycle := 0; cycle < 2; cycle++ {
+		if err := a.injectCodex(); err != nil {
+			t.Fatalf("cycle %d inject: %v", cycle, err)
+		}
+		live := codexConfigText(t, path)
+		if strings.Count(live, "[model_providers.kobashi]") != 1 ||
+			!strings.Contains(live, "client_added = 'C:\\Program Files\\Codex\\provider.json'") ||
+			!strings.Contains(live, "model_provider = \"kobashi\"") ||
+			strings.Contains(strings.ReplaceAll(live, "\r\n", ""), "\n") {
+			t.Fatalf("cycle %d candidate did not preserve the extended CRLF table: %q", cycle, live)
+		}
+		var journal codexConfigJournal
+		if err := json.Unmarshal([]byte(codexConfigText(t, a.codexJournalPath())), &journal); err != nil || !journal.PreserveProvider || strings.Contains(journal.Applied, "client_added") {
+			t.Fatalf("cycle %d journal=%+v err=%v", cycle, journal, err)
+		}
+		if err := a.restoreCodex(); err != nil {
+			t.Fatalf("cycle %d restore: %v", cycle, err)
+		}
+		restored := codexConfigText(t, path)
+		if !strings.Contains(restored, "model_provider = 'openai'") ||
+			strings.Count(restored, "[model_providers.kobashi]") != 1 ||
+			!strings.Contains(restored, "client_added = 'C:\\Program Files\\Codex\\provider.json'") ||
+			!strings.Contains(restored, "[plugins.mine]") || strings.Contains(restored, "kobashi_image") || strings.Contains(restored, "model_catalog_json") {
+			t.Fatalf("cycle %d restored: %q", cycle, restored)
+		}
+	}
+}
+
+func TestCodexConfigExtendedLegacyProviderWithoutBackup(t *testing.T) {
+	a, path := codexConfigFixture(t, "")
+	source := fmt.Sprintf("model_provider = 'kobashi'\n[model_providers.kobashi]\nname = 'Kobashi'\nbase_url = 'http://127.0.0.1:%d/v1'\nrequires_openai_auth = true\nwire_api = 'responses'\nclient_added = true\n", a.options.Ports.Codex)
+	if err := writeAtomic(path, []byte(source)); err != nil {
+		t.Fatal(err)
+	}
+	for cycle := 0; cycle < 2; cycle++ {
+		if err := a.injectCodex(); err != nil {
+			t.Fatalf("cycle %d inject: %v", cycle, err)
+		}
+		if err := a.restoreCodex(); err != nil {
+			t.Fatalf("cycle %d restore: %v", cycle, err)
+		}
+		restored := codexConfigText(t, path)
+		parsed, err := parseCodexTOML(restored)
+		if err != nil || parsed.root[codexSelection] != "kobashi" || strings.Count(restored, "[model_providers.kobashi]") != 1 || !strings.Contains(restored, "client_added = true") {
+			t.Fatalf("cycle %d restored: %q", cycle, restored)
+		}
+	}
+}
+
+func TestCodexConfigExtendedProviderRequiresExactActiveRoute(t *testing.T) {
+	valid := func(selection, name, url, auth, wire string) string {
+		return fmt.Sprintf("model_provider = %q\n[model_providers.kobashi]\nname = %q\nbase_url = %q\n%s\nwire_api = %q\nclient_added = true\n", selection, name, url, auth, wire)
+	}
+	url := "http://127.0.0.1:18921/v1"
+	for name, source := range map[string]string{
+		"inactive":       valid("openai", "Kobashi", url, "requires_openai_auth = true", "responses"),
+		"name":           valid("kobashi", "Other", url, "requires_openai_auth = true", "responses"),
+		"url":            valid("kobashi", "Kobashi", "http://127.0.0.1:18999/v1", "requires_openai_auth = true", "responses"),
+		"wire":           valid("kobashi", "Kobashi", url, "requires_openai_auth = true", "chat"),
+		"legacy auth":    valid("kobashi", "Kobashi", url, `env_key = "OPENAI_API_KEY"`, "responses"),
+		"ambiguous auth": valid("kobashi", "Kobashi", url, "requires_openai_auth = true\nenv_key = \"OPENAI_API_KEY\"", "responses"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, path := codexConfigFixture(t, source)
+			if err := a.injectCodex(); err == nil {
+				t.Fatal("accepted foreign provider")
+			}
+			if got := codexConfigText(t, path); got != source {
+				t.Fatalf("mutated foreign provider: %q", got)
+			}
+		})
+	}
+
+	legacy := valid("kobashi", "Kobashi", url, `env_key = "OPENAI_API_KEY"`, "responses")
+	if candidate, record, err := prepareCodexTOML(legacy, "", 18921, "", false, "", nil); err != nil || !record.PreserveProvider || strings.Count(candidate, "[model_providers.kobashi]") != 1 {
+		t.Fatalf("matching legacy auth was not reusable: preserve=%t err=%v candidate=%q", record.PreserveProvider, err, candidate)
 	}
 }

@@ -1,12 +1,8 @@
 package main
 
 import (
-	"encoding/hex"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
-	"strings"
 	"testing"
 )
 
@@ -15,9 +11,11 @@ func TestAppleSiliconPackageRetiresHistoricalMacArchivesAtomically(t *testing.T)
 	dist, records := filepath.Join(root, "custom-output"), filepath.Join(root, "records")
 	previous := map[string]string{
 		"Kobashi.zip":                    "old universal",
+		"Kobashi-macOS.zip":              "old mac naming",
 		"Kobashi-macOS-arm64.zip":        "old arm",
 		"Kobashi.exe":                    "windows",
 		"SHA256SUMS.txt":                 "old checksums",
+		windowsZIP:                       "current windows",
 		"Kobashi.app/Contents/user.txt":  "leave this alone",
 		"Kobashi-macOS-x64.zip/user.txt": "unrelated directory",
 	}
@@ -40,14 +38,14 @@ func TestAppleSiliconPackageRetiresHistoricalMacArchivesAtomically(t *testing.T)
 	if err := publishReleases(dist, packages, records, provenance); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"Kobashi.zip", "Kobashi-macOS-arm64.zip"} {
+	for _, name := range []string{"Kobashi.zip", "Kobashi-macOS.zip", "Kobashi-macOS-arm64.zip", "SHA256SUMS.txt"} {
 		if _, err := os.Lstat(filepath.Join(dist, name)); !os.IsNotExist(err) {
 			t.Fatal("historical Mac archive remains", name, err)
 		}
 	}
 	for name, want := range map[string]string{
 		macZIP:                           "new mac",
-		"Kobashi.exe":                    "windows",
+		windowsZIP:                       "current windows",
 		"Kobashi.app/Contents/user.txt":  "leave this alone",
 		"Kobashi-macOS-x64.zip/user.txt": "unrelated directory",
 	} {
@@ -60,55 +58,47 @@ func TestAppleSiliconPackageRetiresHistoricalMacArchivesAtomically(t *testing.T)
 	if err != nil || string(data) != "new provenance" {
 		t.Fatal("provenance not replaced", err)
 	}
-	checkReleaseSums(t, dist, []string{macZIP, "Kobashi.exe"})
+	checkReleaseFiles(t, dist, []string{macZIP, windowsZIP})
 }
 
 func TestSingleTargetPublishPreservesOtherInstaller(t *testing.T) {
 	dist, built := t.TempDir(), t.TempDir()
-	fixture(t, dist, map[string]string{macZIP: "old mac", "Kobashi.exe": "old windows"})
-	fixture(t, built, map[string]string{macZIP: "new mac", "Kobashi.exe": "new windows"})
+	fixture(t, dist, map[string]string{macZIP: "old mac", windowsZIP: "old windows"})
+	fixture(t, built, map[string]string{macZIP: "new mac", windowsZIP: "new windows"})
 	if err := publishReleases(dist, map[string]string{macZIP: filepath.Join(built, macZIP)}, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(dist, "Kobashi.exe")); string(data) != "old windows" {
+	if data, _ := os.ReadFile(filepath.Join(dist, windowsZIP)); string(data) != "old windows" {
 		t.Fatal("Mac build replaced Windows")
 	}
-	if err := publishReleases(dist, map[string]string{"Kobashi.exe": filepath.Join(built, "Kobashi.exe")}, "", nil); err != nil {
+	if err := publishReleases(dist, map[string]string{windowsZIP: filepath.Join(built, windowsZIP)}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dist, macZIP)); string(data) != "new mac" {
 		t.Fatal("Windows build replaced Mac")
 	}
-	checkReleaseSums(t, dist, []string{macZIP, "Kobashi.exe"})
+	checkReleaseFiles(t, dist, []string{macZIP, windowsZIP})
 	if err := publishReleases(dist, map[string]string{"Kobashi-macOS-x64.zip": filepath.Join(built, macZIP)}, "", nil); err == nil {
 		t.Fatal("retired Intel filename accepted")
 	}
 }
 
-func checkReleaseSums(t *testing.T, dist string, expected []string) {
+func checkReleaseFiles(t *testing.T, dist string, expected []string) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dist, "SHA256SUMS.txt"))
+	entries, err := os.ReadDir(dist)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fields := strings.Fields(string(data))
-	if len(fields) != len(expected)*2 {
-		t.Fatalf("unexpected checksums: %q", data)
+	want := map[string]bool{}
+	for _, name := range expected {
+		want[name] = true
 	}
-	names := []string{}
-	for i := 0; i < len(fields); i += 2 {
-		if bytes, err := hex.DecodeString(fields[i]); err != nil || len(bytes) != 32 {
-			t.Fatalf("bad digest %q", fields[i])
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && want[entry.Name()] {
+			delete(want, entry.Name())
 		}
-		sum, err := checksum(filepath.Join(dist, fields[i+1]))
-		if err != nil || sum != fields[i] {
-			t.Fatal("incorrect checksum", fields[i+1], err)
-		}
-		names = append(names, fields[i+1])
 	}
-	slices.Sort(names)
-	slices.Sort(expected)
-	if !reflect.DeepEqual(names, expected) {
-		t.Fatal(names, expected)
+	if len(want) != 0 {
+		t.Fatal("missing canonical release files", want)
 	}
 }

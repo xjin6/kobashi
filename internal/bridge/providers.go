@@ -79,7 +79,7 @@ func safeProviderDetail(err error) string {
 		strings.Contains(message, "already defined"), strings.Contains(message, "ambiguous"):
 		return "invalid_config"
 	case strings.Contains(message, "changed during"), strings.Contains(message, "changed outside"),
-		strings.Contains(message, "conflict"), strings.Contains(message, "journal does not match"),
+		strings.Contains(message, "conflict"), strings.Contains(message, "already belongs"), strings.Contains(message, "journal does not match"),
 		strings.Contains(message, "ownership journal"):
 		return "external_change"
 	case strings.Contains(message, "session.json"):

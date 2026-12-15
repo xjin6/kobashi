@@ -12,15 +12,18 @@ import (
 // Only the previous model_provider assignment can be replaced. The catalog,
 // provider and image tool are added only in unoccupied slots. Applied contains
 // exclusively our own TOML expressions, never the rest of the user's document.
+// PreserveProvider records a compatible legacy table with extra client-owned
+// fields: it can be selected but must never be copied into the journal or removed.
 type codexConfigJournal struct {
-	Version     int    `json:"version"`
-	Path        string `json:"path"`
-	Previous    string `json:"previousSelection,omitempty"`
-	Applied     string `json:"applied"`
-	Padding     string `json:"padding,omitempty"`
-	AppliedHash string `json:"appliedHash"`
-	BeforeHash  string `json:"beforeHash"`
-	LegacyAuth  bool   `json:"legacyAuth,omitempty"`
+	Version          int    `json:"version"`
+	Path             string `json:"path"`
+	Previous         string `json:"previousSelection,omitempty"`
+	Applied          string `json:"applied"`
+	Padding          string `json:"padding,omitempty"`
+	AppliedHash      string `json:"appliedHash"`
+	BeforeHash       string `json:"beforeHash"`
+	LegacyAuth       bool   `json:"legacyAuth,omitempty"`
+	PreserveProvider bool   `json:"preserveProvider,omitempty"`
 }
 
 func (a *App) codexJournalPath() string { return a.path("codex-config-state.json") }
@@ -80,7 +83,9 @@ func (a *App) applyCodexConfig(nativeAuth bool) error {
 		return err
 	}
 	var backup []byte
-	if managedConfigAt(string(source), a.options.Ports.Codex) {
+	current, parseErr := parseCodexTOML(string(source))
+	potentialExtended := parseErr == nil && current.reusableExtendedProvider(a.options.Ports.Codex, &nativeAuth)
+	if managedConfigAt(string(source), a.options.Ports.Codex) || potentialExtended {
 		backup, err = readOptional(path + ".bak")
 		if err != nil {
 			return err

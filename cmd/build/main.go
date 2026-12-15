@@ -290,7 +290,11 @@ func build(target, destination, architecture string) error {
 	for _, plan := range plans {
 		fmt.Println("Built:", filepath.Join(destination, plan.Filename))
 		if size := sizes[plan.Filename]; size > 0 {
-			fmt.Printf("Unpacked Kobashi.app: %d bytes (%s)\n", size, plan.Architecture)
+			payload := "Kobashi.app"
+			if plan.Target == "windows" {
+				payload = windowsExecutable
+			}
+			fmt.Printf("Unpacked %s: %d bytes (%s)\n", payload, size, plan.Architecture)
 		}
 	}
 	return nil
@@ -310,19 +314,31 @@ func buildPackage(workspace, output string, env []string, version, buildDate str
 		}
 		winEnv := envWith(env, "GOOS", "windows")
 		winEnv = envWith(winEnv, "GOARCH", "amd64")
-		if err = run(workspace, winEnv, "go", "build", "-trimpath", "-ldflags", nativeLinkerFlags(version, buildDate, true), "-o", filepath.Join(output, name), "./cmd/kobashi"); err != nil {
+		binary := filepath.Join(output, windowsExecutable)
+		if err = run(workspace, winEnv, "go", "build", "-trimpath", "-ldflags", nativeLinkerFlags(version, buildDate, true), "-o", binary, "./cmd/kobashi"); err != nil {
 			return 0, err
 		}
-		if err = verifyWindows(filepath.Join(output, name), version); err != nil {
+		if err = verifyWindows(binary, version); err != nil {
 			return 0, err
 		}
 		if runtime.GOOS == "windows" {
-			if err = verifyRuntime(workspace, env, filepath.Join(output, name), version); err != nil {
+			if err = verifyRuntime(workspace, env, binary, version); err != nil {
 				return 0, err
 			}
 			if err = verifyPDFPages(workspace, pdfinput.Renderer{}); err != nil {
 				return 0, err
 			}
+		}
+		info, statErr := os.Stat(binary)
+		if statErr != nil {
+			return 0, statErr
+		}
+		installedBytes = info.Size()
+		if err = createWindowsArchive(binary, filepath.Join(output, name)); err != nil {
+			return 0, err
+		}
+		if err = verifyWindowsArchive(filepath.Join(output, name), binary, version); err != nil {
+			return 0, err
 		}
 	} else {
 		if err = buildMac(workspace, output, env, version, buildDate, plan.Architectures); err != nil {

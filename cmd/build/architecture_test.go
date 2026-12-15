@@ -23,7 +23,7 @@ func TestReleaseArchitecturePlansSupportAppleSiliconAndWindows(t *testing.T) {
 	for _, tc := range []struct {
 		target, arch, name string
 		arches             []string
-	}{{"darwin", "", macZIP, []string{"arm64"}}, {"darwin", "arm64", macZIP, []string{"arm64"}}, {"windows", "", "Kobashi.exe", []string{"amd64"}}, {"windows", "amd64", "Kobashi.exe", []string{"amd64"}}} {
+	}{{"darwin", "", macZIP, []string{"arm64"}}, {"darwin", "arm64", macZIP, []string{"arm64"}}, {"windows", "", windowsZIP, []string{"amd64"}}, {"windows", "amd64", windowsZIP, []string{"amd64"}}} {
 		p, err := planRelease(tc.target, tc.arch)
 		if err != nil || p.Filename != tc.name || !reflect.DeepEqual(p.Architectures, tc.arches) {
 			t.Fatal(tc, p, err)
@@ -58,7 +58,7 @@ func TestReleaseArchitecturePlansSupportAppleSiliconAndWindows(t *testing.T) {
 
 func TestPairedNativeBuildPlan(t *testing.T) {
 	p, err := releasePlans("all", "")
-	if err != nil || len(p) != 2 || p[0].Filename != macZIP || p[1].Filename != "Kobashi.exe" || p[0].Architecture != "arm64" || p[1].Architecture != "amd64" {
+	if err != nil || len(p) != 2 || p[0].Filename != macZIP || p[1].Filename != windowsZIP || p[0].Architecture != "arm64" || p[1].Architecture != "amd64" {
 		t.Fatal(p, err)
 	}
 	if _, err = releasePlans("all", "arm64"); err == nil {
@@ -75,26 +75,15 @@ func TestSingleMacPublishKeepsWindowsAndRefreshesDigests(t *testing.T) {
 	if err := publishReleases(dist, map[string]string{macZIP: filepath.Join(scratch, macZIP)}, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"Kobashi.exe"} {
+	for _, name := range []string{windowsZIP} {
 		data, _ := os.ReadFile(filepath.Join(dist, name))
 		if string(data) != "old "+name {
 			t.Fatal("overwrote other release", name)
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(dist, "SHA256SUMS.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 2 {
-		t.Fatal(string(data))
-	}
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		sum, err := checksum(filepath.Join(dist, fields[1]))
-		if err != nil || sum != fields[0] {
-			t.Fatal(line, err)
-		}
+	entries, err := os.ReadDir(dist)
+	if err != nil || len(entries) != 2 {
+		t.Fatal("dist must contain only the two platform ZIPs", entries, err)
 	}
 }
 

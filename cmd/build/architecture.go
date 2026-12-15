@@ -16,7 +16,9 @@ type releasePlan struct {
 }
 
 const (
-	macZIP = "Kobashi-macOS.zip"
+	macZIP            = "Kobashi_Mac.zip"
+	windowsZIP        = "Kobashi_Windows.zip"
+	windowsExecutable = "Kobashi.exe"
 )
 
 func releasePlans(target, architecture string) ([]releasePlan, error) {
@@ -48,7 +50,7 @@ func planRelease(target, architecture string) (releasePlan, error) {
 		if architecture != "" && architecture != "amd64" {
 			return p, errors.New("Windows currently supports -arch amd64 only")
 		}
-		p.Architecture, p.Architectures, p.Filename = "amd64", []string{"amd64"}, "Kobashi.exe"
+		p.Architecture, p.Architectures, p.Filename = "amd64", []string{"amd64"}, windowsZIP
 	case "darwin":
 		if architecture != "" && architecture != "arm64" {
 			return p, errors.New("macOS supports Apple Silicon arm64 only")
@@ -84,7 +86,7 @@ func macArchitectures(architectures []string) ([]macArchitecture, error) {
 	return result, nil
 }
 
-var releaseFiles = []string{"Kobashi.exe", macZIP}
+var releaseFiles = []string{macZIP, windowsZIP}
 
 func buildDateStamp(created time.Time) string {
 	return created.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02")

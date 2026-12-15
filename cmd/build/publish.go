@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// A batch is prepared in full before any installer, manifest, or build record
+// A batch is prepared in full before any installer or build record
 // is replaced. Stage each file on its destination volume for atomic renames.
 type releaseFileChange struct {
 	target, staged, backup string
@@ -84,28 +84,12 @@ func publishReleases(destination string, packages map[string]string, recordDir s
 		changes = append(changes, releaseFileChange{target: filepath.Join(dir, name), staged: staged, backup: staged + ".old"})
 		return copied, nil
 	}
-	var sums strings.Builder
 	for _, name := range releaseFiles {
-		var sum string
-		if file, ok := packages[name]; ok {
-			sum, err = stageCopy(destination, output, name, file)
-		} else {
-			info, e := os.Lstat(filepath.Join(destination, name))
-			if errors.Is(e, os.ErrNotExist) {
-				continue
+		if file := packages[name]; file != "" {
+			if _, err = stageCopy(destination, output, name, file); err != nil {
+				return err
 			}
-			if e != nil {
-				return e
-			}
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("expected a regular installer: %s", name)
-			}
-			sum, err = checksum(filepath.Join(destination, name))
 		}
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(&sums, "%s  %s\n", sum, name)
 	}
 	if len(records) != 0 {
 		stage, err := stageDir(recordDir)
@@ -125,22 +109,22 @@ func publishReleases(destination string, packages map[string]string, recordDir s
 	}
 	// The Apple Silicon package supersedes all historical Mac naming schemes.
 	// Ignore directories and symlinks at those names, as well as extracted apps.
+	retired := []string{"SHA256SUMS.txt"}
 	if packages[macZIP] != "" {
-		for _, name := range []string{"Kobashi.zip", "Kobashi-macOS-arm64.zip", "Kobashi-macOS-x64.zip"} {
-			path := filepath.Join(destination, name)
-			info, err := os.Lstat(path)
-			if err == nil && info.Mode().IsRegular() {
-				changes = append(changes, releaseFileChange{target: path, backup: filepath.Join(output, name+".old")})
-			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
+		retired = append(retired, "Kobashi.zip", "Kobashi-macOS.zip", "Kobashi-macOS-arm64.zip", "Kobashi-macOS-x64.zip")
+	}
+	if packages[windowsZIP] != "" {
+		retired = append(retired, windowsExecutable)
+	}
+	for _, name := range retired {
+		path := filepath.Join(destination, name)
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode().IsRegular() {
+			changes = append(changes, releaseFileChange{target: path, backup: filepath.Join(output, name+".old")})
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
-	sumFile := filepath.Join(output, "SHA256SUMS.txt")
-	if err = os.WriteFile(sumFile, []byte(sums.String()), 0600); err != nil {
-		return err
-	}
-	changes = append(changes, releaseFileChange{target: filepath.Join(destination, "SHA256SUMS.txt"), staged: sumFile, backup: sumFile + ".old"})
 	// Keep byte-for-byte backups of each existing target in the same directory
 	// as its staged replacement. Preflight all of them before committing.
 	for i := range changes {

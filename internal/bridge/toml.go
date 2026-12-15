@@ -389,6 +389,48 @@ func (d *codexTOML) ownedProvider(section string, port int) bool {
 	}
 	return url == "http://127.0.0.1:18921/v1" || url == fmt.Sprintf("http://127.0.0.1:%d/v1", port)
 }
+
+// Some pre-journal releases left client-added provider fields in place. They
+// are not ours to delete, but the table can still be reused when every field
+// which defines the Kobashi route is exact. Authentication is intentionally
+// exclusive: a table declaring both modes is ambiguous and remains foreign.
+func (d *codexTOML) reusableExtendedProvider(port int, nativeAuth *bool) bool {
+	m := obj(d.value(codexProvider))
+	if len(m) <= 4 || m["name"] != "Kobashi" || m["wire_api"] != "responses" {
+		return false
+	}
+	url := str(m["base_url"])
+	if url != "http://127.0.0.1:18921/v1" && url != fmt.Sprintf("http://127.0.0.1:%d/v1", port) {
+		return false
+	}
+	native := m["requires_openai_auth"] == true && m["env_key"] == nil
+	legacy := m["env_key"] == "OPENAI_API_KEY" && m["requires_openai_auth"] == nil
+	if nativeAuth == nil {
+		return native != legacy
+	}
+	return *nativeAuth && native || !*nativeAuth && legacy
+}
+
+func (d *codexTOML) reusableExtendedSelection(port int) bool {
+	return d.root[codexSelection] == "kobashi" && d.reusableExtendedProvider(port, nil)
+}
+
+func sameWithoutExtendedProvider(current, saved *codexTOML) bool {
+	if current == nil || saved == nil || saved.value(codexProvider) != nil {
+		return false
+	}
+	without := func(root object) object {
+		out := clone(root)
+		providers := obj(out["model_providers"])
+		delete(providers, "kobashi")
+		if len(providers) == 0 {
+			delete(out, "model_providers")
+		}
+		return out
+	}
+	return reflect.DeepEqual(without(current.root), without(saved.root))
+}
+
 func (d *codexTOML) ownedSelection(port int) bool {
 	name := str(d.root[codexSelection])
 	return (name == "kobashi" || name == "copilot-bridge") && d.ownedProvider("model_providers."+name, port)
@@ -396,7 +438,7 @@ func (d *codexTOML) ownedSelection(port int) bool {
 func managedConfig(source string) bool { return managedConfigAt(source, 18921) }
 func managedConfigAt(source string, port int) bool {
 	d, err := parseCodexTOML(source)
-	return err == nil && (imageToolOwned(d.value(codexImage)) || d.ownedSelection(port))
+	return err == nil && (imageToolOwned(d.value(codexImage)) || d.ownedSelection(port) || d.reusableExtendedSelection(port))
 }
 func markedDefault(key, value string) string { return key + " = " + value + " # Kobashi default" }
 
@@ -417,14 +459,23 @@ func legacyCodexBaseline(source, backup, catalog string, port int) (string, erro
 		}
 	}
 	var prior, previousTable string
-	if d.ownedSelection(port) {
+	retainedProvider := d.reusableExtendedSelection(port)
+	if d.ownedSelection(port) || retainedProvider {
 		remove = append(remove, codexSelection)
+		// With no trustworthy pre-injection backup, an extended table is not
+		// removable ownership evidence. Restore its original selection too.
+		if retainedProvider {
+			prior = d.raw(codexSelection)
+		}
 		if backup != "" {
 			saved, err := parseCodexTOML(backup)
 			if err != nil {
-				return "", errors.New("invalid legacy Codex config.toml.bak")
+				if !retainedProvider {
+					return "", errors.New("invalid legacy Codex config.toml.bak")
+				}
+				saved = nil
 			}
-			if !saved.ownedSelection(port) {
+			if saved != nil && !saved.ownedSelection(port) && !saved.reusableExtendedSelection(port) {
 				prior = saved.raw(codexSelection)
 				// Old versions displaced a same-named custom provider into .bak.
 				// Recover only a standalone table whose complete meaning can be proved.
@@ -482,6 +533,19 @@ func injectConfigOptions(source string, port int, catalog string, nativeAuth boo
 
 func prepareCodexTOML(source, backup string, port int, catalog string, nativeAuth bool, imageCommand string, imageArgs []string) (string, codexConfigJournal, error) {
 	var record codexConfigJournal
+	original, err := parseCodexTOML(source)
+	if err != nil {
+		return "", record, err
+	}
+	retainProvider := original.reusableExtendedProvider(port, &nativeAuth) && original.root[codexSelection] == "kobashi"
+	if !retainProvider && original.reusableExtendedProvider(port, &nativeAuth) && backup != "" {
+		// After the first clean restore, the old selection may no longer be
+		// kobashi. The untouched backup proves this is the exact baseline from
+		// which the already-retained table was separated, allowing later toggles
+		// without treating an arbitrary inactive same-named table as ours.
+		saved, savedErr := parseCodexTOML(backup)
+		retainProvider = savedErr == nil && sameWithoutExtendedProvider(original, saved)
+	}
 	baseline, err := legacyCodexBaseline(source, backup, catalog, port)
 	if err != nil {
 		return "", record, err
@@ -490,7 +554,10 @@ func prepareCodexTOML(source, backup string, port int, catalog string, nativeAut
 	if err != nil {
 		return "", record, err
 	}
-	if d.value(codexProvider) != nil {
+	if d.value(codexProvider) != nil && !retainProvider {
+		return "", record, errors.New("Codex provider kobashi already belongs to another configuration")
+	}
+	if retainProvider && !d.reusableExtendedProvider(port, &nativeAuth) {
 		return "", record, errors.New("Codex provider kobashi already belongs to another configuration")
 	}
 	nl := d.nl
@@ -519,21 +586,42 @@ func prepareCodexTOML(source, backup string, port int, catalog string, nativeAut
 	if !nativeAuth {
 		auth = `env_key = "OPENAI_API_KEY"`
 	}
-	block := fmt.Sprintf("[model_providers.kobashi]%sname = \"Kobashi\"%sbase_url = \"http://127.0.0.1:%d/v1\"%s%s%swire_api = \"responses\"", nl, nl, port, nl, auth, nl)
+	providerBlock := fmt.Sprintf("[model_providers.kobashi]%sname = \"Kobashi\"%sbase_url = \"http://127.0.0.1:%d/v1\"%s%s%swire_api = \"responses\"", nl, nl, port, nl, auth, nl)
+	imageBlock := ""
 	if imageCommand != "" && d.value(codexImage) == nil {
 		args := []string{}
 		for _, arg := range imageArgs {
 			args = append(args, string(jsonBytes(arg)))
 		}
-		block += nl + nl + "[mcp_servers.kobashi_image]" + nl + imageMCPMarker + nl + "command = " + string(jsonBytes(imageCommand)) + nl + "args = [" + strings.Join(args, ", ") + "]" + nl + `env = { KOBASHI_IMAGE_OWNER = "v1" }` + nl + "startup_timeout_sec = 15" + nl + "tool_timeout_sec = 660"
+		imageBlock = "[mcp_servers.kobashi_image]" + nl + imageMCPMarker + nl + "command = " + string(jsonBytes(imageCommand)) + nl + "args = [" + strings.Join(args, ", ") + "]" + nl + `env = { KOBASHI_IMAGE_OWNER = "v1" }` + nl + "startup_timeout_sec = 15" + nl + "tool_timeout_sec = 660"
 	}
-	record.Applied = top + block + nl
-	candidate := d.bom + prefix + block + nl
-	if d.firstTable < len(d.body) {
-		candidate += nl + d.body[d.firstTable:]
+	var candidate string
+	if retainProvider {
+		record.PreserveProvider = true
+		record.Padding = ""
+		record.Applied = top
+		candidate = d.bom + prefix + d.body[d.firstTable:]
+		if imageBlock != "" {
+			record.Applied += imageBlock + nl
+			candidate = strings.TrimRight(candidate, "\r\n") + nl + nl + imageBlock + nl
+		}
+	} else {
+		block := providerBlock
+		if imageBlock != "" {
+			block += nl + nl + imageBlock
+		}
+		record.Applied = top + block + nl
+		candidate = d.bom + prefix + block + nl
+		if d.firstTable < len(d.body) {
+			candidate += nl + d.body[d.firstTable:]
+		}
 	}
 	parsed, err := parseCodexTOML(candidate)
-	if err != nil || !parsed.ownedSelection(port) {
+	validProvider := err == nil && parsed.ownedSelection(port)
+	if err == nil && retainProvider {
+		validProvider = parsed.root[codexSelection] == "kobashi" && parsed.reusableExtendedProvider(port, &nativeAuth)
+	}
+	if err != nil || !validProvider {
 		return "", record, errors.New("Codex config.toml conflicts with the managed provider or image tool")
 	}
 	return candidate, record, nil
@@ -556,7 +644,11 @@ func restoreCodexTOML(live string, record codexConfigJournal) (string, error) {
 		return live, err
 	}
 	applied, err := parseCodexTOML(record.Applied)
-	if err != nil || applied.root[codexSelection] != "kobashi" || applied.value(codexProvider) == nil {
+	validProvider := err == nil && applied.value(codexProvider) != nil
+	if record.PreserveProvider {
+		validProvider = err == nil && applied.value(codexProvider) == nil
+	}
+	if err != nil || applied.root[codexSelection] != "kobashi" || !validProvider {
 		return live, errors.New("invalid Codex configuration journal")
 	}
 	previous, err := parseCodexTOML(record.Previous)
@@ -567,6 +659,9 @@ func restoreCodexTOML(live string, record codexConfigJournal) (string, error) {
 	var prior string
 	var conflicts error
 	for _, key := range []string{codexSelection, codexCatalog, codexProvider, codexImage} {
+		if key == codexProvider && record.PreserveProvider {
+			continue
+		}
 		expected, current := applied.value(key), d.value(key)
 		if expected == nil || current == nil || reflect.DeepEqual(current, previous.value(key)) {
 			continue

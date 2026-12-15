@@ -18,11 +18,11 @@ jobs:
         include:
           - os: macos-26
             target: darwin
-            installer: Kobashi-macOS.zip
+            installer: Kobashi_Mac.zip
             provenance: last-native-darwin-build.json
           - os: windows-latest
             target: windows
-            installer: Kobashi.exe
+            installer: Kobashi_Windows.zip
             provenance: last-native-windows-build.json
     runs-on: ${{ matrix.os }}
     steps:
@@ -46,6 +46,9 @@ jobs:
       - name: Exercise Windows Codex catalog sharing compatibility
         if: matrix.target == 'windows'
         run: go test -count=1 -run '^TestWindowsCodexCatalogReaderWithoutDeleteShareDoesNotDisableBridge$' ./internal/bridge
+      - name: Exercise Windows Codex 3.1.3 provider migration
+        if: matrix.target == 'windows'
+        run: go test -count=1 -run '^TestCodexConfigUpgradeRetainsExtendedLegacyProvider$' ./internal/bridge
       - name: Vet shared core and platform code
         run: go vet ./...
       - name: Test Cocoa lifecycle and visuals
@@ -104,11 +107,8 @@ jobs:
           [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "${GITHUB_REF_NAME}" = "v${version}"
           test -s "docs/releases/${version}.md"
-          test -s release-assets/Kobashi-macOS.zip
-          test -s release-assets/Kobashi.exe
-          cd release-assets
-          sha256sum Kobashi-macOS.zip Kobashi.exe > SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" -eq 2
+          test -s release-assets/Kobashi_Mac.zip
+          test -s release-assets/Kobashi_Windows.zip
       - name: Publish verified release
         shell: bash
         env:
@@ -123,13 +123,13 @@ jobs:
             gh release edit "${GITHUB_REF_NAME}" --title "Kobashi ${version}" --notes-file "${notes}"
             while read -r asset; do
               case "${asset}" in
-                Kobashi-macOS.zip|Kobashi.exe|SHA256SUMS.txt) ;;
+                Kobashi_Mac.zip|Kobashi_Windows.zip) ;;
                 *) gh release delete-asset "${GITHUB_REF_NAME}" "${asset}" --yes ;;
               esac
             done < <(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name')
-            gh release upload "${GITHUB_REF_NAME}" --clobber release-assets/Kobashi-macOS.zip release-assets/Kobashi.exe release-assets/SHA256SUMS.txt
+            gh release upload "${GITHUB_REF_NAME}" --clobber release-assets/Kobashi_Mac.zip release-assets/Kobashi_Windows.zip
           else
-            gh release create "${GITHUB_REF_NAME}" --verify-tag --draft --title "Kobashi ${version}" --notes-file "${notes}" release-assets/Kobashi-macOS.zip release-assets/Kobashi.exe release-assets/SHA256SUMS.txt
+            gh release create "${GITHUB_REF_NAME}" --verify-tag --draft --title "Kobashi ${version}" --notes-file "${notes}" release-assets/Kobashi_Mac.zip release-assets/Kobashi_Windows.zip
           fi
-          test "$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '[.assets[].name] | sort | join(",")')" = "Kobashi-macOS.zip,Kobashi.exe,SHA256SUMS.txt"
+          test "$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '[.assets[].name] | sort | join(",")')" = "Kobashi_Mac.zip,Kobashi_Windows.zip"
           gh release edit "${GITHUB_REF_NAME}" --draft=false --latest

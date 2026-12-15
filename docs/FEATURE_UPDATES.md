@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-15**。当前源码与最新公开正式版为 **3.2.1**。
+基线核对日期为 **2026-12-15**。当前源码与最新公开正式版为 **3.2.2**。
 原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -281,6 +281,13 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-010 · 窗口生命周期与可移植打包
 
+- **3.2.1 当前发布资产约定。** 两端公开安装包统一为 `Kobashi_Mac.zip` 与
+  `Kobashi_Windows.zip`。Windows ZIP 顶层只包含 `Kobashi.exe`，压缩前继续校验
+  x64 GUI PE、版本和资源，Windows 主机继续执行成品 EXE 自检。`dist` 与 Release
+  不再保存或上传 `SHA256SUMS.txt`，公开下载摘要使用 GitHub 对每个资产显示的
+  SHA-256。标签 Release 固有的 `Source code (zip)` 和 `Source code (tar.gz)` 由
+  GitHub 自动生成，无法删除或改名，也不计入 Kobashi 的两个安装资产。
+
 - **3.2.0 源码。** `go run ./cmd/build -target all` 在 Mac 上用同一暂存快照生成两端成品。单端构建保留另一端并标记未配对。发布工作流在组装前核对两个主机的来源清单、提交、架构、自检及产物摘要。
 
 - **状态：源码已具备。** macOS 关闭红色窗口按钮后桥接继续运行，Dock 可恢复同一
@@ -307,8 +314,9 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   页序、颜色、PNG/JPEG 和超限拒绝由 `internal/pdfinput` 的 Windows 专项测试与打包自测负责。
   Windows 本机构建会执行 `--self-test`，跨平台构建只验证 x64 GUI PE、Go 程序身份
   及资源；两者均保存源码快照，源码途中变化则拒绝发布该构建。
-- **当前打包选项：** macOS 构建只生成 Apple Silicon 的 `Kobashi-macOS.zip`；
-  Windows 生成 `Kobashi.exe`。3.0.0 是最后一个 Intel-compatible release。
+- **当前打包选项：** macOS 构建只生成 Apple Silicon 的 `Kobashi_Mac.zip`；
+  Windows 先验证原生 EXE，再生成顶层仅含 `Kobashi.exe` 的
+  `Kobashi_Windows.zip`。3.0.0 是最后一个 Intel-compatible release。
   每个产物独立记录 architecture、下载 bytes、unpackedBytes、buildDate 和
   archSelfTest。Dock 图标恢复原纵横比和光学偏移，并显式使用 sRGB。
 - **兼容变化：** Go 1.26 工具链的最低 macOS 为 **12.0**，仅支持 Apple Silicon。
@@ -604,6 +612,24 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-15 · 3.2.2 Codex 扩展 provider 迁移与双 ZIP 正式版
+
+- **真实触发。** 用户在 Windows 升级 3.2.0 和 3.2.1 后均看到 `Config failed · Retry`。私有日志给出精确错误 `Codex provider kobashi already belongs to another configuration`。旧 provider 的四个路由核心字段仍精确指向 Kobashi，但 Codex 或其他配置工具增加了附加字段。3.2.x 初版只把“恰好四字段”认作旧 Kobashi 表，因而把自己的扩展旧表误判成外部冲突。此前修复的 Windows 文件共享问题真实存在，但不是该机器这次失败的最终原因。
+- **所有权修复。** `internal/bridge/toml.go` 继续用严格四字段规则判定可删除 provider，同时新增只复用、永不删除的兼容扩展规则。只有根 selection 为 `kobashi`，且 name、loopback URL、Responses wire 与互斥认证模式全部精确匹配时才复用扩展表。附加字段不写入 journal，也不会在恢复时删除。可信 3.1.3 `.bak` 可恢复原 selection；无可信 backup 时保留升级前 selection，避免猜测用户意图。
+- **回归覆盖。** 新测试覆盖 Windows CRLF、反斜杠与带空格路径、3.1.3 config 与 `.bak`、无 backup、连续两轮启停、native/legacy auth、附加字段保留及 inactive、错误 name、错误 URL、错误 wire、双 auth 等拒绝样例。Windows 文件锁回归和缺失/损坏目录的严格失败继续保留。
+- **资产契约。** 本版把新双 ZIP 规则纳入正式源码和标签工作流。公开安装资产仅为 `Kobashi_Mac.zip` 与顶层只含 `Kobashi.exe` 的 `Kobashi_Windows.zip`。GitHub 自动显示的两个 Source code 项无法删除或改名，不属于安装资产。
+- **构建与发布。** 本地 `-target all` 从同一暂存快照生成两个 3.2.2 ZIP，来源摘要为 `d591e5bc39fcb981d2a8f93f306ecd4e85bf802d27f1cb6bee515d13bcf3cecb`。Mac ZIP 的 SHA-256 为 `0558b296c3222b240eb19909f4acdd145855c39239ca060f9e75fe0bce691983`，完成 arm64、签名、运行自检与原生 PDF 检查。Windows ZIP 的 SHA-256 为 `1e24854bfd9457f1c96701085d4f857fb87311dcc6f37171abd140c70a91d3fb`，顶层只含已通过 x64 GUI PE、版本和资源复验的 `Kobashi.exe`，本地为交叉构建。`dist` 已只保留两个 ZIP。正式版 `v3.2.2` 由标签工作流在 Mac 和 Windows 主机重新构建、验证和发布。3.1.3 在验证期间继续作为 Latest 回退；3.2.0 与 3.2.1 保留撤回说明。真实账号的 Codex profile、workspace、插件与 Remote 继续由官方客户端管理，推理仍通过 Kobashi provider。
+- **涉及：** KB-002、KB-004、KB-009、KB-010。TokenX 需同时保留“可删除所有权”和“只复用兼容表”的区别，不能仅放宽旧 owner 判断。
+
+### 2026-12-15 · 3.2.1 双 ZIP Release 资产
+
+- **触发与行为。** 用户要求 Release 只维护 Mac 和 Windows 两个安装资产，并统一采用可辨认的平台名与 ZIP 格式。`cmd/build`、配对来源检查、GitHub workflow、README 和发布说明统一改用 `Kobashi_Mac.zip` 与 `Kobashi_Windows.zip`。Windows ZIP 顶层只允许一个 `Kobashi.exe`，不改变程序内部文件名和 Win32 启动方式。
+- **校验与摘要。** Windows 在压缩前继续执行 PE、版本、资源与主机匹配的 `--self-test`，压缩后复验成员名、数量及提取字节。Mac 继续执行解压、arm64、0755、完整签名、PDF 与运行自检。双端 provenance、提交、来源清单与 ZIP 摘要仍在发布任务内部配对；不再把 `SHA256SUMS.txt` 作为第三项公开资产。
+- **GitHub 边界。** Release uploader 的白名单严格为两个 ZIP。GitHub 自动追加的两项 Source code 下载无法移除或改名，不属于安装资产。当前 3.2.1 Release 原地替换资产，不创建新版本号；标签和源码提交不因文件名调整而移动。
+- **双目标与 TokenX。** Apple Silicon 和 Windows 的源码、构建器、测试、安装说明及 Release 契约在同一变更中更新。TokenX 对齐时应核对外层资产名、Windows ZIP 单成员、内部 EXE 验证和 GitHub 自动源码项边界，不能只把 EXE 改扩展名。
+- **状态。** 3.2.1 Release 已原地替换为两个公开安装 ZIP，并在删除旧资产前重新下载复核。`Kobashi_Mac.zip` 保留正式 Mac 包原始字节，SHA-256 为 `2e3e67a1096b494a265fe7b73b21db9e79932ea347eca37fc3242d7e21eab000`。`Kobashi_Windows.zip` 顶层只包含经 3.2.1 Windows runner 验证的 `Kobashi.exe`，ZIP SHA-256 为 `1cccbbc6a947d31f075280da2bfbd7ac34a629a8a9b4a2af8389f07467d462d9`，内部 EXE SHA-256 仍为 `36f20820ab25c9ec986e71ce27a251cdf9456e2e1017cb3a937eede1d60cf078`。旧 Mac 名、裸 EXE 和 `SHA256SUMS.txt` 已删除。线上由 Kobashi 维护的资产恰为两个 ZIP，页面另外两项 Source code 为 GitHub 自动项。
+- **涉及：** KB-010。
 
 ### 2026-12-15 · 3.2.1 Windows Codex 目录占用兼容
 

@@ -6,13 +6,13 @@ your GitHub Copilot subscription.
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The downloads below are the current
-public release, **3.2.1**. Kobashi **3.2.1** adds recoverable client configuration,
+public release, **3.2.2**. Kobashi **3.2.2** adds recoverable client configuration,
 per-bridge lifecycle states, exact Codex model templates, more reliable streamed
 tools and substantially lower temporary allocation for long converted answers.
 Client versions, tests and remaining limits are recorded in the
 [compatibility report](docs/NON_CODEX_COMPATIBILITY.md).
 
-See the [change notes](docs/releases/3.2.1.md) for recovery behavior, model
+See the [change notes](docs/releases/3.2.2.md) for recovery behavior, model
 selection and streaming changes.
 
 Kobashi uses a native Go core with Cocoa on macOS and Win32 on Windows.
@@ -22,8 +22,8 @@ Its packages contain no Node.js runtime, browser engine, or Web UI.
 
 | Platform | Download |
 | --- | --- |
-| **macOS — Apple Silicon** | **[Kobashi-macOS.zip (v3.2.1)](https://github.com/xjin6/kobashi/releases/download/v3.2.1/Kobashi-macOS.zip)** |
-| **Windows x64** | **[Kobashi.exe (v3.2.1)](https://github.com/xjin6/kobashi/releases/download/v3.2.1/Kobashi.exe)** |
+| **macOS — Apple Silicon** | **[Kobashi_Mac.zip (v3.2.2)](https://github.com/xjin6/kobashi/releases/download/v3.2.2/Kobashi_Mac.zip)** |
+| **Windows x64** | **[Kobashi_Windows.zip (v3.2.2)](https://github.com/xjin6/kobashi/releases/download/v3.2.2/Kobashi_Windows.zip)** |
 
 Kobashi 3.0.0 remains the final Intel-compatible Mac release.
 
@@ -45,8 +45,9 @@ The command affects only this app. It does not disable Gatekeeper globally.
 
 ### Windows
 
-Download `Kobashi.exe` and run it directly. The native Win32 dashboard needs no
-installed browser for its interface.
+Download `Kobashi_Windows.zip`, extract it outside the synced checkout, and run
+the contained `Kobashi.exe`. The native Win32 dashboard needs no installed
+browser for its interface.
 
 ## Quick start
 
@@ -294,8 +295,8 @@ Repository-wide working, validation and release conventions are maintained in
 ```bash
 go test -race ./...
 go run ./cmd/build -test-mac       # isolated native window and lifecycle checks
-go run ./cmd/build -target darwin  # dist/Kobashi-macOS.zip
-go run ./cmd/build -target windows # dist/Kobashi.exe
+go run ./cmd/build -target darwin  # dist/Kobashi_Mac.zip
+go run ./cmd/build -target windows # dist/Kobashi_Windows.zip
 go run ./cmd/build -target all     # both from one staged source snapshot on macOS
 node scripts/check-native-pair.cjs # check the local paired build against this checkout
 ```
@@ -322,8 +323,8 @@ provenance records both.
 
 Go 1.26+ is required; Cocoa builds also require macOS and Xcode Command Line Tools.
 Builds run from a disposable local copy outside the checkout and OneDrive. Only
-the completed installer and `SHA256SUMS.txt` return to `dist`; failed builds leave
-the previous artifacts in place. macOS packaging verifies executable modes,
+the two completed ZIP installers return to `dist`; failed builds leave the
+previous artifacts in place. macOS packaging verifies executable modes,
 architectures, and the completed bundle signature. Windows cross-builds verify the
 x64 GUI executable structure, while Windows-native builds also run the packaged
 self-test.

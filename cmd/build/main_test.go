@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -40,10 +39,10 @@ func fixture(t *testing.T, root string, files map[string]string) {
 	}
 }
 
-func TestPublishPreservesOtherPlatformAndUpdatesDigests(t *testing.T) {
+func TestPublishPreservesOtherPlatformAndOnlyCanonicalArchives(t *testing.T) {
 	dist, scratch := t.TempDir(), t.TempDir()
-	fixture(t, dist, map[string]string{macZIP: "old mac", "Kobashi.exe": "old windows"})
-	for _, name := range []string{macZIP, "Kobashi.exe"} {
+	fixture(t, dist, map[string]string{macZIP: "old mac", windowsZIP: "old windows", "SHA256SUMS.txt": "retired"})
+	for _, name := range []string{macZIP, windowsZIP} {
 		fixture(t, scratch, map[string]string{name: "native " + name})
 		if err := publishReleases(dist, map[string]string{name: filepath.Join(scratch, name)}, "", nil); err != nil {
 			t.Fatal(err)
@@ -52,26 +51,8 @@ func TestPublishPreservesOtherPlatformAndUpdatesDigests(t *testing.T) {
 		if err != nil || string(data) != "native "+name {
 			t.Fatal("release copy mismatch", err)
 		}
-		sums, err := os.ReadFile(filepath.Join(dist, "SHA256SUMS.txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines := strings.Split(strings.TrimSpace(string(sums)), "\n")
-		if len(lines) != 2 {
-			t.Fatal("missing platform digest", string(sums))
-		}
-		for _, line := range lines {
-			pieces := strings.Fields(line)
-			if len(pieces) != 2 {
-				t.Fatal("invalid digest", line)
-			}
-			digest, err := checksum(filepath.Join(dist, pieces[1]))
-			if err != nil || digest != pieces[0] {
-				t.Fatal("digest mismatch", err)
-			}
-		}
 		entries, err := os.ReadDir(dist)
-		if err != nil || len(entries) != 3 {
+		if err != nil || len(entries) != 2 {
 			t.Fatal("intermediates published", err)
 		}
 	}
