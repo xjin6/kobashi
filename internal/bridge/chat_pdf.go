@@ -2,10 +2,12 @@ package bridge
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/xjin6/kobashi/internal/pdfinput"
 )
@@ -14,11 +16,27 @@ import (
 // The final adapter also counts ordinary images against the model's limit.
 type chatPDFBudget struct {
 	pages, inputBytes, outputBytes int
+	rendered                       map[chatPDFRenderKey]chatPDFImages
+}
+
+// The page edge is fixed by pdfinput. Remaining pages and total bytes
+// constrain acceptance, not pixels, and are checked again for every use.
+type chatPDFRenderKey struct {
+	digest       [sha256.Size]byte
+	mime         string
+	maxPageBytes int
+}
+type chatPDFImages struct {
+	urls  []string
+	bytes int
 }
 
 var renderChatPDF = (pdfinput.Renderer{}).Render
 
 func expandChatPDF(ctx context.Context, dataURL string, model object, files *chatPDFBudget) ([]any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	const prefix = "data:application/pdf;base64,"
 	if !strings.HasPrefix(dataURL, prefix) {
 		return nil, errors.New("PDF attachments must contain inline PDF bytes")
@@ -56,16 +74,52 @@ func expandChatPDF(ctx context.Context, dataURL string, model object, files *cha
 		}
 		mime = "image/png"
 	}
-	pages, err := renderChatPDF(ctx, data, pdfinput.Limits{MaxPages: pageLimit, MaxPageBytes: sizeLimit, MaxTotalBytes: remaining, MIME: mime})
-	if err != nil {
-		return nil, fmt.Errorf("could not read PDF attachment: %w", err)
+	key := chatPDFRenderKey{digest: sha256.Sum256(data), mime: mime, maxPageBytes: sizeLimit}
+	images, ok := files.rendered[key]
+	trace := requestTimings(ctx)
+	var started time.Time
+	if trace != nil {
+		trace.pdfCount++
+		if ok {
+			trace.pdfHits++
+		} else {
+			started = time.Now()
+		}
 	}
-	out := make([]any, 0, len(pages))
-	for _, page := range pages {
-		out = append(out, object{"type": "image_url", "image_url": object{"url": "data:" + page.MIME + ";base64," + base64.StdEncoding.EncodeToString(page.Data)}})
-		files.outputBytes += len(page.Data)
+	if !ok {
+		pages, err := renderChatPDF(ctx, data, pdfinput.Limits{MaxPages: pageLimit, MaxPageBytes: sizeLimit, MaxTotalBytes: remaining, MIME: mime})
+		if trace != nil {
+			trace.pdfRender += time.Since(started)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("could not read PDF attachment: %w", err)
+		}
+		for _, page := range pages {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			images.urls = append(images.urls, "data:"+page.MIME+";base64,"+base64.StdEncoding.EncodeToString(page.Data))
+			images.bytes += len(page.Data)
+		}
+		if files.rendered == nil {
+			files.rendered = make(map[chatPDFRenderKey]chatPDFImages)
+		}
+		files.rendered[key] = images
 	}
-	files.pages += len(pages)
+	if len(images.urls) > pageLimit {
+		return nil, fmt.Errorf("PDF exceeds the remaining page limit (%d); attach a smaller page range", pageLimit)
+	}
+	if images.bytes > remaining {
+		return nil, errors.New("rendered PDF exceeds the remaining image-size budget; attach a smaller page range")
+	}
+	// Only immutable image URLs are shared. Wrappers, file labels and tool
+	// association belong to the current occurrence in the conversation.
+	out := make([]any, 0, len(images.urls))
+	for _, url := range images.urls {
+		out = append(out, object{"type": "image_url", "image_url": object{"url": url}})
+	}
+	files.pages += len(images.urls)
+	files.outputBytes += images.bytes
 	files.inputBytes += len(data)
 	return out, nil
 }

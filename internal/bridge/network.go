@@ -153,14 +153,24 @@ func windowsProxyBypasses(address, raw string) bool {
 	return false
 }
 
-func configuredProxy(address string) (*url.URL, error) {
+// The zero value means no policy was supplied. Only this case is eligible
+// for local fallback. An explicit per-target DIRECT is authoritative.
+type proxyChoice struct {
+	*url.URL
+	direct bool
+}
+
+func namedProxy(u *url.URL, err error) (proxyChoice, error) {
+	return proxyChoice{URL: u}, err
+}
+func configuredProxy(address string) (proxyChoice, error) {
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		if value := os.Getenv(key); value != "" {
 			u, err := parseProxyURL(value, "http")
 			if err != nil {
-				return nil, fmt.Errorf("%s proxy: %w", key, err)
+				return proxyChoice{}, fmt.Errorf("%s proxy: %w", key, err)
 			}
-			return u, nil
+			return proxyChoice{URL: u}, nil
 		}
 	}
 	return systemProxy(address)
@@ -170,8 +180,11 @@ func (r *upstreamRoute) dialTLS(ctx context.Context, network, address string) (n
 	if err != nil {
 		return nil, err
 	}
-	if proxy != nil {
-		return tunnelTLS(ctx, address, proxy, 8*time.Second)
+	if proxy.direct {
+		return tunnelTLS(ctx, address, nil, directTLSTimeout)
+	}
+	if proxy.URL != nil {
+		return tunnelTLS(ctx, address, proxy.URL, 8*time.Second)
 	}
 	r.mu.Lock()
 	local, at := r.local, r.at

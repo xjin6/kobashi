@@ -230,7 +230,7 @@ func (w *Window) rebuildSurface() {
 				hover = 0
 			}
 			border := visualColor{visualMix(theme.TileBorder.RGB, theme.HoverBorder.RGB, hover), theme.TileBorder.A + (theme.HoverBorder.A-theme.TileBorder.A)*hover}
-			if w.launchErrorID == openID {
+			if w.launches[openID].label == "Open failed" {
 				border = visualColor{theme.Danger, 1}
 			}
 			iconOpacity := 1.0
@@ -244,7 +244,7 @@ func (w *Window) rebuildSurface() {
 				round(icon, 8, theme.Tile, border)
 			})
 			field := []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"}[i]
-			on := w.status[field] == true
+			on := provider(w.status, field).active()
 			amount := w.toggleAmount(i, on)
 			track := w.visualBounds(id)
 			toggleOpacity := 1.0

@@ -57,7 +57,7 @@ func geminiCLISearchSessionModel(userAgent, requested, method string) string {
 		return ""
 	}
 	agent, _, _ := strings.Cut(userAgent, " ")
-	model, ok := strings.CutPrefix(agent, "GeminiCLI-tui/0.73.0/")
+	model, ok := strings.CutPrefix(agent, "GeminiCLI-tui/"+geminiCLIReviewedVersion+"/")
 	if !ok || !strings.HasPrefix(model, "gemini-") {
 		return ""
 	}

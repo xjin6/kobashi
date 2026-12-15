@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-13**。当前源码与最新公开正式版为 **3.1.3**。
+基线核对日期为 **2026-12-15**。当前源码与最新公开正式版为 **3.2.0**。
 原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -43,6 +43,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-001 · GitHub 登录、额度与代理连接
 
+- **3.2.0 源码。** 设备码仅在明确等待授权或要求减速时继续轮询。拒绝、过期、无权限和传输错误结束旧轮次。断开成功后回到原登录方式。Windows 的 PAC 直连或静态代理例外、Mac 的静态例外与未指定代理分开处理。
+
 - **状态：源码已具备。** 支持 GitHub device flow 和 token 登录，保存连接状态并刷新
   Copilot token；面板显示从服务取得的实际额度信息，而非用本地请求数估算。
 - 识别系统 HTTP/HTTPS/SOCKS5 代理；直连失败时可发现常用本地代理端口。代理设置
@@ -58,6 +60,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   loopback 例外；不要复制凭证、账户信息或过时的计费倍率假设。
 
 ### KB-002 · Codex 实时模型目录与能力验证
+
+- **3.2.0 源码。** 精确匹配模型标识及原生元数据才能采用行为模板。其他型号使用中性默认指令，明确禁用的视觉与搜索能力优先。目录按账户代次合并刷新，各等待者可取消，失败轮次保留错误并支持恢复。受认证的本地 `/api/model-sources` 只给出来源摘要和 WorkBuddy 档位修复次数。
 
 - **状态：源码已具备。** 使用当前 Copilot 账号返回的模型目录，按协议、策略和能力
   筛选；新模型必须完成一次真实的流式工具调用验证，HTTP 200 本身不足以入选。
@@ -75,6 +79,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `legacy/test/codex-native-picker.test.js`。TokenX 需同时对齐目录、验证、缓存和刷新时机。
 
 ### KB-003 · Codex 协议适配与流式稳定性
+
+- **3.2.0 源码。** 普通 Responses 在暂停后可收完已有流，但不能再发出新的兼容或认证重试。断开账号取消旧会话。SSE 改写保留高精度数值。可选 `KOBASHI_TIMINGS=1` 在本地按协议和客户端记录分阶段耗时，不记录正文。
 
 - **状态：源码已具备。** 依据明确的上游校验错误协商 reasoning context、effort、
   summary、verbosity；兼容重试与认证重试分别限次。保留用户输入和工具定义。
@@ -95,6 +101,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-004 · 原生 ChatGPT 登录与配置恢复
 
+- **3.2.0 源码。** 按 TOML 语义路径和原文范围修改配置，写前校验，精确识别历史 MCP 文件名。字段及表有独立恢复记录，用户改动冲突时保留并允许重试。新路径不再因本地地址删除其他服务，不创建整份 Codex 配置备份。
+
 - **状态：源码已具备。** 默认保留原生 ChatGPT 账户/工作区登录，推理通过 Kobashi
   转到 Copilot。自动迁移旧版精确匹配的桥接占位凭证；不覆盖正常原生凭证。
 - 配置注入和恢复只管理桥接拥有的字段，保留其他工具、插件及用户运行期间的修改；
@@ -108,6 +116,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   TokenX 需对齐字段所有权及恢复行为，不能只复制启动配置。
 
 ### KB-005 · Claude Code / Claude Desktop 桥接与推理力度
+
+- **3.2.0 源码。** Claude CLI 仅记录所需的托管字段，旧备份只在确认历史注入时使用。Desktop 菜单随目录变更或启动准备更新，常规消息不再同步发布配置。推理须使用有效目录，旧快照仅作显示。Chat 转换按调用收集工具名和参数，合法终态停止读取。
 
 - **状态：源码已具备。** 提供 Anthropic 兼容网关，把 Claude Code 和 Claude Desktop
   的请求路由到账号支持的 Copilot 模型，并按实际端点使用 Messages、Responses 或
@@ -141,6 +151,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-006 · Claude Code WebSearch
 
+- **3.2.0 源码。** 搜索继续使用已验证的工具与模型。Antigravity OpenAI 兼容输出缺少行内引用时，使用经过校验的真实来源列表。
+
 - **状态：源码已具备；v2.3.0 更新包含此能力。** Claude Code 的 WebSearch 使用
   Copilot 托管搜索，并把来源链接转换回原生工具结果。
 - 所选模型不能直接完成搜索时，只把搜索问题及约束交给同账号符合要求的 Responses
@@ -151,6 +163,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `legacy/test/claude-web-search-result.test.js`。TokenX 需对齐引用、搜索限制和主对话路由。
 
 ### KB-007 · Grok Bridge 与独立桌面 profile
+
+- **3.2.0 源码。** Grok 与 Grok Build 共享类型明确的模型清单，分别生成所需格式，移除中间 TOML 解析。应用身份、版本与个人资料隔离要求保持不变。
 
 - **状态：源码已具备；v2.4.0 更新包含此能力。** 主面板新增 Grok Bridge 开关并保存
   状态；网关仅发布当前账号启用且协议兼容的 xAI Grok 模型，校验精确模型及端点。
@@ -191,6 +205,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-008 · 五个桌面启动图标
 
+- **3.2.0 源码。** WorkBuddy 启动和配置共用已核验安装信息，只启动已配置且已验证的版本。Antigravity 在桥接开关或启动时改变受管配置后，打开旧窗口能提示手动重开。
+
 - **状态：源码已具备；WorkBuddy 第五项纳入 3.1.1。** 保持原有 32×32 图标块，点击
   Claude/Codex/Grok 图标打开或前置相应桌面应用。3.1.2 起 launcher 只在对应 Bridge
   toggle 开启时可用；Cocoa/Win32 原生 disable 与 control API 的后端 guard 同时覆盖
@@ -209,6 +225,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `legacy/test/codex-launch-ui.test.js`。TokenX 需核对应用识别、已有窗口和失败提示。
 
 ### KB-009 · 面板尺寸、主题与 hover glow
+
+- **3.2.0 源码。** 两端均显示各桥接的准备、可用、暂停、失败、待恢复和需重开状态。可取消准备或单独重试。登录页可恢复冲突项。Win32 启动反馈按行到期，两个界面都提供 WorkBuddy 兼容提示。
 
 - **状态：正式版 3.1.3 的五模块面板为 400×456；v3.1.1 为
   400×736，v3.1.0 为四模块 400×656。** 新布局保留 336×93 账户卡，把五个
@@ -262,6 +280,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   不只比较单个 CSS 值。
 
 ### KB-010 · 窗口生命周期与可移植打包
+
+- **3.2.0 源码。** `go run ./cmd/build -target all` 在 Mac 上用同一暂存快照生成两端成品。单端构建保留另一端并标记未配对。发布工作流在组装前核对两个主机的来源清单、提交、架构、自检及产物摘要。
 
 - **状态：源码已具备。** macOS 关闭红色窗口按钮后桥接继续运行，Dock 可恢复同一
   窗口及状态；只有正常 Quit 才结束桥接并执行配置恢复。
@@ -343,6 +363,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-012 · Codex 图片生成与编辑
 
+- **3.2.0 源码。** 图片 MCP 优先报告上游返回的型号，其次是网关实际解析的目标，无法确认时报告未知。图片响应字节保持原样。
+
 - **状态：2.4.2 加入 Images gateway；2.4.3 增加无感本地工具。** 图片能力与聊天模型目录
   分开发现：只接受当前 Copilot 账号返回、policy 可用、`capabilities.type` 为
   `image` 且声明 `/v1/images/generations` 或 `/v1/images/edits` 的 GPT Image 型号。
@@ -394,6 +416,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-013 · 状态栏 / 托盘品牌与 Bridge 状态菜单
 
+- **3.2.0 源码。** 开关和托盘状态按实际可用性显示。准备或恢复中的行不再由持久开关单独决定。
+
 - **状态：已随 v3.0.0 正式发布。** macOS
   状态栏使用可随菜单栏明暗和选中状态自适应的 Kobashi `<` 品牌标记，不再使用字母 `K`。
 - 下拉菜单固定显示 Claude、Codex、Grok；3.1.0 在 macOS/Windows 同步新增 Antigravity
@@ -414,6 +438,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   状态行、暂停项可点击、Bridge logo、未连接占位和 Show/Quit 生命周期，不能只替换静态字母。
 
 ### KB-014 · Antigravity 原生登录保留与 Copilot Gemini 网关
+
+- **3.2.0 源码。** GenAI 转换识别错误事件和终止标记。Chat PDF 在同一请求内复用相同字节及渲染参数的页面，每次出现仍计入总预算。Gemini CLI 搜索形态继续仅接受核验过的 0.73.0。
 
 - **状态：已随 v3.1.0 正式发布。** 独立的 loopback
   `18925` 支持原生 Chat Completions 和 GenAI 网关，升级旧 session 或首次 GitHub 登录时默认关闭。
@@ -475,6 +501,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   [非 Codex 客户端适配报告](NON_CODEX_COMPATIBILITY.md)。
 
 ### KB-015 · WorkBuddy 原生 Responses 网关与个人账号 / Remote 共存
+
+- **3.2.0 源码。** 双版本写入前增加仅含受管内容摘要的中断记录，支持再次启动时恢复。相同内容不再替换模型文件。流式工具保留调用身份，长推理文本改为增量缓冲。`none` 到最低支持档位的兼容作用于符合条件的请求，不依赖标题提示词。
 
 - **状态：已纳入 3.1.1；正式构建与发布证据见本日 3.1.1 更新记录。** 新增独立 loopback `18926`、
   默认关闭的 WorkBuddy Bridge、随机本地 gateway key、独立请求 epoch，以及 Cocoa/Win32
@@ -576,6 +604,18 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-15 · 3.2.0 配置恢复、模型目录、协议与双端生命周期
+
+- **触发及范围。** 对照[独立审查](KOBASHI_REVIEW_2026-12-15.md) R1–R10 的反例，修复启停遗留、模型行为跨版本继承、准备期间跨客户端阻塞、流终态及工具身份错误。覆盖 KB-001～010、012～015，保留 KB-011 Fast 和精确 Ultra 能力检查。旧版历史样例保留，3 个曾要求跨型号模板或无证据视觉能力的原生目录期望独立记录。
+- **状态与恢复。** `internal/bridge/{app,providers,config,codex_config,toml,workbuddy_pending}.go` 记录用户意图、实际阶段及恢复责任。写入失败撤销本轮仍可证明归属的项，用户改动保留，主动断开先终止账户再逐项恢复。新一轮不会接收旧回调。`macos/main.swift`、`internal/desktop`、`assets/native-messages.json` 共同实现取消、重试、恢复、设备码退出和版本提示。
+- **目录与适配。** `models.go`、`proxy.go`、`claude_{desktop,gateway,output}.go`、`sse.go`、`chat_stream_tools.go`、`workbuddy_chat.go`、`antigravity_{config,output,search}.go`、`chat_pdf.go`、`internal/imagemcp` 处理前述变更。删除未注册的旧 Claude 网关及其转换器，测试改走注册入口，统一额度刷新。`client_compatibility.go` 和 `workbuddy_discovery.go` 的版本范围见[兼容报告](NON_CODEX_COMPATIBILITY.md)。
+- **性能和诊断。** `diagnostics.go` 按分组统计最近 64 条记录的 p50/p95，默认关闭。首个可见事件以网关写出为准。超大事件跳过内容分析。M1 Pro 单处理器、8,192 个 16 字节合成分片，Claude 正文和 WorkBuddy 推理每流累计堆分配分别约从 593.74、587.32 MB 降至 23.21、23.93 MB。结果只适用于合成转换，不代表常驻内存、模型质量或真实网络延迟。
+- **生效。** 手动换用新安装包后生效。Codex 需完整启动才加载新 picker，已运行的 Antigravity 受管窗口按提示手动重开。WorkBuddy 模型热加载。历史版本已经丢失且没有可靠记录的值无法凭空恢复。
+- **Apple Silicon 验证。** 已运行 `go test -race -count=1 ./...`、`go vet ./...`、88 项历史服务样例、真实 Core Graphics 双页 PDF 通过模拟网关、四套隔离 Cocoa 测试以及 26 组明暗主题 WebKit 参考对比。新增状态与恢复页人工检查，保留原生登录按钮、设备卡与历史参考约 40、20 点的纵向差异。没有执行真实账户推理或第三方桌面交互验收。
+- **Windows x64 验证。** 已交叉编译测试及带 `kobashi_native_pdf` 标签的完整网关用例，运行目标 `go vet`。未在 Windows 主机执行程序、WinRT、PAC、托盘或 UI 辅助功能检查。`.github/workflows/native.yml` 增加独立串行原生 PDF 验证、界面截图和双包来源校验，本地未触发远端工作流。
+- **构建与发布。** 正式版 `v3.2.0` 使用标签工作流在 macOS 与 Windows 主机从同一提交重建，并在发布前核对来源清单、提交、主机自检、架构和安装包摘要。本地还通过 `-target all` 同一快照暂存构建，`scripts/check-native-pair.cjs` 与 SHA-256 校验通过。Mac 本地包已校验模式、架构、签名、运行自检及原生 PDF；Windows 本地包已核对 x64 GUI PE 和嵌入资源，真实 Windows 执行结果以标签工作流为准。
+- **TokenX 对照。** 逐项对比恢复日志与外部编辑冲突、账户代次和独立取消、精确模型模板、流式终态及工具分片、同请求附件预算、两端状态和同源构建检查。未核对 TokenX 代码。
 
 ### 2026-12-13 · v3.1.3：非 Codex 文档、WorkBuddy 可靠性、设备码网络与原生 UI 正式版
 

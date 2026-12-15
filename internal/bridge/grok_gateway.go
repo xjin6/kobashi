@@ -127,7 +127,7 @@ func grokRequestHeaders(token string, body object, path string) http.Header {
 }
 func (a *App) grokGateway(w http.ResponseWriter, r *http.Request) {
 	state := a.snapshot()
-	if state.Token == "" || !state.Grok {
+	if state.Token == "" || !state.Grok || !a.active("grok") {
 		grokError(w, 401, "Grok bridge not active")
 		return
 	}
@@ -202,6 +202,7 @@ func (a *App) grokGateway(w http.ResponseWriter, r *http.Request) {
 		grokError(w, 400, "A model ID is required")
 		return
 	}
+	timingCatalog(ctx)
 	raw, err := a.discoverStrict(ctx, false)
 	if err != nil {
 		fail(err)
@@ -233,6 +234,7 @@ func (a *App) grokGateway(w http.ResponseWriter, r *http.Request) {
 		grokError(w, 400, "This Copilot model does not support "+path)
 		return
 	}
+	timingRoute(ctx, body)
 	originalInitiator := grokRequestHeaders("", body, path).Get("X-Initiator")
 	aliases := map[string]string{}
 	if path == "/v1/chat/completions" {

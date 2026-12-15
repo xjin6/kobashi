@@ -86,7 +86,7 @@ func (w *Window) usage() (float64, float64, bool) {
 	u := object(w.status["usage"])
 	used, usedOK := u["creditsUsed"].(float64)
 	total, totalOK := u["entitlement"].(float64)
-	ok := usedOK && totalOK && u["unlimited"] != true && used >= 0 && total > 0 &&
+	ok := !w.disconnectFailed && usedOK && totalOK && u["unlimited"] != true && used >= 0 && total > 0 &&
 		!math.IsNaN(used) && !math.IsNaN(total) && !math.IsInf(used, 0) && !math.IsInf(total, 0)
 	return used, total, ok
 }
@@ -143,9 +143,14 @@ func (w *Window) layout() {
 		w.tokenErrorShift = (10 + w.tokenErrorHeight) / 2
 	}
 	_, _, usage := w.usage()
+	restoreY := 97
 	for i := range w.controls {
 		c := &w.controls[i]
 		before := [4]int{c.x, c.y, c.w, c.h}
+		if c.view == "restore" && provider(w.status, dashboardBridges[c.id-idRestoreFirst].field).phase == "pending_restore" {
+			c.y = restoreY
+			restoreY += 24
+		}
 		switch c.id {
 		case idConnect:
 			c.x, c.y, c.w, c.h = (400-connectWidth)/2, 230, connectWidth, 42
@@ -170,6 +175,8 @@ func (w *Window) layout() {
 			c.y = 229
 		case idBrowser:
 			c.y = 200
+		case idBackToSignIn:
+			c.y = 390
 		case idCopy:
 			label, _ := copyButtonFeedback(w.copiedUntil, time.Now())
 			c.w = measure(label, w.tiny) + 42
@@ -187,17 +194,7 @@ func (w *Window) layout() {
 			c.x, c.y, c.w, c.h = 32, 384, 336, 48
 			switch w.view {
 			case "connected":
-				c.y, c.h = 69, 16
-				notice := w.notice
-				if notice == "" {
-					notice = text(w.status["error"])
-				}
-				bounds := rect{Right: int32(c.w * w.dpi / 96)}
-				old, _, _ := gdi.NewProc("SelectObject").Call(dc, w.small)
-				proc("DrawTextW", dc, uintptr(unsafe.Pointer(wide(notice))), ^uintptr(0), uintptr(unsafe.Pointer(&bounds)), 0xc10)
-				gdi.NewProc("SelectObject").Call(dc, old)
-				c.h = max(16, min(50, int(math.Ceil(float64(bounds.Bottom)*96/float64(w.dpi)))))
-				c.y = max(60, 69-(c.h-16)/2)
+				c.x, c.y, c.w, c.h = 51, 112, 298, 30
 			case "settings":
 				c.y, c.h = 292, 26
 			case "token":
@@ -211,6 +208,11 @@ func (w *Window) layout() {
 				c.x, c.y, c.w, c.h = 32, 160, 336, 90
 			case "quitting":
 				c.y = 200
+			case "idle":
+				c.y, c.h = 320, 70
+			}
+			if w.pendingRecovery() != 0 {
+				c.x, c.y, c.w, c.h = 32, 63, 336, 32
 			}
 		}
 		if c.view == "connected" || c.view == "device" || (c.id == 12 && w.view == "device") {
@@ -278,7 +280,15 @@ func (w *Window) setKeyboardFocus(value bool) {
 }
 
 func (w *Window) syncAnimation() {
-	on := w.view == "connected" && (w.status["codexEnabled"] == true || w.status["claudeEnabled"] == true || w.status["grokEnabled"] == true || w.status["antigravityEnabled"] == true || w.status["workbuddyEnabled"] == true) && !w.highContrast
+	on := false
+	if w.view == "connected" && !w.highContrast {
+		for _, row := range dashboardBridges {
+			if provider(w.status, row.field).active() {
+				on = true
+				break
+			}
+		}
+	}
 	if w.view == "device" {
 		on = true
 	}
@@ -492,6 +502,9 @@ var dashboardBridges = []struct {
 func bridgeToggleIndex(path string) int {
 	key, ok := strings.CutPrefix(path, "/api/toggle-")
 	if !ok {
+		key, ok = strings.CutPrefix(path, "/api/cancel-")
+	}
+	if !ok {
 		return -1
 	}
 	for i, row := range dashboardBridges {
@@ -526,7 +539,7 @@ func (w *Window) bridgeLauncherEnabled(id int) bool {
 	}
 	for _, row := range dashboardBridges {
 		if row.openID == id {
-			return w.status[row.field] == true && w.status[row.supportField] == true
+			return provider(w.status, row.field).active() && w.status[row.supportField] == true
 		}
 	}
 	return false
@@ -540,19 +553,26 @@ func (w *Window) bridgeRowState(index int) (label, kind string) {
 	if w.busy && w.pendingLaunchID == row.openID {
 		return "Opening…", "opening"
 	}
-	if w.launchRestartID == row.openID {
-		return "Restart required", "error"
+	state := provider(w.status, row.field)
+	if bridgeToggleIndex(w.activePath) == index {
+		if strings.HasPrefix(w.activePath, "/api/cancel-") {
+			return launchMessages["provider_cancelling"], "opening"
+		}
+		if state.phase == "pending_restore" || state.active() {
+			return "Restoring…", "opening"
+		}
+		return "Preparing…", "opening"
 	}
-	if w.launchErrorID == row.openID {
-		return "Open failed", "error"
+	if state.phase == "pending_restore" || state.phase == "failed" || state.phase == "preparing" {
+		return state.label()
+	}
+	if message, ok := w.launches[row.openID]; ok {
+		return message.label, "error"
 	}
 	if label := w.toggleErrors[row.openID]; label != "" {
 		return label, "error"
 	}
-	if w.status[row.field] == true {
-		return "Active", "active"
-	}
-	return "Paused", "paused"
+	return state.label()
 }
 
 func bridgeAccessibleLabel(name, status string) string {
@@ -560,13 +580,21 @@ func bridgeAccessibleLabel(name, status string) string {
 }
 
 func (w *Window) syncBridgeAccessibility() {
+	compatibility := ""
+	if w.view == "connected" {
+		compatibility = workBuddyCompatibilityHint(w.status)
+	}
+	w.setWorkBuddyTooltip(compatibility)
 	ids := []int{idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy}
 	for i, row := range dashboardBridges {
 		label, _ := w.bridgeRowState(i)
 		id := ids[i]
-		before := make([]uint16, 96)
+		before := make([]uint16, 384)
 		proc("GetWindowTextW", w.control(id), uintptr(unsafe.Pointer(&before[0])), uintptr(len(before)))
 		value := bridgeAccessibleLabel(row.name, label)
+		if id == idWorkBuddy && compatibility != "" {
+			value += ". " + strings.ReplaceAll(compatibility, "\r\n", ". ")
+		}
 		if syscall.UTF16ToString(before) == value {
 			continue
 		}
@@ -662,6 +690,12 @@ func (w *Window) paintControl(c control, dc uintptr) {
 			if c.id == 3 {
 				flags = 0x824
 			}
+			if c.id == 12 && w.pendingRecovery() != 0 {
+				rgb, flags = colors.danger, 0x811
+			}
+			if c.id == 12 && w.disconnectFailed {
+				rgb = colors.danger
+			}
 			if c.id == 12 && w.view == "starting" {
 				font, flags = w.badgeFont, 0x825
 			}
@@ -737,7 +771,7 @@ func (w *Window) paintControl(c control, dc uintptr) {
 				p.line(298, 26, 302, 30, 2, colors.knob)
 				p.line(302, 30, 310, 21, 2, colors.knob)
 			}
-		case idTokenView, idBrowser, idProject, idQuit:
+		case idTokenView, idBrowser, idProject, idQuit, idBackToSignIn, idRestoreFirst, idRestoreFirst + 1, idRestoreFirst + 2, idRestoreFirst + 3, idRestoreFirst + 4:
 			rgb, font, flags := colors.accent, w.small, uintptr(0x825)
 			if c.id == idBrowser {
 				font = w.badgeFont

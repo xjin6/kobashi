@@ -120,6 +120,17 @@ func TestExistingBehaviorParity(t *testing.T) {
 					model["kobashi_verified"] = object{"multiAgentV2": true}
 				}
 				result = buildCatalog(objectList(arg(0), "models"), models)
+				// Three v2 fixtures copied another model's instructions or assumed
+				// image/search support without evidence. Keep original JS inputs.
+				if i == 38 || i == 53 || i == 57 {
+					native, err := os.ReadFile(fmt.Sprintf("testdata/catalog-native-%03d.json", i))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = json.Unmarshal(native, &expected); err != nil {
+						t.Fatal(err)
+					}
+				}
 			case "normalizeCodexRequest":
 				if obj(arg(0)) == nil {
 					result = arg(0)

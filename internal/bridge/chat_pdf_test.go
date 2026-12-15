@@ -145,3 +145,86 @@ func TestChatPDFRendersTextAndScannedPagesInOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestChatPDFReusesOnlyIdenticalRequestLocalRenders(t *testing.T) {
+	original := renderChatPDF
+	t.Cleanup(func() { renderChatPDF = original })
+	renders := 0
+	renderChatPDF = func(ctx context.Context, data []byte, limits pdfinput.Limits) ([]pdfinput.Page, error) {
+		renders++
+		return []pdfinput.Page{{Data: []byte(string(data) + "-1"), MIME: limits.MIME}, {Data: []byte(string(data) + "-2"), MIME: limits.MIME}}, nil
+	}
+	vision := object{"max_prompt_images": 7}
+	model := object{"capabilities": object{"supports": object{"vision": true}, "limits": object{"vision": vision}}}
+	dataURL := func(data string) string {
+		return "data:application/pdf;base64," + base64.StdEncoding.EncodeToString([]byte(data))
+	}
+	file := func(name, data string) object {
+		return object{"type": "file", "file": object{"filename": name, "file_data": dataURL(data)}}
+	}
+	request := func() object {
+		return object{"messages": []any{
+			object{"role": "user", "content": []any{file("before.pdf", "old")}},
+			object{"role": "assistant", "content": "ok"},
+			object{"role": "user", "content": []any{file("copy.pdf", "old"), file("new.pdf", "new"), object{"type": "image_url", "image_url": object{"url": "photo"}}}},
+		}}
+	}
+	body := request()
+	if changed, err := convertInlineChatPDFs(t.Context(), body, model); err != nil || !changed || renders != 2 {
+		t.Fatalf("repeated PDF renders=%d, changed=%v, err=%v", renders, changed, err)
+	}
+	var urls []string
+	for _, message := range arr(body["messages"]) {
+		for _, part := range arr(obj(message)["content"]) {
+			if obj(part)["type"] == "image_url" {
+				urls = append(urls, str(nested(part, "image_url", "url")))
+			}
+		}
+	}
+	if len(urls) != 7 || urls[0] != urls[2] || urls[1] != urls[3] || urls[0] == urls[1] || urls[0] == urls[4] || urls[6] != "photo" || !strings.Contains(string(jsonBytes(body)), "copy.pdf") {
+		t.Fatal("page order, name or photo changed", urls)
+	}
+	vision["max_prompt_images"] = 6
+	if _, err := convertInlineChatPDFs(t.Context(), request(), model); err == nil || !strings.Contains(err.Error(), "image limit") || renders != 4 {
+		t.Fatalf("new request reused prior cache or photo escaped budget: renders=%d err=%v", renders, err)
+	}
+
+	vision["max_prompt_images"] = 12
+	var budget chatPDFBudget
+	expand := func(ctx context.Context) error {
+		_, err := expandChatPDF(ctx, dataURL("old"), model, &budget)
+		return err
+	}
+	for range 2 {
+		if err := expand(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if renders != 5 || budget.pages != 4 || budget.inputBytes != 6 || budget.outputBytes != 20 {
+		t.Fatalf("incorrect cache hit accounting: renders=%d pages=%d input=%d output=%d", renders, budget.pages, budget.inputBytes, budget.outputBytes)
+	}
+	// Changing output format forces a new render within this budget.
+	vision["supported_media_types"] = []any{"image/png"}
+	if err := expand(t.Context()); err != nil || renders != 6 {
+		t.Fatal("wrong render format reused", renders, err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := expand(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatal("cached render ignored cancellation", err)
+	}
+	budget.pages = 11
+	if err := expand(t.Context()); err == nil {
+		t.Fatal("cached PDF exceeded remaining pages")
+	}
+	budget.pages = 6
+	budget.outputBytes = pdfinput.MaxTotalBytes - 1
+	if err := expand(t.Context()); err == nil {
+		t.Fatal("cached PDF exceeded remaining image bytes")
+	}
+	budget.outputBytes = 30
+	budget.inputBytes = (24 << 20) - 1
+	if err := expand(t.Context()); err == nil || renders != 6 {
+		t.Fatal("unexpected render or input byte limit bypass", renders, err)
+	}
+}

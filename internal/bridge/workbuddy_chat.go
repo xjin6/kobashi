@@ -78,6 +78,7 @@ type workbuddyChatPlan struct {
 	scope     workbuddyChatScope
 	history   *workbuddyChatHistory
 	recovered map[string]string
+	declared  []string
 }
 
 func (a *App) currentWorkBuddyChatScope() workbuddyChatScope {
@@ -679,6 +680,7 @@ func (a *App) workbuddyChatRequest(ctx context.Context, body object, route workb
 	}
 	if len(tools) > 0 {
 		payload["tools"] = tools
+		plan.declared = trackChatTools(tools).declared
 		if choice := body["tool_choice"]; choice != nil {
 			payload["tool_choice"] = workbuddyChatToolChoice(choice)
 		}
@@ -839,10 +841,11 @@ func (a *App) workbuddyChatResponse(body object, plan *workbuddyChatPlan) (objec
 }
 
 type workbuddyChatToolState struct {
-	Index                       int
-	ID, ItemID, Name, Signature string
-	Arguments                   strings.Builder
-	Added                       bool
+	Index int
+	chatToolIdentity
+	ItemID, Signature string
+	Arguments         strings.Builder
+	Added             bool
 }
 
 type workbuddyIndexedOutput struct {
@@ -863,25 +866,28 @@ func (p *workbuddyStreamPart) content() object {
 }
 
 type workbuddyChatStreamState struct {
-	plan                       *workbuddyChatPlan
-	responseID, model, opaque  string
-	created                    int64
-	started, doneMarker        bool
-	finish                     string
-	reasoningID, reasoningText string
-	reasoningIndex             int
-	reasoningAdded             bool
-	messageID                  string
-	messageParts               []*workbuddyStreamPart
-	messageIndex               int
-	nextIndex                  int
-	tools                      map[int]*workbuddyChatToolState
-	usage                      object
-	output                     []workbuddyIndexedOutput
+	tracker                   chatToolTracker
+	plan                      *workbuddyChatPlan
+	responseID, model, opaque string
+	created                   int64
+	started                   bool
+	finish                    string
+	reasoningID               string
+	reasoningText             strings.Builder
+	reasoningIndex            int
+	reasoningAdded            bool
+	messageID                 string
+	messageParts              []*workbuddyStreamPart
+	messageIndex              int
+	nextIndex                 int
+	tools                     map[int]*workbuddyChatToolState
+	pendingTools              []*workbuddyChatToolState
+	usage                     object
+	output                    []workbuddyIndexedOutput
 }
 
 func newWorkBuddyChatStreamState(plan *workbuddyChatPlan) *workbuddyChatStreamState {
-	return &workbuddyChatStreamState{plan: plan, responseID: "resp_workbuddy", model: workbuddyRouteClientID(plan.route), tools: map[int]*workbuddyChatToolState{}, reasoningIndex: -1, messageIndex: -1}
+	return &workbuddyChatStreamState{plan: plan, tracker: chatToolTracker{declared: plan.declared}, responseID: "resp_workbuddy", model: workbuddyRouteClientID(plan.route), tools: map[int]*workbuddyChatToolState{}, reasoningIndex: -1, messageIndex: -1}
 }
 
 func (s *workbuddyChatStreamState) base(status string, output []any) object {
@@ -938,7 +944,7 @@ func (s *workbuddyChatStreamState) reasoningDelta(w io.Writer, delta string) err
 			return err
 		}
 	}
-	s.reasoningText += delta
+	s.reasoningText.WriteString(delta)
 	return writeWorkBuddyResponseEvent(w, "response.reasoning_summary_text.delta", object{"response_id": s.responseID, "output_index": s.reasoningIndex, "item_id": s.reasoningID, "summary_index": 0, "delta": delta})
 }
 
@@ -975,38 +981,52 @@ func (s *workbuddyChatStreamState) toolDelta(w io.Writer, raw object) error {
 	}
 	state := s.tools[index]
 	if state == nil {
-		state = &workbuddyChatToolState{Index: index}
+		state = &workbuddyChatToolState{}
 		s.tools[index] = state
+		s.pendingTools = append(s.pendingTools, state)
 	}
-	if id := str(raw["id"]); id != "" {
-		if state.ID != "" && state.ID != id {
-			return errors.New("Copilot Chat tool ID changed mid-stream")
-		}
-		state.ID = id
+	if err := s.tracker.collect(index, &state.chatToolIdentity, raw); err != nil {
+		return err
 	}
-	state.Name += str(nested(raw, "function", "name"))
 	args := str(nested(raw, "function", "arguments"))
+	if !state.Added && state.Arguments.Len()+len(args) > maxChatToolArguments {
+		return errors.New("pending tool arguments exceed 8 MiB")
+	}
 	state.Arguments.WriteString(args)
 	if signature := str(nested(raw, "extra_content", "google", "thought_signature")); signature != "" {
 		state.Signature = signature
 	}
-	if state.ID == "" || state.Name == "" {
-		return nil
-	}
-	if !state.Added && state.Arguments.Len() == 0 {
-		return nil
-	}
 	if !state.Added {
+		return s.publishTools(w, false)
+	}
+	return s.publishArguments(w, state, args)
+}
+
+// A later parallel call must not overtake a fragmented name. The final
+// pass also releases valid short names that prefix another declaration.
+func (s *workbuddyChatStreamState) publishTools(w io.Writer, final bool) error {
+	for len(s.pendingTools) > 0 {
+		state := s.pendingTools[0]
+		if !final && (state.id == "" || state.name == "" || state.pendingName) {
+			break
+		}
+		s.pendingTools = s.pendingTools[1:]
 		state.Added = true
-		state.ItemID = "fc_" + state.ID
+		state.ItemID = "fc_" + state.id
 		state.Index = s.nextIndex
 		s.nextIndex++
-		item := object{"id": state.ItemID, "type": "function_call", "status": "in_progress", "call_id": state.ID, "name": s.plan.names.original(state.Name), "arguments": ""}
+		item := object{"id": state.ItemID, "type": "function_call", "status": "in_progress", "call_id": state.id, "name": s.plan.names.original(state.name), "arguments": ""}
 		if err := writeWorkBuddyResponseEvent(w, "response.output_item.added", object{"response_id": s.responseID, "output_index": state.Index, "item": item}); err != nil {
 			return err
 		}
-		args = state.Arguments.String()
+		if err := s.publishArguments(w, state, state.Arguments.String()); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func (s *workbuddyChatStreamState) publishArguments(w io.Writer, state *workbuddyChatToolState, args string) error {
 	if args != "" {
 		return writeWorkBuddyResponseEvent(w, "response.function_call_arguments.delta", object{"response_id": s.responseID, "output_index": state.Index, "item_id": state.ItemID, "delta": args})
 	}
@@ -1022,11 +1042,11 @@ func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 	sort.Ints(indices)
 	for _, index := range indices {
 		state := s.tools[index]
-		if state.ID == "" || state.Name == "" {
+		if state.id == "" || state.name == "" {
 			return errors.New("Copilot Chat stream ended with an incomplete tool call")
 		}
 		if state.Signature != "" {
-			signatures[state.ID] = state.Signature
+			signatures[state.id] = state.Signature
 		}
 	}
 	if !s.reasoningAdded && (s.opaque != "" || len(signatures) > 0) {
@@ -1041,18 +1061,18 @@ func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 	}
 	envelope := encodeWorkBuddyChatEnvelope(str(s.plan.route.Model["id"]), s.opaque, signatures)
 	if s.reasoningAdded {
-		if s.reasoningText != "" {
-			if err := writeWorkBuddyResponseEvent(w, "response.reasoning_summary_text.done", object{"response_id": s.responseID, "output_index": s.reasoningIndex, "item_id": s.reasoningID, "summary_index": 0, "text": s.reasoningText}); err != nil {
+		if s.reasoningText.Len() != 0 {
+			if err := writeWorkBuddyResponseEvent(w, "response.reasoning_summary_text.done", object{"response_id": s.responseID, "output_index": s.reasoningIndex, "item_id": s.reasoningID, "summary_index": 0, "text": s.reasoningText.String()}); err != nil {
 				return err
 			}
-			part := object{"type": "summary_text", "text": s.reasoningText}
+			part := object{"type": "summary_text", "text": s.reasoningText.String()}
 			if err := writeWorkBuddyResponseEvent(w, "response.reasoning_summary_part.done", object{"response_id": s.responseID, "output_index": s.reasoningIndex, "item_id": s.reasoningID, "summary_index": 0, "part": part}); err != nil {
 				return err
 			}
 		}
 		item := object{"id": s.reasoningID, "type": "reasoning", "summary": []any{}}
-		if s.reasoningText != "" {
-			item["summary"] = []any{object{"type": "summary_text", "text": s.reasoningText}}
+		if s.reasoningText.Len() != 0 {
+			item["summary"] = []any{object{"type": "summary_text", "text": s.reasoningText.String()}}
 		}
 		if envelope != "" {
 			item["encrypted_content"] = envelope
@@ -1086,31 +1106,19 @@ func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 		}
 		s.output = append(s.output, workbuddyIndexedOutput{index: s.messageIndex, item: item})
 	}
+	if err := s.publishTools(w, true); err != nil {
+		return err
+	}
 	for _, index := range indices {
 		state := s.tools[index]
 		arguments := state.Arguments.String()
 		if arguments == "" {
 			arguments = "{}"
 		}
-		if !state.Added {
-			state.Added = true
-			state.Index = s.nextIndex
-			s.nextIndex++
-			state.ItemID = "fc_" + state.ID
-			item := object{"id": state.ItemID, "type": "function_call", "status": "in_progress", "call_id": state.ID, "name": s.plan.names.original(state.Name), "arguments": ""}
-			if err := writeWorkBuddyResponseEvent(w, "response.output_item.added", object{"response_id": s.responseID, "output_index": state.Index, "item": item}); err != nil {
-				return err
-			}
-			if arguments != "{}" {
-				if err := writeWorkBuddyResponseEvent(w, "response.function_call_arguments.delta", object{"response_id": s.responseID, "output_index": state.Index, "item_id": state.ItemID, "delta": arguments}); err != nil {
-					return err
-				}
-			}
-		}
 		if err := writeWorkBuddyResponseEvent(w, "response.function_call_arguments.done", object{"response_id": s.responseID, "output_index": state.Index, "item_id": state.ItemID, "arguments": arguments}); err != nil {
 			return err
 		}
-		item := object{"id": state.ItemID, "type": "function_call", "status": "completed", "call_id": state.ID, "name": s.plan.names.original(state.Name), "arguments": arguments}
+		item := object{"id": state.ItemID, "type": "function_call", "status": "completed", "call_id": state.id, "name": s.plan.names.original(state.name), "arguments": arguments}
 		if state.Signature != "" {
 			item["extra_content"] = object{"google": object{"thought_signature": state.Signature}}
 		}
@@ -1118,7 +1126,7 @@ func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 			return err
 		}
 		s.output = append(s.output, workbuddyIndexedOutput{index: state.Index, item: item})
-		s.plan.history.record(s.plan.scope, s.plan.route.ID, state.ID, workbuddyCachedCall{Name: state.Name, Arguments: arguments, Signature: state.Signature, Opaque: s.opaque})
+		s.plan.history.record(s.plan.scope, s.plan.route.ID, state.id, workbuddyCachedCall{Name: state.name, Arguments: arguments, Signature: state.Signature, Opaque: s.opaque})
 	}
 	return nil
 }
@@ -1126,23 +1134,7 @@ func (s *workbuddyChatStreamState) finishOutput(w io.Writer) error {
 func (a *App) workbuddyChatStream(input io.Reader, output io.Writer, plan *workbuddyChatPlan) error {
 	state := newWorkBuddyChatStreamState(plan)
 	upstreamFailed := errors.New("Copilot Chat emitted a terminal error")
-	err := readSSE(input, func(event sseEvent) error {
-		value, eventType := event.data()
-		if value == nil {
-			for _, line := range event.lines {
-				if data, ok := strings.CutPrefix(line, "data:"); ok && strings.TrimSpace(data) != "" {
-					if strings.TrimSpace(data) == "[DONE]" {
-						state.doneMarker = true
-						return nil
-					}
-					return errors.New("Copilot Chat returned invalid SSE data")
-				}
-			}
-			return nil
-		}
-		if value["type"] == nil && eventType == "error" {
-			value["type"] = eventType
-		}
+	doneMarker, err := readConvertedSSE(input, func(value object) error {
 		if detail := parseError(value); detail != nil {
 			if err := state.start(output); err != nil {
 				return err
@@ -1214,7 +1206,7 @@ func (a *App) workbuddyChatStream(input io.Reader, output io.Writer, plan *workb
 	if err != nil {
 		return err
 	}
-	if !state.doneMarker || state.finish == "" {
+	if !doneMarker || state.finish == "" {
 		return io.ErrUnexpectedEOF
 	}
 	status, incomplete := workbuddyResponseStatus(state.finish)

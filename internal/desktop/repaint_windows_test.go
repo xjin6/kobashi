@@ -458,3 +458,162 @@ func TestWindowsInteractivePreview(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsProviderActionsAndIndependentLaunchFeedback(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	root := t.TempDir()
+	a, err := bridge.New(bridge.Options{Home: root, CodexHome: filepath.Join(root, ".codex")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	defer a.Stop()
+	w.polling.Store(true)
+	w.client = &http.Client{Transport: previewTransport(func(r *http.Request) (*http.Response, error) {
+		code, body := 200, "{}"
+		switch r.URL.Path {
+		case "/api/claude/open", "/api/disconnect":
+			code, body = 400, `{"error":"desktop_not_found"}`
+		case "/api/cancel-codex":
+			body = `{"providers":{"codex":{"phase":"paused"},"workbuddy":{"phase":"failed","reason":"catalog_unavailable"}}}`
+		case "/api/toggle-workbuddy":
+			body = `{"providers":{"codex":{"phase":"paused"},"workbuddy":{"phase":"active"}}}`
+		case "/api/toggle-claude":
+			body = `{"providers":{"claude":{"phase":"paused"}}}`
+		default:
+			return nil, fmt.Errorf("unexpected path %q", r.URL.Path)
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	press := func(id int, path string) {
+		t.Helper()
+		w.command(id)
+		select {
+		case e := <-w.events:
+			if e.path != path {
+				t.Fatalf("expected %s got %s", path, e.path)
+			}
+			w.accept(e)
+		case <-time.After(3 * time.Second):
+			t.Fatal("no reply for " + path)
+		}
+	}
+	w.status["providers"] = map[string]any{
+		"codex":     map[string]any{"phase": "preparing"},
+		"workbuddy": map[string]any{"phase": "failed", "reason": "catalog_unavailable"},
+	}
+	w.render()
+	if proc("IsWindowEnabled", w.control(idOpenCodex)) != 0 || proc("IsWindowEnabled", w.control(idCodex)) == 0 {
+		t.Fatal("preparation should allow only cancellation")
+	}
+	press(idOpenClaude, "/api/claude/open")
+	until := w.launches[idOpenClaude].until
+	press(idCodex, "/api/cancel-codex")
+	if label, _ := w.bridgeRowState(4); label != "Catalog failed · Retry" {
+		t.Fatal("unrelated cancellation lost provider error", label)
+	}
+	press(idWorkBuddy, "/api/toggle-workbuddy")
+	if !w.bridgeLauncherEnabled(idOpenWorkBuddy) || until.IsZero() || w.launches[idOpenClaude].until != until {
+		t.Fatal("other controls changed Claude's deadline or retry failed")
+	}
+	if !w.launches.expire(until) {
+		t.Fatal("Claude launch failure never expired")
+	}
+	w.render()
+	if label, _ := w.bridgeRowState(0); label != "Active" {
+		t.Fatal(label)
+	}
+	w.post("/api/disconnect", map[string]any{})
+	select {
+	case e := <-w.events:
+		w.accept(e)
+	case <-time.After(3 * time.Second):
+		t.Fatal("disconnect timeout")
+	}
+	if !w.disconnectFailed || w.view != "connected" || proc("IsWindowVisible", w.control(12)) == 0 || proc("IsWindowVisible", w.control(8)) != 0 {
+		t.Fatal("could not see disconnect failure")
+	}
+	w.disconnectFailed = false
+	w.setText(idToken, "old input")
+	w.accept(event{path: "/api/disconnect", value: map[string]any{"next": "token", "providers": map[string]any{"claude": map[string]any{"phase": "pending_restore"}}}})
+	if w.view != "token" || w.tokenValue() != "" || proc("IsWindowVisible", w.control(idRestoreFirst)) == 0 || proc("GetFocus") != w.control(idToken) {
+		t.Fatal("no signed-out recovery or empty focused token field")
+	}
+	w.command(idConnect)
+	if w.busy || proc("IsWindowEnabled", w.control(idConnect)) != 0 {
+		t.Fatal("sign-in allowed before pending restore")
+	}
+	press(idRestoreFirst, "/api/toggle-claude")
+	if proc("IsWindowVisible", w.control(idRestoreFirst)) != 0 {
+		t.Fatal("completed restore still offered")
+	}
+}
+
+func TestWindowsDeviceTerminalAndPendingPolls(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	w.polling.Store(true)
+	w.status["connected"] = false
+	now := time.Now()
+	for _, reason := range []string{"expired_token", "access_denied", "no_copilot", "network", "local_expiry", "authorization_pending", "slow_down"} {
+		w.device, w.code, w.verification, w.view = "fixture", "CODE", "synthetic", "device"
+		w.interval = 5 * time.Second
+		w.nextPoll, w.deviceExpiry = now, now.Add(time.Hour)
+		w.render()
+		if proc("IsWindowVisible", w.control(idBackToSignIn)) == 0 {
+			t.Fatal("no visible keyboard-accessible exit")
+		}
+		if reason == "local_expiry" {
+			w.deviceExpiry = now
+			w.pollDevice(now)
+		} else {
+			e := event{path: "/api/poll", revision: w.stateRevision, value: map[string]any{"pending": reason == "authorization_pending" || reason == "slow_down", "reason": reason}}
+			if reason == "network" {
+				e.err = errors.New("synthetic")
+			}
+			w.accept(e)
+		}
+		if reason == "authorization_pending" || reason == "slow_down" {
+			want := 5 * time.Second
+			if reason == "slow_down" {
+				want += 5 * time.Second
+			}
+			if w.device == "" || w.interval != want || !w.nextPoll.After(now) {
+				t.Fatal("incorrect next poll", reason, w.interval)
+			}
+			w.command(idBackToSignIn)
+			continue
+		}
+		if w.view != "idle" || w.notice == "" || w.device != "" || w.code != "" || w.verification != "" || proc("IsWindowVisible", w.control(idTokenView)) == 0 || proc("GetFocus") != w.control(idConnect) {
+			t.Fatal("terminal login did not recover", reason, w.view, w.notice)
+		}
+		w.pollDevice(now.Add(time.Hour))
+		if w.busy {
+			t.Fatal("terminal login was replayed")
+		}
+	}
+	w.device, w.view = "new fixture", "device"
+	w.accept(event{path: "/api/poll", revision: w.stateRevision - 1, value: map[string]any{"reason": "access_denied"}})
+	if w.device != "new fixture" {
+		t.Fatal("old callback cleared the new login")
+	}
+}
+
+func TestWorkBuddyCompatibilityUsesNativeTooltip(t *testing.T) {
+	w := isolatedPaintWindow(t, 144)
+	w.status["workbuddyCompatibility"] = []any{map[string]any{"edition": "international", "version": "5.13.1", "reason": "unsupported_version"}}
+	w.render()
+	const getToolCount = 0x400 + 13
+	if w.compatibilityTip.handle == 0 || proc("SendMessageW", w.compatibilityTip.handle, getToolCount, 0, 0) != 3 {
+		t.Fatal("tooltip missing from the row, switch or launcher")
+	}
+	var title [256]uint16
+	proc("GetWindowTextW", w.control(idWorkBuddy), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+	if !strings.Contains(syscall.UTF16ToString(title[:]), "WorkBuddy AI 5.13.1 — Unsupported version") {
+		t.Fatal("missing version in the accessible name")
+	}
+	w.view = "idle"
+	w.render()
+	if w.compatibilityTip.handle != 0 {
+		t.Fatal("stale compatibility tooltip after leaving connected view")
+	}
+}

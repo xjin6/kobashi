@@ -2,8 +2,9 @@ package desktop
 
 import (
 	"encoding/json"
-	"github.com/xjin6/kobashi/assets"
 	"strings"
+
+	"github.com/xjin6/kobashi/assets"
 )
 
 var launchMessages = func() map[string]string {
@@ -31,4 +32,25 @@ func launchError(path, code string) string {
 		message = launchMessages["launch_failed"]
 	}
 	return strings.ReplaceAll(message, "{app}", name)
+}
+
+func workBuddyCompatibilityHint(status map[string]any) string {
+	installations, _ := status["workbuddyCompatibility"].([]any)
+	var hints []string
+	for _, entry := range installations {
+		row, _ := entry.(map[string]any)
+		edition, _ := row["edition"].(string)
+		name := map[string]string{"domestic": "WorkBuddy", "international": "WorkBuddy AI", "custom": "WorkBuddy"}[edition]
+		reason, _ := row["reason"].(string)
+		version, _ := row["version"].(string)
+		explanation := launchMessages["workbuddy_"+reason]
+		if name == "" || explanation == "" || (version == "" && reason == "not_verified") {
+			continue
+		}
+		if version != "" {
+			name += " " + version
+		}
+		hints = append(hints, name+" — "+explanation)
+	}
+	return strings.Join(hints, "\r\n")
 }

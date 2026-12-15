@@ -19,7 +19,7 @@ func (a *App) getUsage(ctx context.Context) object {
 	if account == "" {
 		return nil
 	}
-	if previous != nil && time.Since(at) < time.Minute {
+	if time.Since(at) < time.Minute {
 		return previous
 	}
 	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -30,6 +30,7 @@ func (a *App) getUsage(ctx context.Context) object {
 	if gen != a.accountGeneration || account != a.state.Token {
 		return nil
 	}
+	a.usageAt = time.Now()
 	snapshot := obj(nested(value, "quota_snapshots", "premium_interactions"))
 	if err != nil || status != 200 || snapshot == nil {
 		return previous
@@ -40,6 +41,5 @@ func (a *App) getUsage(ctx context.Context) object {
 		reset = value["quota_reset_date"]
 	}
 	a.usage = object{"creditsUsed": number(snapshot["credits_used"]), "entitlement": entitlement, "unlimited": snapshot["unlimited"] == true || entitlement <= 0, "resetDate": reset}
-	a.usageAt = time.Now()
 	return a.usage
 }

@@ -255,3 +255,40 @@ func TestAntigravityHostedSearchAuthRetry(t *testing.T) {
 		t.Fatal("hosted search auth retry failed", w.Code, calls.Load(), w.Body.String())
 	}
 }
+
+func TestAntigravitySearchActionSourcesWithoutAnnotations(t *testing.T) {
+	for _, native := range []bool{true, false} {
+		route := antigravityModels([]object{antigravityTestModel()})[0]
+		plan, err := planAntigravitySearchQuery("current Go stable release", route, []object{antigravityTestModel(), antigravitySearchHelperModel()}, native)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture := antigravitySearchFixture()
+		items := arr(fixture["output"])
+		delete(obj(arr(obj(items[1])["content"])[0]), "annotations")
+		action := obj(obj(items[0])["action"])
+		action["sources"] = append(arr(action["sources"]), object{"url": "https://go.dev/dl/?utm_source=duplicate"})
+		answer, err := runClaudeSearch(plan.Search, object{}, func(claudeRoute, object) (object, error) { return fixture, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := antigravitySearchResult(answer, plan, route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if native {
+			text := str(nested(arr(got["choices"])[0], "message", "content"))
+			if !strings.Contains(text, "official downloads page") || strings.Count(text, "https://go.dev/dl/") != 1 {
+				t.Fatalf("missing or duplicate source: %q", text)
+			}
+		} else {
+			chunks := arr(nested(arr(got["candidates"])[0], "groundingMetadata", "groundingChunks"))
+			if len(chunks) != 1 || nested(chunks[0], "web", "uri") != "https://go.dev/dl/" {
+				t.Fatal(chunks)
+			}
+		}
+		if _, err := antigravitySearchResult(object{"content": []any{object{"type": "text", "text": "unverified summary"}}}, plan, route); err == nil {
+			t.Fatal("accepted summary without verified sources")
+		}
+	}
+}

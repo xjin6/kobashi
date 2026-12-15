@@ -34,13 +34,32 @@ jobs:
       - name: Check retained v2.4.3 service oracle
         if: matrix.target == 'windows'
         run: node scripts/service-parity-fixtures.cjs --check
+      - name: Test paired build checks
+        run: node --test scripts/check-native-pair.test.cjs
       - name: Test shared core and platform code
+        env:
+          KOBASHI_UI_CAPTURE_DIR: ${{ github.workspace }}/output/native-ui
         run: go test -race ./...
+      - name: Exercise the complete Windows PDF bridge serially
+        if: matrix.target == 'windows'
+        run: go test -p 1 -parallel 1 -count=1 -tags=kobashi_native_pdf -run '^TestNativePDFGateway$' ./internal/bridge
       - name: Vet shared core and platform code
         run: go vet ./...
       - name: Test Cocoa lifecycle and visuals
         if: matrix.target == 'darwin'
         run: go run ./cmd/build -test-mac
+      - name: Compare isolated Cocoa and WebKit reference views
+        if: matrix.target == 'darwin'
+        run: |
+          node macos/tests/visual-check.cjs output/native-ui
+          python3 -m venv "$RUNNER_TEMP/visual-tools"
+          "$RUNNER_TEMP/visual-tools/bin/python" -m pip install Pillow
+          "$RUNNER_TEMP/visual-tools/bin/python" scripts/compare-native-ui.py output/native-ui --require-dashboard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-ui-${{ matrix.target }}
+          path: output/native-ui
+          if-no-files-found: error
       - name: Build and verify native package
         run: go run ./cmd/build -target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
@@ -67,6 +86,13 @@ jobs:
           pattern: kobashi-installer-*
           path: release-assets
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kobashi-provenance-*
+          path: release-records
+          merge-multiple: true
+      - name: Verify both host checks, revisions, source manifests and installer hashes
+        run: node scripts/check-native-pair.cjs
       - name: Verify tag and assemble release manifest
         shell: bash
         run: |

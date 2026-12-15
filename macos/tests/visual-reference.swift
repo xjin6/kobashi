@@ -18,7 +18,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         try! FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused"] {fixtures.append((theme,view))}}
+        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused","provider-phases","restore"] {fixtures.append((theme,view))}}
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addUserScript(WKUserScript(source: """
@@ -53,7 +53,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         let script="""
         (()=>{
           applyTheme('\(theme)');
-          show('\(view == "device" ? "waiting" : (["idle","token","token-error"].contains(view) ? "idle":"connected"))');
+          show('\(view == "device" ? "waiting" : (["idle","token","token-error","restore"].contains(view) ? "idle":"connected"))');
           revealToken(\(["token","token-error"].contains(view) ? "true":"false"));
           document.activeElement?.blur();
           syncStatus({username:'example',claudeEnabled:\(view=="all-paused" ? "false":"true"),codexEnabled:\(view=="all-paused" ? "false":"true"),grokEnabled:false,
@@ -96,6 +96,34 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           \(view=="token-error" ? "document.getElementById('token-input').value='example';tokenFail('invalid_token');document.getElementById('token-input').setSelectionRange(0,0);document.getElementById('token-input').blur();" : "")
           \(view=="connected-launch-error" ? "document.getElementById('claude-launch').classList.add('launch-error');document.getElementById('claude-text').textContent='Open failed';document.getElementById('claude-dot').className='dot dot-error';" : "")
           \(view=="connected-toggle-error" ? "document.getElementById('workbuddy-text').textContent='Unsupported app';document.getElementById('workbuddy-text').style.color='var(--disconnect-color)';document.getElementById('workbuddy-dot').className='dot dot-error';" : "")
+          // The legacy HTML predates recovery actions. Add them only to this
+          // offline fixture, in the same viewport as the native controls.
+          document.querySelectorAll('.recovery-preview').forEach(e=>e.remove());
+          document.querySelector('#view-idle>.btn').style.opacity = '\(view)'==='restore'?'.45':'';
+          const preview=(text,y,link)=>{
+            let e=document.createElement('div');e.className='recovery-preview';
+            e.textContent=text;
+            e.style.cssText='position:fixed;z-index:2;left:32px;top:'+y+'px;width:336px;line-height:22px;font-size:12px;text-align:center;color:var('+(link?'--accent1':'--disconnect-color')+')';
+            document.body.appendChild(e);
+          };
+          if ('\(view)'==='device') preview('Back to sign in',387,true);
+          if ('\(view)'==='restore') {
+            preview('Retry restoring Claude settings',94,true);
+            preview('Retry restoring WorkBuddy settings',118,true);
+            preview('Restore these settings before signing in.',60,false);
+          }
+          if ('\(view)'==='provider-phases') {
+            setToggle('codex',false);
+            for (const [key,value] of [['codex','Preparing… · Cancel'],['antigravity','Restart required'],['workbuddy','Catalog failed · Retry']]) {
+              const label=document.getElementById(key+'-text');
+              label.textContent=value;
+              label.style.color=key==='codex'?'var(--accent1)':'var(--disconnect-color)';
+              document.getElementById(key+'-dot').className='dot '+(key==='codex'?'dot-green':'dot-error');
+            }
+            document.getElementById('antigravity-toggle').classList.add('on');
+          } else {
+            document.getElementById('codex-text').style.color='';
+          }
           document.getElementById('visual-style')?.remove();
           let style=document.createElement('style');style.id='visual-style';
           style.textContent=`
@@ -124,7 +152,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           document.head.appendChild(style);
           document.getAnimations().forEach(a=>{a.pause();a.currentTime=\(phase*1000)});
           window.kobashiRepaintAnim();
-          const selectors=['.card','.logo','.logo svg','h1','#theme-btn','#view-idle>.btn','#token-teaser','#token-area','#token-input','#token-submit','.err','.err svg','#token-errmsg','.code-box','.code-box>div','.user-code','.btn-copy','.status','.acct','.user-badge','.btn-disconnect','.usage','.usage-row','.usage-label','.usage-num','.usage-num b','.track','#bridge-list','.panel','.panel-row','.panel-label','.panel-value','.bridge-logo','.toggle','.knob','.dot'];
+          const selectors=['.recovery-preview','.card','.logo','.logo svg','h1','#theme-btn','#view-idle>.btn','#token-teaser','#token-area','#token-input','#token-submit','.err','.err svg','#token-errmsg','.code-box','.code-box>div','.user-code','.btn-copy','.status','.acct','.user-badge','.btn-disconnect','.usage','.usage-row','.usage-label','.usage-num','.usage-num b','.track','#bridge-list','.panel','.panel-row','.panel-label','.panel-value','.bridge-logo','.toggle','.knob','.dot'];
           let metrics={viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},theme:'\(theme)',view:'\(view)',phase:\(phase),elements:[]};
           const measure=document.createElement('canvas').getContext('2d');metrics.monospace={};for(const font of ['800 32px "SF Mono",Consolas,monospace','bold 32px Menlo','800 32px monospace']){measure.font=font;metrics.monospace[font]=measure.measureText('ABCD-1234').width;}
           for(const selector of selectors) document.querySelectorAll(selector).forEach((e,i)=>{

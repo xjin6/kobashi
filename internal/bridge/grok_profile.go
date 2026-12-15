@@ -16,7 +16,65 @@ import (
 
 type grokProvider struct {
 	ID, Name, Backend, Active string
-	Models                    []object
+	Models                    []grokProfileModel
+}
+
+// Both native clients project the same reviewed model list. Native-only
+// settings can be retained during refresh without influencing Grok Build.
+type grokProfileModel struct {
+	ID, Name       string
+	ContextWindow  int64
+	Vision         *bool
+	Efforts        []string
+	nativeSettings object
+}
+
+func (m grokProfileModel) nativeEfforts() []object {
+	var result []object
+	for _, id := range m.Efforts {
+		row := object{"id": id, "name": id}
+		for _, old := range arr(m.nativeSettings["efforts"]) {
+			if obj(old)["id"] == id {
+				for k, v := range obj(old) {
+					row[k] = v
+				}
+			}
+		}
+		result = append(result, row)
+	}
+	return result
+}
+func (m grokProfileModel) MarshalJSON() ([]byte, error) {
+	row := copyObject(m.nativeSettings)
+	row["id"], row["name"] = m.ID, m.Name
+	delete(row, "supportsVision")
+	delete(row, "contextWindow")
+	delete(row, "efforts")
+	if m.ContextWindow > 0 {
+		row["contextWindow"] = m.ContextWindow
+	}
+	if m.Vision != nil {
+		row["supportsVision"] = *m.Vision
+	}
+	if len(m.Efforts) > 0 {
+		row["efforts"] = m.nativeEfforts()
+	}
+	return json.Marshal(row)
+}
+
+func (p grokProvider) selected() grokProfileModel {
+	for _, m := range p.Models {
+		if m.ID == p.Active {
+			return m
+		}
+	}
+	return p.Models[0]
+}
+func (p grokProvider) childID(index int, children map[string]string) string {
+	if id := children[p.Models[index].ID]; id != "" {
+		return id
+	}
+	return p.ID + "__" + strconv.Itoa(index+1)
 }
 
 var grokProfileMu sync.Mutex
@@ -48,12 +106,12 @@ func grokDesktopProviders(catalog object) ([]grokProvider, error) {
 			continue
 		}
 		seen[id] = true
-		efforts := []any{}
+		efforts := []string{}
 		seenEffort := map[string]bool{}
 		for _, effort := range stringsOf(model["reasoning_efforts"]) {
 			if strings.TrimSpace(effort) != "" && !seenEffort[effort] {
 				seenEffort[effort] = true
-				efforts = append(efforts, object{"id": effort, "name": effort})
+				efforts = append(efforts, effort)
 			}
 		}
 		group := backend + ":" + strconv.FormatBool(len(efforts) > 0)
@@ -72,15 +130,12 @@ func grokDesktopProviders(catalog object) ([]grokProvider, error) {
 		if name == "" {
 			name = id
 		}
-		row := object{"id": id, "name": name}
+		row := grokProfileModel{ID: id, Name: name, Efforts: efforts}
 		if n := number(model["context_window"]); n > 0 && n == float64(int64(n)) {
-			row["contextWindow"] = n
+			row.ContextWindow = int64(n)
 		}
 		if vision, ok := model["supports_vision"].(bool); ok {
-			row["supportsVision"] = vision
-		}
-		if len(efforts) > 0 {
-			row["efforts"] = efforts
+			row.Vision = &vision
 		}
 		providers[index].Models = append(providers[index].Models, row)
 	}
@@ -88,7 +143,7 @@ func grokDesktopProviders(catalog object) ([]grokProvider, error) {
 		return nil, errors.New("no_grok_models")
 	}
 	for i, p := range providers {
-		if len(arr(p.Models[0]["efforts"])) == 0 {
+		if len(p.Models[0].Efforts) == 0 {
 			if _, ok := groups[p.Backend+":true"]; ok {
 				providers[i].ID += "-fixed"
 				providers[i].Name += " · Fixed effort"
@@ -111,39 +166,31 @@ func grokProfileConfig(providers []grokProvider, base, key string, children map[
 	}
 	commonOrder := []string{"base_url", "api_key", "api_backend", "app_provider_mode", "supports_reasoning_effort", "name", "model", "app_models", "app_parent_provider", "context_window", "app_supports_vision", "app_efforts"}
 	for _, provider := range providers {
-		first := provider.Models[0]
-		for _, m := range provider.Models {
-			if m["id"] == provider.Active {
-				first = m
-			}
-		}
-		common := object{"base_url": base, "api_key": key, "api_backend": provider.Backend, "app_provider_mode": "generic", "supports_reasoning_effort": len(arr(first["efforts"])) > 0}
+		first := provider.selected()
+		common := object{"base_url": base, "api_key": key, "api_backend": provider.Backend, "app_provider_mode": "generic", "supports_reasoning_effort": len(first.Efforts) > 0}
 		parent := copyObject(common)
 		parent["name"] = provider.Name
-		parent["model"] = first["id"]
+		parent["model"] = first.ID
 		parent["app_models"] = string(jsonBytes(provider.Models))
-		if n := number(first["contextWindow"]); n > 0 {
+		if n := first.ContextWindow; n > 0 {
 			parent["context_window"] = n
 		}
-		if b, ok := first["supportsVision"].(bool); ok {
-			parent["app_supports_vision"] = strconv.FormatBool(b)
+		if first.Vision != nil {
+			parent["app_supports_vision"] = strconv.FormatBool(*first.Vision)
 		}
-		if first["efforts"] != nil {
-			parent["app_efforts"] = string(jsonBytes(first["efforts"]))
+		if len(first.Efforts) > 0 {
+			parent["app_efforts"] = string(jsonBytes(first.nativeEfforts()))
 		}
 		section(provider.ID, parent, commonOrder)
 		for i, model := range provider.Models {
 			child := copyObject(common)
-			child["name"] = model["name"]
-			child["model"] = model["id"]
+			child["name"] = model.Name
+			child["model"] = model.ID
 			child["app_parent_provider"] = provider.ID
-			if n := number(model["contextWindow"]); n > 0 {
-				child["context_window"] = n
+			if model.ContextWindow > 0 {
+				child["context_window"] = model.ContextWindow
 			}
-			id := children[str(model["id"])]
-			if id == "" {
-				id = provider.ID + "__" + strconv.Itoa(i+1)
-			}
+			id := provider.childID(i, children)
 			section(id, child, commonOrder)
 		}
 	}
@@ -350,7 +397,7 @@ func refreshGrokConfig(source string, settings object, providers []grokProvider,
 	current := map[string]bool{}
 	for _, p := range providers {
 		for _, m := range p.Models {
-			current[str(m["id"])] = true
+			current[m.ID] = true
 		}
 	}
 	if chosen := str(settings["modelId"]); chosen != "" && !current[chosen] && !owned[chosen] && !grokModelID.MatchString(chosen) {
@@ -368,13 +415,13 @@ func refreshGrokConfig(source string, settings object, providers []grokProvider,
 				return fail()
 			}
 			for _, m := range provider.Models {
-				if m["id"] == parent.text("model") {
+				if m.ID == parent.text("model") {
 					provider.Active = parent.text("model")
 				}
 			}
 		}
 		for _, row := range provider.Models {
-			id := str(row["id"])
+			id := row.ID
 			if children[id] != "" {
 				continue
 			}
@@ -390,46 +437,17 @@ func refreshGrokConfig(source string, settings object, providers []grokProvider,
 			previousOrder[str(m["id"])] = i
 		}
 		for j, row := range provider.Models {
-			var saved object
-			for _, m := range previous {
-				if m["id"] == row["id"] {
-					saved = m
-					break
+			if idx, ok := previousOrder[row.ID]; ok {
+				saved := previous[idx]
+				provider.Models[j].nativeSettings = saved
+				if name := str(saved["name"]); name != "" {
+					provider.Models[j].Name = name
 				}
 			}
-			if saved == nil {
-				continue
-			}
-			next := copyObject(saved)
-			delete(next, "contextWindow")
-			delete(next, "supportsVision")
-			delete(next, "efforts")
-			for k, v := range row {
-				next[k] = v
-			}
-			if str(saved["name"]) != "" {
-				next["name"] = saved["name"]
-			}
-			if arr(row["efforts"]) != nil && arr(saved["efforts"]) != nil {
-				efforts := []any{}
-				for _, v := range arr(row["efforts"]) {
-					effort := copyObject(obj(v))
-					for _, old := range arr(saved["efforts"]) {
-						if obj(old)["id"] == effort["id"] {
-							for k, v := range obj(old) {
-								effort[k] = v
-							}
-						}
-					}
-					efforts = append(efforts, effort)
-				}
-				next["efforts"] = efforts
-			}
-			provider.Models[j] = next
 		}
 		sort.SliceStable(provider.Models, func(i, j int) bool {
-			a, okA := previousOrder[str(provider.Models[i]["id"])]
-			b, okB := previousOrder[str(provider.Models[j]["id"])]
+			a, okA := previousOrder[provider.Models[i].ID]
+			b, okB := previousOrder[provider.Models[j].ID]
 			if !okA {
 				return false
 			}
@@ -437,7 +455,7 @@ func refreshGrokConfig(source string, settings object, providers []grokProvider,
 		})
 		if grokParentID.MatchString(oldDefault) {
 			for _, m := range provider.Models {
-				if m["id"] == oldDefaultModel {
+				if m.ID == oldDefaultModel {
 					provider.Active = oldDefaultModel
 				}
 			}
@@ -651,7 +669,7 @@ func ensureGrokProfile(directory string, catalog object, base, key string) (stri
 		if e = writeAtomic(filepath.Join(home, "config.toml"), []byte(grokProfileConfig(providers, base, key, nil))); e != nil {
 			return "", "", e
 		}
-		settings := object{"theme": "system", "permissionPolicy": "ask", "mode": "agent", "proxyMode": "system", "onboardingDone": true, "setupSkipped": false, "setupWizardCompleted": true, "sessionDataMode": "independent", "officialAuxInject": false, "modelId": providers[0].Models[0]["id"], "officialModelDefaultMigrated": true, "officialModel47Migrated": true}
+		settings := object{"theme": "system", "permissionPolicy": "ask", "mode": "agent", "proxyMode": "system", "onboardingDone": true, "setupSkipped": false, "setupWizardCompleted": true, "sessionDataMode": "independent", "officialAuxInject": false, "modelId": providers[0].Models[0].ID, "officialModelDefaultMigrated": true, "officialModel47Migrated": true}
 		if e = writeJSON(filepath.Join(profile, "settings.json"), settings); e != nil {
 			return "", "", e
 		}

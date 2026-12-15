@@ -48,44 +48,54 @@ type session struct {
 	Method       string `json:"authMethod"`
 }
 type App struct {
-	stateReady                    bool
-	usageRefreshing               bool
-	usageRefreshGeneration        uint64
-	options                       Options
-	mu                            sync.RWMutex
-	actions, tokenMu, discoveryMu sync.Mutex
-	usageMu                       sync.Mutex
-	state                         session
-	bearer                        string
-	expiry                        float64
-	settings                      Settings
-	settingsError, lastError      string
-	usage                         object
-	usageAt                       time.Time
-	rawModels                     []object
-	rawAt                         time.Time
-	accountGeneration             uint64
-	lastEffort                    object
-	appearance                    string
-	models                        *modelRegistry
-	client                        *http.Client
-	ctx                           context.Context
-	cancel                        context.CancelFunc
-	servers                       []*http.Server
-	wg                            sync.WaitGroup
-	stopOnce                      sync.Once
-	stopError                     error
-	watchOnce                     sync.Once
-	closed                        chan struct{}
-	imageCtx                      context.Context
-	imageCancel                   context.CancelFunc
-	claudeCtx, grokCtx            context.Context
-	claudeCancel, grokCancel      context.CancelFunc
-	antigravityCtx                context.Context
-	antigravityCancel             context.CancelFunc
-	workbuddyCtx                  context.Context
-	workbuddyCancel               context.CancelFunc
-	passiveSession                bool
+	workbuddyEffortRepairs uint64
+	catalogVersion         uint64
+	workbuddyCompatibility []workbuddyInstall
+	providers              map[string]providerState
+	revision               uint64
+	preparing              map[string]context.CancelFunc
+	codexAccount           context.Context
+	endCodexAccount        context.CancelFunc
+
+	stateReady               bool
+	usageRefreshing          bool
+	usageRefreshGeneration   uint64
+	options                  Options
+	mu                       sync.RWMutex
+	actions, tokenMu         sync.Mutex
+	catalog                  *catalogFlight
+	usageMu                  sync.Mutex
+	state                    session
+	bearer                   string
+	expiry                   float64
+	settings                 Settings
+	settingsError, lastError string
+	usage                    object
+	usageAt                  time.Time
+	rawModels                []object
+	rawAt                    time.Time
+	accountGeneration        uint64
+	lastEffort               object
+	appearance               string
+	models                   *modelRegistry
+	client                   *http.Client
+	ctx                      context.Context
+	cancel                   context.CancelFunc
+	servers                  []*http.Server
+	wg                       sync.WaitGroup
+	stopOnce                 sync.Once
+	stopError                error
+	watchOnce                sync.Once
+	closed                   chan struct{}
+	imageCtx                 context.Context
+	imageCancel              context.CancelFunc
+	claudeCtx, grokCtx       context.Context
+	claudeCancel, grokCancel context.CancelFunc
+	antigravityCtx           context.Context
+	antigravityCancel        context.CancelFunc
+	workbuddyCtx             context.Context
+	workbuddyCancel          context.CancelFunc
+	passiveSession           bool
 }
 
 func New(options Options) (*App, error) {
@@ -113,6 +123,7 @@ func New(options Options) (*App, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{options: options, ctx: ctx, cancel: cancel, client: options.Client, settings: Settings{false, true}, appearance: "system", closed: make(chan struct{}), stateReady: true}
+	a.codexAccount, a.endCodexAccount = context.WithCancel(ctx)
 	a.imageCtx, a.imageCancel = context.WithCancel(ctx)
 	a.claudeCtx, a.claudeCancel = context.WithCancel(ctx)
 	a.grokCtx, a.grokCancel = context.WithCancel(ctx)
@@ -156,7 +167,7 @@ func (a *App) report(err error) {
 	a.mu.Unlock()
 }
 func (a *App) Start() error {
-	handlers := []http.Handler{http.HandlerFunc(a.codex), http.HandlerFunc(a.control), http.HandlerFunc(a.claudeGateway), http.HandlerFunc(a.grokGateway), http.HandlerFunc(a.antigravityGateway), http.HandlerFunc(a.workbuddyGateway)}
+	handlers := []http.Handler{timingHandler("codex", http.HandlerFunc(a.codex)), http.HandlerFunc(a.control), timingHandler("claude", http.HandlerFunc(a.claudeGateway)), timingHandler("grok", http.HandlerFunc(a.grokGateway)), timingHandler("antigravity", http.HandlerFunc(a.antigravityGateway)), timingHandler("workbuddy", http.HandlerFunc(a.workbuddyGateway))}
 	ports := []int{a.options.Ports.Codex, a.options.Ports.Control, a.options.Ports.Claude, a.options.Ports.Grok, a.options.Ports.Antigravity, a.options.Ports.WorkBuddy}
 	listeners := []net.Listener{}
 	for _, port := range ports {
@@ -207,6 +218,8 @@ func (a *App) initialize() {
 	}
 	a.mu.Lock()
 	a.state = saved
+	a.initializeRowsLocked(saved)
+	gen := a.accountGeneration
 	if sessionError != nil {
 		a.lastError = sessionError.Error()
 	}
@@ -227,47 +240,33 @@ func (a *App) initialize() {
 			a.mu.Unlock()
 		}
 	}
-	if !saved.Antigravity || sessionError != nil || saved.Token == "" {
-		if e := a.restoreAntigravity(); e != nil {
-			a.report(e)
+	// Restore interrupted operations even if session persistence failed, or
+	// the account has already been disconnected. A conflict blocks only its row.
+	for _, name := range providers {
+		enabled := *saved.flag(name)
+		owned := a.needsRestore(name)
+		interrupted := name == "workbuddy" && workbuddyPathExists(a.workbuddyPendingPath())
+		if enabled && name != "codex" && !interrupted {
+			continue
 		}
-	}
-	if !saved.WorkBuddy || sessionError != nil || saved.Token == "" {
-		if e := a.restoreWorkBuddy(); e != nil {
+		if !owned && name != "antigravity" && name != "workbuddy" {
+			continue
+		}
+		if e := a.restoreProvider(name); e != nil {
 			a.report(e)
+			// Discovery of a malformed unrelated file is not ownership.
+			if owned {
+				a.mu.Lock()
+				a.markLocked(name, false, "pending_restore", "restore_conflict")
+				a.mu.Unlock()
+			}
 		}
 	}
 	if sessionError != nil || saved.Token == "" {
 		return
 	}
 	a.models.setAccount(saved.Token)
-	// Desktop snapshots its model capabilities on launch. Publish them before
-	// any potentially long-running Codex capability checks.
-	if saved.Claude {
-		if err = a.injectClaude(); err != nil {
-			a.report(err)
-		}
-	}
-	if saved.Antigravity {
-		if err = a.injectAntigravity(a.ctx); err != nil {
-			a.report(err)
-		}
-	}
-	if saved.WorkBuddy {
-		if err = a.injectWorkBuddy(a.ctx); err != nil {
-			a.report(err)
-		}
-	}
-	if saved.Codex {
-		if err = a.injectCodex(); err != nil {
-			a.report(err)
-		}
-	}
-	if saved.Grok {
-		if err = a.prepareGrok(); err != nil {
-			a.report(err)
-		}
-	}
+	_ = a.prepareProviders(gen)
 	a.startWatcher()
 }
 
@@ -396,17 +395,10 @@ func (a *App) Stop() error {
 		state, passive := a.state, a.passiveSession
 		a.mu.RUnlock()
 		if !passive {
-			if state.Codex {
-				result = errors.Join(result, a.restoreCodex())
-			}
-			if state.Claude {
-				result = errors.Join(result, a.restoreClaude())
-			}
-			if state.Antigravity {
-				result = errors.Join(result, a.restoreAntigravity())
-			}
-			if state.WorkBuddy {
-				result = errors.Join(result, a.restoreWorkBuddy())
+			for _, name := range providers {
+				if _, markerErr := os.Stat(a.recoveryPath(name)); *state.flag(name) || markerErr == nil {
+					result = errors.Join(result, a.restoreProvider(name))
+				}
 			}
 		}
 		a.actions.Unlock()
@@ -427,38 +419,49 @@ func (a *App) disconnect() error {
 		return errors.New("Standalone gateways do not own the desktop account or client configuration")
 	}
 	state := a.snapshot()
-	var err error
-	if state.Codex {
-		err = errors.Join(err, a.restoreCodex())
+	// Persist account removal before attempting independent restores. A
+	// manual edit to one client must not resurrect the previous account.
+	if err := removeOptional(filepath.Join(a.options.Home, ".codex", "ccb-session.json")); err != nil {
+		return err
 	}
-	if state.Claude {
-		err = errors.Join(err, a.restoreClaude())
-	}
-	if state.Antigravity {
-		err = errors.Join(err, a.restoreAntigravity())
-	}
-	if state.WorkBuddy {
-		err = errors.Join(err, a.restoreWorkBuddy())
-	}
-	if err != nil {
+	if err := removeOptional(a.path("session.json")); err != nil {
 		return err
 	}
 	a.mu.Lock()
 	a.state = session{Method: state.Method}
+	a.initializeRowsLocked(a.state)
+	a.changeAccountLocked()
+	a.mu.Unlock()
+	a.models.setAccount("")
+	for _, name := range providers {
+		if *state.flag(name) || a.needsRestore(name) {
+			if err := a.finishRestore(name); err != nil {
+				a.report(err)
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) changeAccountLocked() {
 	a.bearer = ""
 	a.expiry = 0
 	a.rawModels = nil
+	a.rawAt = time.Time{}
 	a.usage = nil
+	a.usageAt = time.Time{}
 	a.lastEffort = nil
 	a.accountGeneration++
-	a.resetImagesLocked()
-	a.resetServiceLocked("claude")
-	a.resetServiceLocked("grok")
-	a.resetServiceLocked("antigravity")
-	a.resetServiceLocked("workbuddy")
-	a.mu.Unlock()
-	a.models.setAccount("")
-	return errors.Join(removeOptional(a.path("session.json")), removeOptional(filepath.Join(a.options.Home, ".codex", "ccb-session.json")))
+	a.workbuddyEffortRepairs = 0
+	if a.catalog != nil {
+		a.catalog.cancel()
+		a.catalog = nil
+	}
+	a.endCodexAccount()
+	a.codexAccount, a.endCodexAccount = context.WithCancel(a.ctx)
+	for _, name := range providers {
+		a.resetProviderLocked(name)
+	}
 }
 func headers(token string) http.Header {
 	h := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json"}, "User-Agent": {"GitHubCopilotChat/0.38.2"},
@@ -477,7 +480,7 @@ func (a *App) request(ctx context.Context, method, address string, body []byte, 
 	request.Header = h.Clone()
 	client := *a.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client.Do(request)
+	return timedUpstream(&client, request)
 }
 func readResponse(response *http.Response, limit int64) ([]byte, error) {
 	defer response.Body.Close()
@@ -560,6 +563,9 @@ func (a *App) invalidateToken(token string) {
 	}
 }
 func (a *App) validateToken(ctx context.Context, token, method string) (object, error) {
+	a.mu.RLock()
+	startingGeneration := a.accountGeneration
+	a.mu.RUnlock()
 	bounded, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	status, who, err := a.github(bounded, "/user", token)
@@ -582,39 +588,40 @@ func (a *App) validateToken(ctx context.Context, token, method string) (object, 
 	if status != 200 || str(value["token"]) == "" {
 		return object{"ok": false, "reason": "github_error"}, fmt.Errorf("Copilot returned %d", status)
 	}
+	a.actions.Lock()
+	defer a.actions.Unlock()
+	a.mu.RLock()
+	current := a.state
+	same := a.accountGeneration == startingGeneration
+	for _, name := range providers {
+		if a.providerLocked(name).Phase == "pending_restore" {
+			a.mu.RUnlock()
+			return nil, errors.New("Retry pending client restores before connecting")
+		}
+	}
+	a.mu.RUnlock()
+	if !same || a.ctx.Err() != nil || ctx.Err() != nil {
+		return nil, errors.New("login was cancelled")
+	}
+	next := session{Token: token, Username: str(who["login"]), Codex: true, Claude: true, Grok: true, GrokRevision: rand.Text(), Antigravity: current.Antigravity, WorkBuddy: current.WorkBuddy, Method: method}
+	if err := writeJSON(a.path("session.json"), next); err != nil {
+		return nil, err
+	}
 	a.models.pause()
 	a.mu.Lock()
-	// New bridges are opt-in: upgrading/logging in must not silently take over
-	// the user's already signed-in Antigravity or WorkBuddy installation.
-	antigravity, workbuddy := a.state.Antigravity, a.state.WorkBuddy
-	a.state = session{Token: token, Username: str(who["login"]), Codex: true, Claude: true, Grok: true, GrokRevision: rand.Text(), Antigravity: antigravity, WorkBuddy: workbuddy, Method: method}
+	a.changeAccountLocked()
+	a.state = next
+	a.initializeRowsLocked(next)
 	a.bearer = str(value["token"])
 	a.expiry = number(value["expires_at"])
-	a.rawModels = nil
-	a.rawAt = time.Time{}
-	a.usage = nil
-	a.usageAt = time.Time{}
-	a.accountGeneration++
-	a.resetImagesLocked()
-	a.resetServiceLocked("claude")
-	a.resetServiceLocked("grok")
-	a.resetServiceLocked("antigravity")
-	a.resetServiceLocked("workbuddy")
+	gen := a.accountGeneration
 	a.mu.Unlock()
 	a.models.setAccount(token)
-	if err = a.saveSession(); err != nil {
-		return nil, err
+	_ = a.prepareProviders(gen)
+	if gen != a.accountGeneration {
+		return nil, context.Canceled
 	}
-	// Each enabled bridge owns separate files. An invalid configuration for
-	// one client must not leave another client's newly enabled profile missing.
-	var workbuddyErr error
-	if workbuddy {
-		workbuddyErr = a.injectWorkBuddy(a.ctx)
-	}
-	if err = errors.Join(a.injectClaude(), a.injectAntigravity(a.ctx), workbuddyErr, a.injectCodex(), a.prepareGrok()); err != nil {
-		return nil, err
-	}
-	return object{"ok": true, "username": who["login"]}, nil
+	return a.providerSummary(object{"ok": true, "username": who["login"]}), nil
 }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -669,6 +676,11 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 			settings, errText := a.settings, a.settingsError
 			a.mu.RUnlock()
 			respond(w, 200, object{"startAtLogin": settings.StartAtLogin, "closeToTray": settings.CloseToTray, "error": errText})
+		case "/api/model-sources":
+			a.mu.RLock()
+			repairs := a.workbuddyEffortRepairs
+			a.mu.RUnlock()
+			respond(w, 200, object{"codex": a.models.sources(), "workbuddyEffortRepairs": repairs})
 		case "/api/status":
 			a.mu.RLock()
 			s := a.state
@@ -677,14 +689,11 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 				status["connected"] = s.Token != ""
 				status["username"] = s.Username
 				status["authMethod"] = s.Method
-				status["codexEnabled"] = s.Codex
-				status["claudeEnabled"] = s.Claude
-				status["grokEnabled"] = s.Grok
-				status["antigravityEnabled"] = s.Antigravity
-				status["workbuddyEnabled"] = s.WorkBuddy
+				a.providerSummaryLocked(status)
 			}
 			a.mu.RUnlock()
 			a.scheduleUsageRefresh()
+			status["workbuddyCompatibility"] = a.workbuddyCompatibilitySnapshot()
 			status["desktopLaunchSupported"] = true
 			status["claudeDesktopLaunchSupported"] = true
 			status["grokDesktopLaunchSupported"] = grokDesktopSupported()
@@ -709,8 +718,10 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 		go a.Stop()
 		return
 	}
-	a.actions.Lock()
-	defer a.actions.Unlock()
+	if r.URL.Path != "/api/token-login" && r.URL.Path != "/api/poll" && r.URL.Path != "/api/start" {
+		a.actions.Lock()
+		defer a.actions.Unlock()
+	}
 	if a.ctx.Err() != nil {
 		respond(w, 503, object{"error": "Kobashi is shutting down"})
 		return
@@ -725,84 +736,9 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 		} else {
 			result, err = a.openDesktop(r.Context(), strings.Split(r.URL.Path, "/")[2])
 		}
-	case "/api/toggle-antigravity":
-		state := a.snapshot()
-		if state.Token == "" {
-			err = errors.New("not connected")
-			break
-		}
-		a.mu.Lock()
-		a.state.Antigravity = !state.Antigravity
-		a.resetServiceLocked("antigravity")
-		a.mu.Unlock()
-		if state.Antigravity {
-			err = a.restoreAntigravity()
-		} else {
-			err = a.injectAntigravity(a.ctx)
-		}
-		if err == nil {
-			err = a.saveSession()
-		}
-		if err != nil {
-			a.mu.Lock()
-			a.state.Antigravity = state.Antigravity
-			a.resetServiceLocked("antigravity")
-			a.mu.Unlock()
-			if !state.Antigravity {
-				err = errors.Join(err, a.restoreAntigravity())
-			} else {
-				err = errors.Join(err, a.injectAntigravity(a.ctx))
-			}
-		}
-		result = object{"antigravityEnabled": a.snapshot().Antigravity}
-	case "/api/toggle-workbuddy":
-		state := a.snapshot()
-		if state.Token == "" {
-			err = errors.New("not connected")
-			break
-		}
-		a.mu.Lock()
-		a.state.WorkBuddy = !state.WorkBuddy
-		a.resetServiceLocked("workbuddy")
-		a.mu.Unlock()
-		if state.WorkBuddy {
-			err = a.restoreWorkBuddy()
-		} else {
-			err = a.injectWorkBuddy(a.ctx)
-		}
-		if err == nil {
-			err = a.saveSession()
-		}
-		if err != nil {
-			a.mu.Lock()
-			a.state.WorkBuddy = state.WorkBuddy
-			a.resetServiceLocked("workbuddy")
-			a.mu.Unlock()
-			if !state.WorkBuddy {
-				err = errors.Join(err, a.restoreWorkBuddy())
-			} else {
-				err = errors.Join(err, a.injectWorkBuddy(a.ctx))
-			}
-		}
-		result = object{"workbuddyEnabled": a.snapshot().WorkBuddy}
-	case "/api/toggle-grok":
-		state := a.snapshot()
-		if state.Token == "" {
-			err = errors.New("not connected")
-			break
-		}
-		a.mu.Lock()
-		a.state.Grok = !state.Grok
-		a.state.GrokRevision = rand.Text()
-		a.resetServiceLocked("grok")
-		a.mu.Unlock()
-		err = a.saveSession()
-		if err != nil {
-			a.mu.Lock()
-			a.state = state
-			a.mu.Unlock()
-		}
-		result = object{"grokEnabled": a.snapshot().Grok}
+	case "/api/toggle-antigravity", "/api/toggle-workbuddy", "/api/toggle-grok", "/api/toggle-codex", "/api/toggle-claude",
+		"/api/cancel-antigravity", "/api/cancel-workbuddy", "/api/cancel-grok", "/api/cancel-codex", "/api/cancel-claude":
+		result, err = a.controlBridge(r.URL.Path)
 	case "/api/appearance":
 		var value object
 		value, err = readObject(r.Body, 4096)
@@ -855,63 +791,31 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 			if token := str(value["access_token"]); token != "" {
 				result, err = a.validateToken(r.Context(), token, "device")
 			} else {
-				result = object{"pending": true, "error": value["error"]}
+				reason := str(value["error"])
+				switch reason {
+				case "authorization_pending", "slow_down":
+					result = object{"pending": true, "error": reason}
+				case "access_denied", "expired_token":
+					result = object{"ok": false, "reason": reason}
+				default:
+					result = object{"ok": false, "reason": "github_error"}
+				}
 			}
 		}
-	case "/api/toggle-codex", "/api/toggle-claude":
-		state := a.snapshot()
-		if state.Token == "" {
-			err = errors.New("not connected")
-			break
-		}
-		codex := r.URL.Path == "/api/toggle-codex"
-		enabled := !state.Claude
-		if codex {
-			enabled = !state.Codex
-		}
-		a.mu.Lock()
-		if codex {
-			a.state.Codex = enabled
-			a.resetImagesLocked()
-		} else {
-			a.state.Claude = enabled
-			a.resetServiceLocked("claude")
-		}
-		a.mu.Unlock()
-		if codex {
-			if enabled {
-				err = a.injectCodex()
-			} else {
-				err = a.restoreCodex()
-			}
-		} else {
-			if enabled {
-				err = a.injectClaude()
-			} else {
-				err = a.restoreClaude()
-			}
-		}
-		if err != nil {
-			a.mu.Lock()
-			if codex {
-				a.state.Codex = state.Codex
-			} else {
-				a.state.Claude = state.Claude
-			}
-			a.mu.Unlock()
-		} else {
-			err = a.saveSession()
-		}
-		result = object{"codexEnabled": a.snapshot().Codex, "claudeEnabled": a.snapshot().Claude}
 	case "/api/disconnect":
+		next := "idle"
+		if a.snapshot().Method == "token" {
+			next = "token"
+		}
 		err = a.disconnect()
+		result = a.providerSummary(object{"ok": err == nil, "next": next})
 	default:
 		respond(w, 404, object{"error": "Not found"})
 		return
 	}
 	if err != nil {
 		a.report(err)
-		failure := object{"error": err.Error()}
+		failure := a.providerSummary(object{"error": err.Error()})
 		var coded interface{ ControlReason() string }
 		if errors.As(err, &coded) && coded.ControlReason() != "" {
 			failure["reason"] = coded.ControlReason()

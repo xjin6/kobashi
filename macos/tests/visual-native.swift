@@ -9,8 +9,8 @@ final class VisualNative: AppDelegate {
         ("system-mono-heavy",.monospacedSystemFont(ofSize:32,weight:.heavy)),
         ("system-mono-bold",.monospacedSystemFont(ofSize:32,weight:.bold)),
         ("system-mono-semibold",.monospacedSystemFont(ofSize:32,weight:.semibold)),
-        ("menlo-bold",NSFont(name:"Menlo-Bold",size:32)!),
-        ("courier-bold",NSFont(name:"Courier-Bold",size:32)!),
+        ("menlo-bold",NSFont(name:"Menlo-Bold",size:32) ?? .monospacedSystemFont(ofSize:32,weight:.bold)),
+        ("courier-bold",NSFont(name:"Courier-Bold",size:32) ?? .monospacedSystemFont(ofSize:32,weight:.bold)),
         ("andale-mono",NSFont(name:"AndaleMono",size:32) ?? .monospacedSystemFont(ofSize:32,weight:.bold))
     ]
     var testingFonts:Bool {CommandLine.arguments.contains("--fonts")}
@@ -24,13 +24,13 @@ final class VisualNative: AppDelegate {
         dither.frozen=true
         window.title="Kobashi Native Visual Test — isolated"
         if testingFonts {fixtures=fontVariants.map{_ in ("dark","device")}}
-        else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused"] {fixtures.append((theme,view))}}}
+        else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused","provider-phases","restore"] {fixtures.append((theme,view))}}}
         nextFixture()
     }
     func nextFixture() {
         guard index<fixtures.count else {NSApp.terminate(nil);return}
         let (theme,view)=fixtures[index]
-        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","connected-toggle-error","all-paused"].contains(view) ? "connected":view=="token-error" ? "token":view
+        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","connected-toggle-error","all-paused","provider-phases"].contains(view) ? "connected":view=="token-error" ? "token":view=="restore" ? "idle":view
         status=["connected":true,"username":"example","version":"2.4.3","releaseDate":"2026-11-28","appearance":theme,
                 "claudeEnabled":view != "all-paused","codexEnabled":view != "all-paused","grokEnabled":false,"antigravityEnabled":false,"workbuddyEnabled":view=="workbuddy-hover","desktopLaunchSupported":true,
                 "claudeDesktopLaunchSupported":true,"grokDesktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true,"workbuddyDesktopLaunchSupported":true]
@@ -42,6 +42,14 @@ final class VisualNative: AppDelegate {
         providerToggleError.removeAll()
         if view=="connected-launch-error" {providerLaunchStatus["claude"] = .failed}
         if view=="connected-toggle-error" {providerToggleError["workbuddy"] = "Unsupported app"}
+        if view=="provider-phases" {
+            status["providers"] = ["claude":["phase":"active"],"codex":["phase":"preparing"],"grok":["phase":"paused"],
+                                   "antigravity":["phase":"needs_restart"],"workbuddy":["phase":"failed","reason":"catalog_unavailable"]]
+        }
+        if view=="restore" {
+            status["connected"] = false
+            status["providers"] = ["claude":["phase":"pending_restore"],"workbuddy":["phase":"pending_restore"]]
+        }
         setLabel("code","ABCD-1234")
         if testingFonts {(controls["code"] as? NativeLabel)?.font=fontVariants[index].1}
         verificationURL="https://github.com/login/device"

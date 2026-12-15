@@ -272,9 +272,14 @@ func translateClaudeResponse(format string, body object, model, upstreamModel st
 // Blocks overlap on the upstream wire but Messages requires contiguous blocks.
 // Queue all later items until the first is complete; stream its deltas immediately.
 type claudeStreamBlock struct {
-	kind, id, name, value, signature string
-	sent, index, before              int
-	done, closed, placed             bool
+	chatToolIdentity
+	kind, signature string
+	value           strings.Builder
+	// Keep deferred tool delta boundaries when the name is not yet known.
+	deferredEnds         []int
+	transient            bool
+	sent, index, before  int
+	done, closed, placed bool
 }
 type claudeBlockWriter struct {
 	pending         []*claudeStreamBlock
@@ -296,14 +301,14 @@ func (b *claudeBlockWriter) flush() error {
 		}
 		if v.kind == "tool_use" {
 			if v.done {
-				if _, e := claudeToolContent(v.id, v.name, v.value); e != nil {
+				if _, e := claudeToolContent(v.id, v.name, v.value.String()); e != nil {
 					return e
 				}
 			}
-			if v.id == "" || v.name == "" || (v.value == "" && !v.done) {
+			if v.id == "" || v.name == "" || (!v.done && (v.value.Len() == 0 || v.pendingName)) {
 				return nil
 			}
-		} else if v.value == "" && v.signature == "" {
+		} else if v.index < 0 && v.value.Len() == 0 && v.signature == "" {
 			if !v.done {
 				return nil
 			}
@@ -330,8 +335,13 @@ func (b *claudeBlockWriter) flush() error {
 				return e
 			}
 		}
-		if len(v.value) > v.sent {
-			fragment := v.value[v.sent:]
+		for v.value.Len() > v.sent {
+			end := v.value.Len()
+			if len(v.deferredEnds) > 0 {
+				end = v.deferredEnds[0]
+				v.deferredEnds = v.deferredEnds[1:]
+			}
+			fragment := v.value.String()[v.sent:end]
 			delta := object{"type": "text_delta", "text": fragment}
 			if v.kind == "tool_use" {
 				delta = object{"type": "input_json_delta", "partial_json": fragment}
@@ -341,7 +351,14 @@ func (b *claudeBlockWriter) flush() error {
 			if e := b.send("content_block_delta", object{"index": v.index, "delta": delta}); e != nil {
 				return e
 			}
-			v.sent = len(v.value)
+			v.sent = end
+		}
+		v.deferredEnds = nil
+		// Chat has no snapshots for text or thinking. These bytes are already
+		// on the wire, unlike Responses snapshots or tool JSON awaiting validation.
+		if v.transient {
+			v.value.Reset()
+			v.sent = 0
 		}
 		if !v.done {
 			return nil
@@ -355,6 +372,7 @@ func (b *claudeBlockWriter) flush() error {
 			return e
 		}
 		if v.kind != "thinking" {
+			v.value.Reset()
 			b.generated++
 		}
 		v.closed = true
@@ -366,10 +384,12 @@ func streamSnapshot(b *claudeStreamBlock, value string) {
 	if value == "" || b.done {
 		return
 	}
-	if strings.HasPrefix(value, b.value) {
-		b.value = value
-	} else if !strings.HasPrefix(b.value, value) && b.sent == 0 {
-		b.value = value
+	prior := b.value.String()
+	if strings.HasPrefix(value, prior) {
+		b.value.WriteString(value[len(prior):])
+	} else if !strings.HasPrefix(prior, value) && b.sent == 0 {
+		b.value.Reset()
+		b.value.WriteString(value)
 	}
 }
 
@@ -378,6 +398,7 @@ type claudeChatTool struct {
 	thought       string
 }
 type claudeChatReader struct {
+	tracker chatToolTracker
 	blocks  *claudeBlockWriter
 	model   string
 	current *claudeStreamBlock
@@ -393,27 +414,30 @@ func (r *claudeChatReader) switchTo(kind string) *claudeStreamBlock {
 		r.current = nil
 		if kind != "" {
 			r.current = r.blocks.add(kind)
+			r.current.transient = true
 		}
 	}
 	return r.current
 }
-func (r *claudeChatReader) receive(e object) {
+func (r *claudeChatReader) receive(e object) error {
 	choices := arr(e["choices"])
 	if len(choices) == 0 {
-		return
+		return nil
 	}
 	choice := obj(choices[0])
 	delta := obj(choice["delta"])
 	thinking := chatReasoning(delta)
 	if thinking != "" || str(delta["reasoning_opaque"]) != "" {
 		b := r.switchTo("thinking")
-		b.value += thinking
+		b.value.WriteString(thinking)
 		if s := str(delta["reasoning_opaque"]); s != "" {
 			b.signature = chatSignature(r.model, s, "", "")
 		}
 	}
 	if str(delta["content"]) != "" || str(delta["refusal"]) != "" {
-		r.switchTo("text").value += str(delta["content"]) + str(delta["refusal"])
+		b := r.switchTo("text")
+		b.value.WriteString(str(delta["content"]))
+		b.value.WriteString(str(delta["refusal"]))
 	}
 	for _, v := range arr(delta["tool_calls"]) {
 		call := obj(v)
@@ -434,19 +458,26 @@ func (r *claudeChatReader) receive(e object) {
 			state.tool = r.blocks.add("tool_use")
 		}
 		b := state.tool
-		if b.id == "" {
-			b.id = str(call["id"])
+		if err := r.tracker.collect(key, &b.chatToolIdentity, call); err != nil {
+			return err
 		}
 		if state.carrier != nil && b.id != "" {
 			state.carrier.signature = chatSignature(r.model, "", b.id, state.thought)
 			state.carrier.done = true
 		}
-		b.name += str(nested(call, "function", "name"))
-		b.value += str(nested(call, "function", "arguments"))
+		args := str(nested(call, "function", "arguments"))
+		if b.index < 0 && b.value.Len()+len(args) > maxChatToolArguments {
+			return errors.New("pending tool arguments exceed 8 MiB")
+		}
+		b.value.WriteString(args)
+		if args != "" && (b.id == "" || b.name == "" || b.pendingName) {
+			b.deferredEnds = append(b.deferredEnds, b.value.Len())
+		}
 	}
 	if f := str(choice["finish_reason"]); f != "" {
 		r.finish = f
 	}
+	return nil
 }
 func (r *claudeChatReader) complete(doneMarker bool) (string, error) {
 	if r.finish == "" && !doneMarker {
@@ -465,11 +496,12 @@ func (r *claudeChatReader) complete(doneMarker bool) (string, error) {
 }
 
 type claudeResponsesState struct {
-	parts           map[int]*claudeStreamBlock
-	summaries       map[int]string
-	tool, reasoning *claudeStreamBlock
-	id, encrypted   string
-	carried         bool
+	parts                    map[int]*claudeStreamBlock
+	summaries                map[int]*strings.Builder
+	lastSummary, syncedBytes int
+	tool, reasoning          *claudeStreamBlock
+	id, encrypted            string
+	carried                  bool
 }
 type claudeResponsesReader struct {
 	blocks  *claudeBlockWriter
@@ -501,7 +533,7 @@ func (r *claudeResponsesReader) state(e object) (*claudeResponsesState, error) {
 	}
 	s := r.outputs[key]
 	if s == nil {
-		s = &claudeResponsesState{parts: map[int]*claudeStreamBlock{}, summaries: map[int]string{}}
+		s = &claudeResponsesState{parts: map[int]*claudeStreamBlock{}, summaries: map[int]*strings.Builder{}}
 		r.outputs[key] = s
 	}
 	return s, nil
@@ -529,11 +561,27 @@ func (r *claudeResponsesReader) summary(s *claudeResponsesState, i int, value st
 	if value == "" {
 		return
 	}
-	if full {
-		s.summaries[i] = value
-	} else {
-		s.summaries[i] += value
+	b := r.thinking(s)
+	if b.done {
+		return
 	}
+	part := s.summaries[i]
+	// The usual delta extends the last summary. Reconcile the complete
+	// ordered snapshot only at index changes or explicit snapshots.
+	if !full && part != nil && i == s.lastSummary && b.value.Len() == s.syncedBytes {
+		part.WriteString(value)
+		b.value.WriteString(value)
+		s.syncedBytes += len(value)
+		return
+	}
+	if part == nil {
+		part = &strings.Builder{}
+		s.summaries[i] = part
+	}
+	if full {
+		part.Reset()
+	}
+	part.WriteString(value)
 	indexes := []int{}
 	for i := range s.summaries {
 		indexes = append(indexes, i)
@@ -541,9 +589,15 @@ func (r *claudeResponsesReader) summary(s *claudeResponsesState, i int, value st
 	sort.Ints(indexes)
 	texts := []string{}
 	for _, i := range indexes {
-		texts = append(texts, s.summaries[i])
+		texts = append(texts, s.summaries[i].String())
 	}
-	streamSnapshot(r.thinking(s), strings.Join(texts, "\n"))
+	snapshot := strings.Join(texts, "\n")
+	streamSnapshot(b, snapshot)
+	s.lastSummary = indexes[len(indexes)-1]
+	s.syncedBytes = -1
+	if b.value.String() == snapshot {
+		s.syncedBytes = b.value.Len()
+	}
 }
 func (r *claudeResponsesReader) item(s *claudeResponsesState, item object, done bool) {
 	switch item["type"] {
@@ -556,7 +610,7 @@ func (r *claudeResponsesReader) item(s *claudeResponsesState, item object, done 
 			b.name = str(item["name"])
 		}
 		streamSnapshot(b, str(item["arguments"]))
-		if done && b.value != "" {
+		if done && b.value.Len() != 0 {
 			b.done = true
 		}
 	case "message":
@@ -571,7 +625,7 @@ func (r *claudeResponsesReader) item(s *claudeResponsesState, item object, done 
 				value = str(p["refusal"])
 			}
 			streamSnapshot(b, value)
-			if done && b.value != "" {
+			if done && b.value.Len() != 0 {
 				b.done = true
 			}
 		}
@@ -588,8 +642,8 @@ func (r *claudeResponsesReader) item(s *claudeResponsesState, item object, done 
 			summaries := arr(item["summary"])
 			if len(summaries) == 0 {
 				summaries = []any{}
-				if b.value != "" {
-					summaries = append(summaries, object{"type": "summary_text", "text": b.value})
+				if b.value.Len() != 0 {
+					summaries = append(summaries, object{"type": "summary_text", "text": b.value.String()})
 				}
 			}
 			if s.encrypted != "" && !s.carried {
@@ -641,7 +695,7 @@ func (r *claudeResponsesReader) receive(e object) error {
 		if done {
 			streamSnapshot(b, str(e["arguments"]))
 		} else {
-			b.value += str(e["delta"])
+			b.value.WriteString(str(e["delta"]))
 		}
 	case strings.HasPrefix(typ, "response.output_text.") || strings.HasPrefix(typ, "response.refusal."):
 		b := r.text(s, int(number(e["content_index"])))
@@ -652,7 +706,7 @@ func (r *claudeResponsesReader) receive(e object) error {
 			}
 			streamSnapshot(b, value)
 		} else {
-			b.value += str(e["delta"])
+			b.value.WriteString(str(e["delta"]))
 		}
 	case strings.HasPrefix(typ, "response.content_part."):
 		p := obj(e["part"])
@@ -665,7 +719,7 @@ func (r *claudeResponsesReader) receive(e object) error {
 			value = str(p["refusal"])
 		}
 		streamSnapshot(b, value)
-		if done && b.value != "" {
+		if done && b.value.Len() != 0 {
 			b.done = true
 		}
 	case typ == "response.reasoning_summary_part.done":
@@ -704,7 +758,7 @@ func (r *claudeResponsesReader) complete(body object) (string, error) {
 	}
 	return claudeStopReason(str(body["status"]), r.hasTool, str(nested(body, "incomplete_details", "reason"))), nil
 }
-func translateClaudeStream(format string, reader io.Reader, writer io.Writer, model, upstream string, estimate int) error {
+func translateClaudeStream(format string, reader io.Reader, writer io.Writer, model, upstream string, estimate int, tools ...any) error {
 	started, ended := false, false
 	id := ""
 	usage := messageUsage(nil, estimate)
@@ -724,7 +778,7 @@ func translateClaudeStream(format string, reader io.Reader, writer io.Writer, mo
 		return send("message_start", object{"message": claudeMessage(id, model, usage)})
 	}
 	blocks := &claudeBlockWriter{send: send}
-	chat := &claudeChatReader{blocks: blocks, model: upstream, tools: map[int]*claudeChatTool{}}
+	chat := &claudeChatReader{tracker: trackChatTools(tools), blocks: blocks, model: upstream, tools: map[int]*claudeChatTool{}}
 	responses := &claudeResponsesReader{blocks: blocks, model: upstream, outputs: map[string]*claudeResponsesState{}, ids: map[string]string{}}
 	complete := func(body object, marker bool) error {
 		var reason string
@@ -752,37 +806,7 @@ func translateClaudeStream(format string, reader io.Reader, writer io.Writer, mo
 		ended = true
 		return nil
 	}
-	err := readSSE(reader, func(frame sseEvent) error {
-		if ended {
-			return nil
-		}
-		raw := []string{}
-		eventType := ""
-		for _, line := range frame.lines {
-			if strings.HasPrefix(line, "data:") {
-				raw = append(raw, strings.TrimPrefix(line[5:], " "))
-			}
-			if strings.HasPrefix(line, "event:") {
-				eventType = strings.TrimSpace(line[6:])
-			}
-		}
-		value := strings.TrimSpace(strings.Join(raw, "\n"))
-		if value == "" {
-			return nil
-		}
-		if value == "[DONE]" {
-			if format != "chat" {
-				return errors.New("Copilot Responses stream ended without a terminal response.")
-			}
-			return complete(nil, true)
-		}
-		event, decodeErr := decodeObject([]byte(value))
-		if decodeErr != nil {
-			return errors.New("Copilot stream returned invalid JSON")
-		}
-		if str(event["type"]) == "" {
-			event["type"] = eventType
-		}
+	marker, err := readConvertedSSE(reader, func(event object) error {
 		body := obj(event["response"])
 		if body == nil {
 			body = event
@@ -809,10 +833,15 @@ func translateClaudeStream(format string, reader io.Reader, writer io.Writer, mo
 			if body["status"] == nil {
 				body["status"] = strings.TrimPrefix(typ, "response.")
 			}
-			return complete(body, false)
+			if err := complete(body, false); err != nil {
+				return err
+			}
+			return stopConvertedSSE
 		}
 		if format == "chat" {
-			chat.receive(event)
+			if err := chat.receive(event); err != nil {
+				return err
+			}
 		} else if e := responses.receive(event); e != nil {
 			return e
 		}
@@ -820,7 +849,7 @@ func translateClaudeStream(format string, reader io.Reader, writer io.Writer, mo
 	})
 	if err == nil && !ended {
 		if format == "chat" {
-			err = complete(nil, false)
+			err = complete(nil, marker)
 		} else {
 			err = errors.New("Copilot Responses stream ended without a terminal response.")
 		}

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -164,51 +166,20 @@ func (a *App) injectCodex() error {
 		if err := a.models.ensureSession(a.ctx); err != nil {
 			log.Printf("Codex startup discovery unavailable; preparing recovery catalog: %v", err)
 		}
-		a.models.wg.Wait()
+		a.models.waitForProbes(a.ctx)
 	}
+	return a.commitCodex(state, nativeAuth)
+}
+
+func (a *App) commitCodex(state session, nativeAuth bool) error {
+	var err error
 	if a.ctx.Err() != nil {
 		return a.ctx.Err()
 	}
 	if a.snapshot().Token != state.Token || !a.snapshot().Codex {
 		return errors.New("account changed during Codex preparation")
 	}
-	if nativeAuth {
-		if err = a.migrateCodexAuth(); err != nil {
-			return err
-		}
-		if err = a.migrateCodexEnvironment(); err != nil {
-			return err
-		}
-	} else if err = a.injectLegacyAuth(); err != nil {
-		return err
-	}
-	a.models.mu.Lock()
-	a.models.persistLocked()
-	a.models.mu.Unlock()
-	if err := os.MkdirAll(a.options.CodexHome, 0700); err != nil {
-		return err
-	}
-	configPath := filepath.Join(a.options.CodexHome, "config.toml")
-	source, err := readOptional(configPath)
-	if err != nil {
-		return err
-	}
-	if source != nil && !managedConfig(string(source)) {
-		if err = writeAtomic(configPath+".bak", source); err != nil {
-			return err
-		}
-	} else if source == nil {
-		backup, e := readOptional(configPath + ".bak")
-		if e != nil {
-			return e
-		}
-		source = backup
-		if managedConfig(string(source)) {
-			source = []byte(restoreConfig(string(source), "", a.path("codex-model-catalog.json")))
-		}
-	}
-	args := []string{"--image-mcp", "--home", a.options.Home, "--port-offset", fmt.Sprint(a.options.Ports.Codex - 18921), "--bridge-pid", fmt.Sprint(os.Getpid())}
-	if err = writeAtomic(configPath, []byte(injectConfigOptions(string(source), a.options.Ports.Codex, a.path("codex-model-catalog.json"), nativeAuth, a.options.Executable, args))); err != nil {
+	if err = a.applyCodexConfig(nativeAuth); err != nil {
 		return err
 	}
 	env := map[string]string{"NO_PROXY": "127.0.0.1,localhost"}
@@ -227,39 +198,8 @@ func (a *App) injectCodex() error {
 }
 func (a *App) restoreCodex() error {
 	a.models.pause()
-	configPath := filepath.Join(a.options.CodexHome, "config.toml")
-	nativeAuth, err := a.nativeAuthPreference()
-	if err != nil {
-		return err
-	}
-	if !nativeAuth {
-		if err = a.restoreLegacyAuth(); err != nil {
-			return err
-		}
-	}
-	// Normal native shutdown never edits auth.json or its recovery backup.
-	live, err := readOptional(configPath)
-	if err != nil {
-		return err
-	}
-	backup, err := readOptional(configPath + ".bak")
-	if err != nil {
-		return err
-	}
-	if live != nil {
-		// Always preserve the file, including an empty user baseline.
-		err = writeAtomic(configPath, []byte(restoreConfig(string(live), string(backup), a.path("codex-model-catalog.json"))))
-	} else if backup != nil {
-		recovered := string(backup)
-		if managedConfig(recovered) {
-			recovered = restoreConfig(recovered, "", a.path("codex-model-catalog.json"))
-		}
-		err = writeAtomic(configPath, []byte(recovered))
-	}
-	if err != nil {
-		return err
-	}
-	return errors.Join(removeOptional(configPath+".bak"), a.restoreEnvironment([]string{"NO_PROXY", "no_proxy", "OPENAI_API_KEY", "OPENAI_BASE_URL"}))
+	// A failed environment write must never block repair of config.toml.
+	return errors.Join(a.restoreEnvironment([]string{"NO_PROXY", "no_proxy", "OPENAI_API_KEY", "OPENAI_BASE_URL"}), a.restoreCodexFiles())
 }
 
 var claudeOverrides = []string{"ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"}
@@ -300,11 +240,19 @@ func readSettingsObjectWithRetry(path string, read func(string) ([]byte, error),
 	}
 }
 func (a *App) injectClaude() error {
+	raw, _ := a.discover(a.ctx, false)
+	return a.applyClaudeCatalog(raw)
+}
+func (a *App) applyClaudeCatalog(raw []object) error {
 	settingsError := a.injectClaudeSettings()
 	if settingsError != nil && !errors.Is(settingsError, errInvalidJSONConfiguration) {
 		return settingsError
 	}
-	desktopError := a.prepareClaudeDesktop(a.ctx, false)
+	var routes []claudeRoute
+	if raw != nil {
+		routes = buildClaudeRoutes(raw)
+	}
+	desktopError := a.applyClaudeDesktop(routes, false)
 	if desktopError != nil {
 		// A failed Desktop transaction rolls itself back. If the CLI write had
 		// succeeded, restore it too so a failed toggle never leaves half-owned
@@ -334,27 +282,64 @@ func (a *App) injectClaudeSettings() error {
 		return err
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", a.options.Ports.Claude)
-	managed := nested(live, "env", "ANTHROPIC_BASE_URL") == base && nested(live, "env", "ANTHROPIC_AUTH_TOKEN") == "PROXY_MANAGED"
-	if source != nil && !managed {
-		if err = writeAtomic(path+".bak", source); err != nil {
-			return err
-		}
-	}
 	env := obj(live["env"])
+	hadEnv := env != nil
 	if env == nil {
 		env = object{}
 		live["env"] = env
+	}
+	journal := a.path("claude-cli-state.json")
+	previous, err := readDesktopObject(journal)
+	if err != nil {
+		return err
+	}
+	managed := env["ANTHROPIC_BASE_URL"] == base && env["ANTHROPIC_AUTH_TOKEN"] == "PROXY_MANAGED"
+	if previous != nil {
+		if previous["base"] != base || obj(previous["previous"]) == nil {
+			return errors.New("Claude settings journal does not match this gateway")
+		}
+		if managed {
+			return nil
+		} // Preserve external changes to optional overrides.
+		if previous["before"] != digest(source) {
+			return errors.New("Claude settings changed since their last update")
+		}
+	} else {
+		from := env
+		if managed {
+			// Only a proven legacy injection may use the old sidecar backup.
+			saved, _, e := readSettingsObject(path + ".bak")
+			if e != nil {
+				return e
+			}
+			from = obj(saved["env"])
+			hadEnv = from != nil
+		}
+		keys := append([]string{"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"}, claudeOverrides...)
+		record := object{"base": base, "before": digest(source), "previous": picked(from, keys), "hadEnv": hadEnv, "legacy": managed}
+		if err := writeJSON(journal, record); err != nil {
+			return err
+		}
 	}
 	env["ANTHROPIC_BASE_URL"] = base
 	env["ANTHROPIC_AUTH_TOKEN"] = "PROXY_MANAGED"
 	for _, key := range claudeOverrides {
 		delete(env, key)
 	}
-	if err = writeJSON(path, live); err != nil {
+	return writeClaudeSettings(path, source, live)
+}
+
+func writeClaudeSettings(path string, before []byte, after object) error {
+	current, err := readOptional(path)
+	if err != nil {
 		return err
 	}
-	return nil
+	if !bytes.Equal(before, current) || (before == nil) != (current == nil) {
+		return errors.New("Claude settings changed during preparation")
+	}
+	return writeJSON(path, after)
 }
+
 func (a *App) restoreClaude() error {
 	_, journalError := os.Stat(a.path("claude-desktop-state.json"))
 	hadDesktopState := journalError == nil
@@ -375,20 +360,35 @@ func (a *App) restoreClaudeSettings() error {
 	if err != nil {
 		return err
 	}
-	saved, backup, err := readSettingsObject(path + ".bak")
+	journal := a.path("claude-cli-state.json")
+	record, err := readDesktopObject(journal)
 	if err != nil {
 		return err
 	}
-	if source == nil {
-		if backup != nil {
-			if err = writeAtomic(path, backup); err != nil {
-				return err
-			}
-		}
-		return removeOptional(path + ".bak")
-	}
 	env := obj(live["env"])
-	previous := obj(saved["env"])
+	base := fmt.Sprintf("http://127.0.0.1:%d", a.options.Ports.Claude)
+	var previous object
+	if record == nil {
+		if env["ANTHROPIC_BASE_URL"] != base || env["ANTHROPIC_AUTH_TOKEN"] != "PROXY_MANAGED" {
+			return nil
+		}
+		saved, _, err := readSettingsObject(path + ".bak")
+		if err != nil {
+			return err
+		}
+		previous = obj(saved["env"])
+	} else {
+		previous = obj(record["previous"])
+		if record["base"] != base || previous == nil {
+			return errors.New("Claude settings recovery record is invalid")
+		}
+		if source == nil || (record["legacy"] != true && record["before"] == digest(source)) {
+			return removeOptional(journal)
+		}
+	}
+	if env == nil {
+		return removeOptional(journal)
+	}
 	for key, expected := range map[string]string{"ANTHROPIC_BASE_URL": fmt.Sprintf("http://127.0.0.1:%d", a.options.Ports.Claude), "ANTHROPIC_AUTH_TOKEN": "PROXY_MANAGED"} {
 		if env[key] != expected {
 			continue
@@ -410,13 +410,18 @@ func (a *App) restoreClaudeSettings() error {
 			}
 		}
 	}
-	if len(env) == 0 {
+	if len(env) == 0 && record["hadEnv"] != true {
 		delete(live, "env")
 	}
-	if err = writeJSON(path, live); err != nil {
+	if err = writeClaudeSettings(path, source, live); err != nil {
 		return err
 	}
-	return removeOptional(path + ".bak")
+	if record == nil || record["legacy"] == true {
+		if err = removeOptional(path + ".bak"); err != nil {
+			return err
+		}
+	}
+	return removeOptional(journal)
 }
 
 type environmentRecord struct {
@@ -432,6 +437,9 @@ func (a *App) environment() (map[string]environmentRecord, error) {
 	out := map[string]environmentRecord{}
 	if data != nil {
 		err = json.Unmarshal(data, &out)
+		if err == nil && out == nil {
+			return nil, errors.New("invalid Codex environment journal")
+		}
 	}
 	return out, err
 }
@@ -440,7 +448,8 @@ func (a *App) injectEnvironment(values map[string]string) error {
 	if err != nil {
 		return err
 	}
-	for key, value := range values {
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		value := values[key]
 		previous, err := a.readEnvironment(key)
 		if err != nil {
 			return err

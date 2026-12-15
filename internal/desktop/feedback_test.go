@@ -57,3 +57,60 @@ func TestStartupStatusNeverTreatsUnknownAsSignedOut(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderStatusOverridesSavedIntent(t *testing.T) {
+	for _, tc := range []struct {
+		phase, reason, label string
+		active               bool
+	}{
+		{"preparing", "", "Preparing… · Cancel", false},
+		{"paused", "", "Paused", false},
+		{"active", "", "Active", true},
+		{"failed", "catalog_unavailable", "Catalog failed · Retry", false},
+		{"failed", "configuration_failed", "Config failed · Retry", false},
+		{"failed", "storage_failed", "Save failed · Retry", false},
+		{"failed", "unknown", "Enable failed · Retry", false},
+		{"needs_restart", "restart_required", "Restart required", true},
+		{"pending_restore", "restore_conflict", "Restore pending · Retry", false},
+	} {
+		status := map[string]any{"workbuddyEnabled": !tc.active, "providers": map[string]any{"workbuddy": map[string]any{
+			"requested": true, "phase": tc.phase, "reason": tc.reason, "revision": float64(5),
+		}}}
+		state := provider(status, "workbuddyEnabled")
+		if label, _ := state.label(); state.active() != tc.active || label != tc.label {
+			t.Errorf("%+v: %v %q", tc, state.active(), label)
+		}
+	}
+}
+
+func TestLaunchNoticesExpireOnIndependentDeadlines(t *testing.T) {
+	now := time.Unix(1000, 0)
+	feedback := launchNotices{1: {"Open failed", now.Add(6 * time.Second)}, 2: {"Restart required", now.Add(10 * time.Second)}}
+	if feedback.expire(now.Add(5999*time.Millisecond)) || len(feedback) != 2 {
+		t.Fatal("cleared a row early")
+	}
+	if !feedback.expire(now.Add(6*time.Second)) || len(feedback) != 1 || feedback[2].label != "Restart required" {
+		t.Fatal("other row cleared or first deadline lost")
+	}
+	if !feedback.expire(now.Add(10*time.Second)) || len(feedback) != 0 {
+		t.Fatal("second deadline lost")
+	}
+}
+
+func TestDeviceLoginContinuesOnlyWhenExplicitlyWaiting(t *testing.T) {
+	for _, reason := range []string{"expired_token", "access_denied", "no_copilot", "network", "unknown", ""} {
+		for _, pending := range []bool{false, true} {
+			if _, ok := devicePollDelay(map[string]any{"pending": pending, "reason": reason}, 5*time.Second); ok {
+				t.Errorf("replayed %q", reason)
+			}
+		}
+		if deviceFailureMessage(reason) == "" {
+			t.Errorf("missing explanation for %q", reason)
+		}
+	}
+	for reason, want := range map[string]time.Duration{"authorization_pending": 5 * time.Second, "slow_down": 10 * time.Second} {
+		if got, ok := devicePollDelay(map[string]any{"pending": true, "error": reason}, 5*time.Second); !ok || got != want {
+			t.Errorf("%q got %v", reason, got)
+		}
+	}
+}

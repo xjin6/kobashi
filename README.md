@@ -6,24 +6,24 @@ your GitHub Copilot subscription.
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The downloads below are the current
-public release, **3.1.3**. Kobashi **3.1.3** adds PDF support
-for vision-capable Chat routes, a launcher for Grok Build on Mac, and verified
-standalone Gemini CLI integration. It also repairs WorkBuddy title requests and
-transient catalog refreshes, improves Windows device-code proxy handling, keeps
-toggle failures on their provider row, uses fully opaque native windows, and
-aligns the macOS About panel with the Windows developer and project metadata.
+public release, **3.2.0**. Kobashi **3.2.0** adds recoverable client configuration,
+per-bridge lifecycle states, exact Codex model templates, more reliable streamed
+tools and substantially lower temporary allocation for long converted answers.
 Client versions, tests and remaining limits are recorded in the
 [compatibility report](docs/NON_CODEX_COMPATIBILITY.md).
 
-Kobashi 3.1 uses a native Go core with Cocoa on macOS and Win32 on Windows.
+See the [change notes](docs/releases/3.2.0.md) for recovery behavior, model
+selection and streaming changes.
+
+Kobashi uses a native Go core with Cocoa on macOS and Win32 on Windows.
 Its packages contain no Node.js runtime, browser engine, or Web UI.
 
 ## Download
 
 | Platform | Download |
 | --- | --- |
-| **macOS — Apple Silicon** | **[Kobashi-macOS.zip (v3.1.3)](https://github.com/xjin6/kobashi/releases/download/v3.1.3/Kobashi-macOS.zip)** |
-| **Windows x64** | **[Kobashi.exe (v3.1.3)](https://github.com/xjin6/kobashi/releases/download/v3.1.3/Kobashi.exe)** |
+| **macOS — Apple Silicon** | **[Kobashi-macOS.zip (v3.2.0)](https://github.com/xjin6/kobashi/releases/download/v3.2.0/Kobashi-macOS.zip)** |
+| **Windows x64** | **[Kobashi.exe (v3.2.0)](https://github.com/xjin6/kobashi/releases/download/v3.2.0/Kobashi.exe)** |
 
 Kobashi 3.0.0 remains the final Intel-compatible Mac release.
 
@@ -245,14 +245,15 @@ from `google_web_search`. [Compatibility and validation](docs/NON_CODEX_COMPATIB
   Automatic discovery remains disabled until its tools, images, reasoning, SSE,
   key encryption, locking and restore contract are exercised.
 - The fifth platform row and desktop launcher are implemented for Windows and
-  Apple Silicon macOS. The public 3.1.2 release uses a compact 400×456
+  Apple Silicon macOS. The native release uses a compact 400×456
   logical-pixel dashboard with one continuous five-row panel; the launcher
   uses the near-full green WorkBuddy artwork inside the shared one-pixel tile
   border, hover border and blue glow; the status menu uses its separate
-  monochrome template. The same icon opens the only installed edition; when both
-  are already running on Windows it foregrounds the most recently stacked
-  WorkBuddy window, and when neither is running it preserves WorkBuddy AI as the
-  default.
+  monochrome template. The same icon opens an edition whose installation is
+  verified and whose Kobashi configuration was applied. When both are already
+  running on Windows it foregrounds the most recently stacked compatible
+  WorkBuddy window. When neither is running it preserves WorkBuddy AI as the
+  default among eligible editions.
 
 ### Shared behavior
 
@@ -287,12 +288,30 @@ Image generation is billed separately against GitHub AI credits.
 
 ## Build and test
 
+Repository-wide working, validation and release conventions are maintained in
+[AGENTS.md](AGENTS.md).
+
 ```bash
 go test -race ./...
 go run ./cmd/build -test-mac       # isolated native window and lifecycle checks
 go run ./cmd/build -target darwin  # dist/Kobashi-macOS.zip
 go run ./cmd/build -target windows # dist/Kobashi.exe
+go run ./cmd/build -target all     # both from one staged source snapshot on macOS
+node scripts/check-native-pair.cjs # check the local paired build against this checkout
 ```
+
+Single-target builds preserve the existing installer for the other platform.
+Use the paired build and its provenance records to verify a coordinated set.
+The release workflow checks the source manifest, commit, runtime self-tests,
+architectures and installer digests from both hosts.
+
+For optional local request timings, set `KOBASHI_TIMINGS=1` before starting
+the bridge. The default is off. Each group reports rolling p50 and p95 times
+for up to 64 requests. The first visible event means the bridge wrote text
+or a tool event. Client rendering can happen later. The timing summaries
+exclude request bodies, tool arguments, URLs, account names and file paths.
+The authenticated control endpoint `GET /api/model-sources` reports template
+and vision capability sources plus the number of WorkBuddy effort repairs.
 
 The macOS package targets Apple Silicon and includes one Go core and one Cocoa launcher.
 The candidate also bundles a signed Core Graphics PDF renderer. On Windows,

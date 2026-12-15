@@ -370,7 +370,10 @@ func (t *Tool) generate(parent context.Context, raw value) (value, error) {
 		payload.Background = background
 	}
 	if payload.Model == "" {
-		payload.Model = "gpt-image-2.5-flare"
+		payload.Model = response.Header.Get("X-Kobashi-Image-Model")
+		if payload.Model == "" {
+			payload.Model = "unknown"
+		}
 	}
 	return value{"isError": false, "content": []value{{"type": "text", "text": "Generated image saved to " + destination}, {"type": "image", "data": encoded, "mimeType": mime}}, "structuredContent": value{"saved_path": destination, "model": payload.Model, "quality": payload.Quality, "size": payload.Size, "background": payload.Background, "generation_id": payload.Data[0].Generation}}, nil
 }

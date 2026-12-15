@@ -56,6 +56,16 @@ func TestReleaseArchitecturePlansSupportAppleSiliconAndWindows(t *testing.T) {
 	}
 }
 
+func TestPairedNativeBuildPlan(t *testing.T) {
+	p, err := releasePlans("all", "")
+	if err != nil || len(p) != 2 || p[0].Filename != macZIP || p[1].Filename != "Kobashi.exe" || p[0].Architecture != "arm64" || p[1].Architecture != "amd64" {
+		t.Fatal(p, err)
+	}
+	if _, err = releasePlans("all", "arm64"); err == nil {
+		t.Fatal("ambiguous paired architecture accepted")
+	}
+}
+
 func TestSingleMacPublishKeepsWindowsAndRefreshesDigests(t *testing.T) {
 	dist, scratch := t.TempDir(), t.TempDir()
 	for _, name := range releaseFiles {
@@ -96,7 +106,7 @@ func TestArchitectureProvenanceDescribesHostCoverageAndUnpackedSize(t *testing.T
 		t.Fatal(err)
 	}
 	fixture(t, destination, map[string]string{plan.Filename: "synthetic archive"})
-	if err = recordBuild(source, destination, plan, "3.1.0", 9000000, map[string]string{"example": "synthetic"}, created); err != nil {
+	if err = recordBuild(source, destination, plan, "3.1.0", 9000000, map[string]string{"example": "synthetic"}, created, false); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(source, "output", plan.provenanceName()))

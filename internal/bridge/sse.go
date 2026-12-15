@@ -44,8 +44,7 @@ func (e sseEvent) data() (object, string) {
 	return v, name
 }
 
-// Used when a non-Codex adapter re-encodes a frame after changing a tool
-// name. Preserve application-defined numeric fields, including integers >2^53.
+// Preserve extension numbers, including integers >2^53, on rewritten frames.
 func (e sseEvent) exactData() (object, string) {
 	payload, name := e.payload()
 	v, _ := decodeObject([]byte(payload))
@@ -124,6 +123,45 @@ func readSSE(r io.Reader, consume func(sseEvent) error) error {
 	}
 }
 
+// A converter can stop at a protocol terminal without waiting for HTTP EOF.
+// Native relays keep using readSSE, including its verbatim partial-frame path.
+var stopConvertedSSE = errors.New("end of translated SSE stream")
+
+func readConvertedSSE(r io.Reader, consume func(object) error) (bool, error) {
+	marker := false
+	err := readSSE(r, func(frame sseEvent) error {
+		payload, name := frame.payload()
+		payload = strings.TrimSpace(payload)
+		if payload == "" && name != "error" {
+			return nil
+		}
+		if frame.separator == "" {
+			return io.ErrUnexpectedEOF
+		}
+		if payload == "[DONE]" && name != "error" {
+			marker = true
+			return stopConvertedSSE
+		}
+		// Converters consume only text, stringified tool JSON, indices and
+		// usage counts. Native relays rewriting arbitrary fields use exactData.
+		var event object
+		if json.Unmarshal([]byte(payload), &event) != nil || event == nil {
+			return errors.New("Copilot stream returned invalid JSON")
+		}
+		if name == "error" || (name != "" && str(event["type"]) == "") {
+			event["type"] = name
+		}
+		if event["type"] == "error" && parseError(event) == nil {
+			return errors.New("Copilot emitted an error event")
+		}
+		return consume(event)
+	})
+	if err == stopConvertedSSE {
+		err = nil
+	}
+	return marker, err
+}
+
 type sseIDs struct {
 	response string
 	items    map[int][2]string
@@ -192,7 +230,7 @@ func normalizeSSE(r io.Reader, w io.Writer, onEvent func(object)) error {
 func normalizeSSEAlias(r io.Reader, w io.Writer, onEvent func(object), alias modelAlias) error {
 	ids := sseIDs{alias: alias}
 	write := func(e sseEvent) error {
-		event, name := e.data()
+		event, name := e.exactData()
 		if event != nil {
 			if onEvent != nil && event["type"] == nil && name != "" {
 				observed := clone(event)

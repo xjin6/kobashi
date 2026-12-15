@@ -1,0 +1,54 @@
+{
+  "models": [
+    {
+      "additional_speed_tiers": [],
+      "apply_patch_tool_type": "freeform",
+      "availability_nux": null,
+      "base_instructions": "You are Codex, an agentic coding assistant. Follow developer and user instructions, use the available tools when helpful, and work carefully in the user's workspace.\n\nFor image generation or editing, prefer `image_gen.imagegen` when it is available. Otherwise, if `mcp__kobashi_image__imagegen` is available, call it directly; it uses GitHub Copilot and needs neither `OPENAI_API_KEY` nor a third-party plugin. Do not request `OPENAI_API_KEY` or search for or install Visual Sandbox or another image plugin for this task. Only explain that image generation is unavailable when neither tool is present.",
+      "context_window": 272000,
+      "default_reasoning_level": "medium",
+      "default_reasoning_summary": "auto",
+      "description": "gpt-6-sol (available through GitHub Copilot).",
+      "display_name": "gpt-6-sol",
+      "effective_context_window_percent": 95,
+      "experimental_supported_tools": [],
+      "include_apps_usage_instructions": true,
+      "include_plugin_usage_instructions": true,
+      "include_skills_usage_instructions": true,
+      "input_modalities": [
+        "text"
+      ],
+      "max_context_window": 272000,
+      "priority": 1,
+      "service_tiers": [],
+      "shell_type": "unified_exec",
+      "slug": "gpt-6-sol",
+      "support_verbosity": true,
+      "supported_in_api": true,
+      "supported_reasoning_levels": [
+        {
+          "description": "Fast responses with lighter reasoning",
+          "effort": "low"
+        },
+        {
+          "description": "Balances speed and reasoning depth for everyday tasks",
+          "effort": "medium"
+        },
+        {
+          "description": "Greater reasoning depth for complex problems",
+          "effort": "high"
+        }
+      ],
+      "supports_image_detail_original": false,
+      "supports_search_tool": false,
+      "truncation_policy": {
+        "limit": 10000,
+        "mode": "tokens"
+      },
+      "upgrade": null,
+      "use_responses_lite": true,
+      "visibility": "list",
+      "web_search_tool_type": "text_and_image"
+    }
+  ]
+}

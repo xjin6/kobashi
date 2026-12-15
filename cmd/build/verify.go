@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/macho"
 	"debug/pe"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -270,7 +272,7 @@ func verifyWindows(path, version string) error {
 	return nil
 }
 
-func recordBuild(source, destination string, plan releasePlan, version string, installedBytes int64, sources map[string]string, created time.Time) error {
+func recordBuild(source, destination string, plan releasePlan, version string, installedBytes int64, sources map[string]string, created time.Time, paired bool) error {
 	file := filepath.Join(destination, plan.Filename)
 	sum, err := checksum(file)
 	if err != nil {
@@ -282,6 +284,14 @@ func recordBuild(source, destination string, plan releasePlan, version string, i
 	}
 	value := map[string]any{"product": "Kobashi", "version": version, "target": plan.Target, "architecture": plan.Architecture, "architectures": plan.Architectures, "createdUTC": created.Format(time.RFC3339), "file": plan.Filename, "bytes": info.Size(), "sha256": sum, "sources": sources, "sourceUnchangedDuringBuild": true, "native": true, "runtime": "go", "host": runtime.GOOS + "/" + runtime.GOARCH, "runtimeSelfTest": plan.canSelfTest(runtime.GOOS, runtime.GOARCH), "released": false}
 	value["buildDate"] = buildDateStamp(created)
+	value["pairedLocalBuild"] = paired
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		value["commit"] = os.Getenv("GITHUB_SHA")
+		value["workflowRun"] = os.Getenv("GITHUB_RUN_ID")
+	}
+	manifest, _ := json.Marshal(sources)
+	sumSources := sha256.Sum256(manifest)
+	value["sourceDigest"] = hex.EncodeToString(sumSources[:])
 	if installedBytes <= 0 {
 		installedBytes = info.Size()
 	}

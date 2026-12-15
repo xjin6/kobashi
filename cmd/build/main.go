@@ -23,7 +23,7 @@ import (
 var stableVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 func main() {
-	target := flag.String("target", runtime.GOOS, "windows or darwin")
+	target := flag.String("target", runtime.GOOS, "windows, darwin, or all (paired local snapshot)")
 	destination := flag.String("output", "", "Directory for finished artifacts; default: dist")
 	architecture := flag.String("arch", "", "macOS: arm64 only; Windows: amd64")
 	testMac := flag.Bool("test-mac", false, "Run isolated Cocoa lifecycle checks on macOS")
@@ -166,7 +166,7 @@ func build(target, destination, architecture string) error {
 	}
 	created := time.Now().UTC()
 	buildDate := buildDateStamp(created)
-	if target == "darwin" && runtime.GOOS != "darwin" {
+	if (target == "darwin" || target == "all") && runtime.GOOS != "darwin" {
 		return errors.New("a macOS host with Xcode Command Line Tools is required to build the Cocoa app")
 	}
 	source, err := os.Getwd()
@@ -225,6 +225,8 @@ func build(target, destination, architecture string) error {
 	}
 	env := envWith(os.Environ(), "CGO_ENABLED", "0")
 	env = envWith(env, "GOTOOLCHAIN", "local")
+	env = envWith(env, "GOWORK", "off")
+	env = envWith(env, "GOFLAGS", "-mod=readonly")
 	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
 		cache := os.Getenv(key)
 		if cache == "" {
@@ -271,7 +273,7 @@ func build(target, destination, architecture string) error {
 		packages[plan.Filename] = filepath.Join(output, plan.Filename)
 		sizes[plan.Filename] = size
 		// Prepare each verified package's provenance before publishing either ZIP.
-		if err := recordBuild(workspace, output, plan, pkg.Version, size, sources, created); err != nil {
+		if err := recordBuild(workspace, output, plan, pkg.Version, size, sources, created, len(plans) == 2); err != nil {
 			return err
 		}
 	}

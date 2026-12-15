@@ -257,8 +257,8 @@ func TestReadyDoesNotWaitForModelValidation(t *testing.T) {
 		t.Fatal("model preparation was not reached")
 	}
 	status := startupStatus(t, a)
-	if status["ready"] != true || status["connected"] != true || status["codexEnabled"] != true {
-		t.Fatal("model validation delayed the known account", status)
+	if status["ready"] != true || status["connected"] != true || status["codexEnabled"] != false || nested(status, "providers", "codex", "phase") != "preparing" || nested(status, "providers", "codex", "requested") != true {
+		t.Fatal("account readiness must not imply finished model validation", status)
 	}
 	select {
 	case <-done:
@@ -675,18 +675,47 @@ func TestClaudeTranslationToolsThinkingImagesAndEffort(t *testing.T) {
 			object{"role": "assistant", "content": []any{object{"type": "thinking", "thinking": "interrupted"}, object{"type": "tool_use", "id": "tool-1", "name": "read", "input": object{"path": "image.png"}}}},
 			object{"role": "user", "content": []any{object{"type": "tool_result", "tool_use_id": "tool-1", "is_error": true, "content": []any{object{"type": "text", "text": "failed"}, object{"type": "image", "source": object{"type": "base64", "media_type": "image/png", "data": "AA=="}}}}}}},
 		"tools": []any{object{"name": "read", "input_schema": object{"type": "object"}}}, "tool_choice": object{"type": "any", "disable_parallel_tool_use": true}}
-	out := anthropicToOpenAI(body)
+	var out object
+	model := serviceTestModel("deepseek-chat", "DeepSeek", "/chat/completions")
+	obj(nested(model, "capabilities", "supports"))["vision"] = true
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		var err error
+		out, err = readObject(r.Body, 1<<20)
+		if err != nil {
+			return nil, err
+		}
+		return response(200, object{"choices": []any{object{"message": object{"content": "ok"}, "finish_reason": "stop"}}}), nil
+	})
+	prepareServiceApp(a, []object{model})
+	body["model"] = buildClaudeRoutes([]object{model})[0].ID
+	body["stream"] = false
+	if w := callClaude(a, "/v1/messages", body, ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
 	if out["reasoning_effort"] != "xhigh" || out["tool_choice"] != "required" || out["parallel_tool_calls"] != false {
 		t.Fatal(out)
 	}
 	messages := arr(out["messages"])
-	if !strings.Contains(str(obj(messages[0])["content"]), "interrupted") || nested(obj(messages[1]), "content") != "[tool error] failed" || nested(obj(arr(obj(messages[2])["content"])[0]), "image_url", "url") != "data:image/png;base64,AA==" {
+	if len(messages) != 3 || obj(messages[0])["reasoning_content"] != "interrupted" || nested(obj(messages[1]), "content") != "[tool error]\nfailed" || len(arr(obj(messages[2])["content"])) != 2 || obj(arr(obj(messages[2])["content"])[0])["text"] != "Attachment from tool call tool-1:" || nested(obj(arr(obj(messages[2])["content"])[1]), "image_url", "url") != "data:image/png;base64,AA==" {
 		t.Fatal(messages)
 	}
 	if estimateTokens(body) < 1 {
 		t.Fatal("invalid count")
 	}
 }
+func currentClaudeChatStream(t *testing.T, reader io.Reader) *httptest.ResponseRecorder {
+	t.Helper()
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		resp := response(200, nil)
+		resp.Header.Set("Content-Type", "text/event-stream")
+		resp.Body = io.NopCloser(reader)
+		return resp, nil
+	})
+	model := serviceTestModel("gemini-4-neon", "Google", "/chat/completions")
+	prepareServiceApp(a, []object{model})
+	return callClaude(a, "/v1/messages", object{"model": buildClaudeRoutes([]object{model})[0].ID, "stream": true, "messages": []any{object{"role": "user", "content": "fixture"}}, "max_tokens": 64}, "")
+}
+
 func TestClaudeStreamUTF8ThinkingToolsUsageAndFailure(t *testing.T) {
 	events := []object{
 		{"choices": []any{object{"delta": object{"reasoning_text": "思考", "reasoning_opaque": "signature"}}}},
@@ -699,18 +728,15 @@ func TestClaudeStreamUTF8ThinkingToolsUsageAndFailure(t *testing.T) {
 		source.WriteString("data: " + string(jsonBytes(e)) + "\r\n\r\n")
 	}
 	source.WriteString("data: [DONE]\r\n\r\n")
-	w := httptest.NewRecorder()
-	if err := translateStream(oneByteReader{strings.NewReader(source.String())}, w, "claude-test", 5); err != nil {
-		t.Fatal(err)
-	}
+	w := currentClaudeChatStream(t, oneByteReader{strings.NewReader(source.String())})
 	stream := w.Body.String()
 	for _, s := range []string{"思考", "signature_delta", "thinking_delta", "text_delta", "input_json_delta", `"stop_reason":"tool_use"`, `"input_tokens":12`, `"output_tokens":7`, "message_stop"} {
 		if !strings.Contains(stream, s) {
 			t.Fatal("missing", s, stream)
 		}
 	}
-	w = httptest.NewRecorder()
-	if err := translateStream(strings.NewReader("data: {\"error\":{\"message\":\"stream failed\"}}\n\n"), w, "claude-test", 1); err == nil || !strings.Contains(w.Body.String(), "event: error") || strings.Contains(w.Body.String(), "message_stop") {
+	w = currentClaudeChatStream(t, strings.NewReader("data: {\"error\":{\"message\":\"stream failed\"}}\n\n"))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "event: error") || strings.Contains(w.Body.String(), "message_stop") {
 		t.Fatal("upstream failure reported as success")
 	}
 }
@@ -741,9 +767,8 @@ func TestShutdownFailureIsNotLostOnRepeatedCalls(t *testing.T) {
 }
 
 func TestClaudeInterruptedStreamDoesNotReportSuccess(t *testing.T) {
-	w := httptest.NewRecorder()
-	err := translateStream(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"), w, "claude-test", 1)
-	if err == nil || !strings.Contains(w.Body.String(), "event: error") || strings.Contains(w.Body.String(), "message_stop") {
+	w := currentClaudeChatStream(t, strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "event: error") || strings.Contains(w.Body.String(), "message_stop") {
 		t.Fatal("interrupted stream was reported as completed")
 	}
 }

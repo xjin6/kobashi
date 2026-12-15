@@ -2,18 +2,20 @@ package bridge
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
 	"strings"
-	"time"
 )
 
 func (a *App) codex(w http.ResponseWriter, r *http.Request) {
-	state := a.snapshot()
-	if state.Token == "" || !state.Codex {
+	a.mu.RLock()
+	active, epoch, account := a.state.Token != "" && a.activeLocked("codex"), a.imageCtx, a.codexAccount
+	a.mu.RUnlock()
+	if !active {
 		respond(w, 401, object{"error": "Codex bridge not active"})
 		return
 	}
@@ -40,6 +42,12 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 		a.imageGateway(w, r)
 		return
 	}
+	// A pause allows an established stream to drain. The old epoch may
+	// never start another attempt, even after an immediate re-enable.
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(account, cancel)
+	defer func() { stop(); cancel() }()
+	r = r.WithContext(ctx)
 	body, err := io.ReadAll(io.LimitReader(r.Body, 256<<20+1))
 	if err != nil {
 		respond(w, 400, object{"error": err.Error()})
@@ -57,6 +65,7 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 	decoder.UseNumber()
 	if r.Method == "POST" && strings.Contains(r.URL.Path, "/responses") && decoder.Decode(&requestBody) == nil && requestBody != nil && decoder.Decode(new(any)) == io.EOF {
 		validResponsesRequest = true
+		timingCatalog(ctx)
 		if err := a.models.ensureSession(r.Context()); err != nil {
 			log.Printf("Codex capability lookup: %v", err)
 		}
@@ -65,6 +74,7 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 			respond(w, 400, object{"error": routeError})
 			return
 		}
+		timingRoute(ctx, requestBody)
 		alias = routeAlias
 		if _, hadTier := requestBody["service_tier"]; hadTier {
 			body = jsonBytes(routed)
@@ -101,7 +111,11 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 				log.Printf("Codex image history compaction: images %d -> %d, bytes %d -> %d", stats.ImagesBefore, stats.ImagesKept, stats.InputBytes, stats.OutputBytes)
 			}
 		}
-		response, err := a.copilotWithRetry(r.Context(), r.Method, path, body, &authRetried)
+		if epoch.Err() != nil {
+			respond(w, 409, object{"error": "Codex bridge changed"})
+			return
+		}
+		response, err := a.copilotAttempt(ctx, r.Method, path, body, &authRetried, epoch)
 		if err != nil {
 			respond(w, 502, object{"error": err.Error()})
 			return
@@ -114,10 +128,10 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 			}
 			var errorBody object
 			_ = json.Unmarshal(data, &errorBody)
-			if validResponsesRequest {
+			if validResponsesRequest && epoch.Err() == nil {
 				a.models.observe(str(requestBody["model"]), token, response.StatusCode, errorBody, nil)
 			}
-			if response.StatusCode == 400 && attempt < 3 && validResponsesRequest {
+			if response.StatusCode == 400 && attempt < 3 && validResponsesRequest && epoch.Err() == nil {
 				next, rules, changed := repairRequest(requestBody, errorBody)
 				if changed {
 					log.Printf("Codex request compatibility (model %s): %v", str(requestBody["model"]), rules)
@@ -159,7 +173,7 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 					log.Printf("Codex upstream failure (model %s, code %s): %s", str(requestBody["model"]), str(detail["code"]), str(detail["message"]))
 					failureLogged = true
 				}
-				if !validResponsesRequest {
+				if !validResponsesRequest || epoch.Err() != nil {
 					return
 				}
 				_, rules, _ := repairRequest(requestBody, event)
@@ -182,106 +196,3 @@ func claudeError(w http.ResponseWriter, status int, message string) {
 	}
 	respond(w, status, object{"type": "error", "error": object{"type": typ, "message": message}})
 }
-func (a *App) claude(w http.ResponseWriter, r *http.Request) {
-	state := a.snapshot()
-	if state.Token == "" || !state.Claude {
-		claudeError(w, 401, "Claude bridge not active")
-		return
-	}
-	if r.Method == "GET" && r.URL.Path == "/v1/models" {
-		raw, err := a.discover(r.Context(), false)
-		if err != nil {
-			claudeError(w, 502, err.Error())
-			return
-		}
-		models := claudeModels(raw)
-		out := []any{}
-		var first, last any
-		for _, m := range models {
-			delete(m, "copilot")
-			m["type"] = "model"
-			m["created_at"] = timeISO()
-			out = append(out, m)
-		}
-		if len(models) > 0 {
-			first = models[0]["id"]
-			last = models[len(models)-1]["id"]
-		}
-		respond(w, 200, object{"data": out, "has_more": false, "first_id": first, "last_id": last})
-		return
-	}
-	if r.Method != "POST" || (r.URL.Path != "/v1/messages" && r.URL.Path != "/v1/messages/count_tokens") {
-		claudeError(w, 404, "Not found")
-		return
-	}
-	body, err := readObject(r.Body, 256<<20)
-	if err != nil {
-		claudeError(w, 400, "Invalid JSON: "+err.Error())
-		return
-	}
-	if r.URL.Path == "/v1/messages/count_tokens" {
-		respond(w, 200, object{"input_tokens": estimateTokens(body)})
-		return
-	}
-	request := anthropicToOpenAI(body)
-	raw, err := a.discover(r.Context(), false)
-	if err != nil {
-		log.Printf("Claude model discovery: %v", err)
-		request["model"] = defaultClaude
-	} else {
-		request["model"] = mapClaude(str(request["model"]), raw)
-	}
-	model := str(request["model"])
-	if effort := str(request["reasoning_effort"]); effort != "" {
-		a.mu.Lock()
-		a.lastEffort = object{"source": "output_config.effort", "requested": nested(body, "output_config", "effort"), "effort": effort}
-		a.mu.Unlock()
-	}
-	response, err := a.copilot(r.Context(), "POST", "/chat/completions", jsonBytes(request))
-	if err != nil {
-		claudeError(w, 502, err.Error())
-		return
-	}
-	if response.StatusCode != 200 {
-		data, e := readResponse(response, 16<<20)
-		if e != nil {
-			claudeError(w, 502, e.Error())
-			return
-		}
-		var value object
-		_ = json.Unmarshal(data, &value)
-		message := str(nested(value, "error", "message"))
-		if message == "" {
-			message = str(value["message"])
-		}
-		if message == "" {
-			message = string(data)
-		}
-		claudeError(w, response.StatusCode, message)
-		return
-	}
-	if body["stream"] == true {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.WriteHeader(200)
-		err = translateStream(response.Body, w, model, estimateTokens(body))
-		response.Body.Close()
-		if err != nil {
-			log.Printf("Claude upstream stream: %v", err)
-		}
-		return
-	}
-	data, err := readResponse(response, 64<<20)
-	if err != nil {
-		claudeError(w, 502, err.Error())
-		return
-	}
-	var value object
-	if json.Unmarshal(data, &value) != nil || value == nil {
-		claudeError(w, 502, "Bad upstream JSON")
-		return
-	}
-	respond(w, 200, anthropicResponse(value, model))
-}
-
-func timeISO() string { return time.Now().UTC().Format(time.RFC3339Nano) }

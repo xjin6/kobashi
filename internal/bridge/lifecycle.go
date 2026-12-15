@@ -101,7 +101,7 @@ func (a *App) startWatcher() {
 			defer timer.Stop()
 			var previous map[string]bool
 			poll := func() {
-				if a.snapshot().Token == "" || !a.snapshot().Codex {
+				if a.snapshot().Token == "" || !a.active("codex") {
 					previous = nil
 					return
 				}
@@ -129,7 +129,7 @@ func (a *App) startWatcher() {
 				}
 				if started {
 					a.models.mu.Lock()
-					adopt := a.models.sessionStarted && (initial || a.models.awaitingClient)
+					adopt := a.models.sessionStarted && (initial || a.models.awaitingClient) && (a.models.roundResult == nil || a.models.roundResult.err == nil)
 					a.models.awaitingClient = false
 					a.models.mu.Unlock()
 					if !adopt {
@@ -154,38 +154,4 @@ func (a *App) startWatcher() {
 		}()
 	})
 }
-func (a *App) refreshUsage() {
-	a.mu.Lock()
-	account, gen := a.state.Token, a.accountGeneration
-	if account == "" || time.Since(a.usageAt) < time.Minute {
-		a.mu.Unlock()
-		return
-	}
-	a.usageAt = time.Now()
-	a.mu.Unlock()
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
-	defer cancel()
-	status, value, err := a.github(ctx, "/copilot_internal/user", account)
-	if err != nil {
-		log.Printf("Usage refresh: %v", err)
-		return
-	}
-	if status != 200 {
-		log.Printf("Usage refresh returned %d", status)
-		return
-	}
-	snapshot := obj(nested(value, "quota_snapshots", "premium_interactions"))
-	if snapshot == nil {
-		return
-	}
-	entitlement := number(snapshot["entitlement"])
-	usage := object{"creditsUsed": number(snapshot["credits_used"]), "entitlement": entitlement, "unlimited": snapshot["unlimited"] == true || entitlement <= 0, "resetDate": value["quota_reset_date_utc"]}
-	if usage["resetDate"] == nil {
-		usage["resetDate"] = value["quota_reset_date"]
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.accountGeneration == gen {
-		a.usage = usage
-	}
-}
+func (a *App) refreshUsage() { a.getUsage(a.ctx) }

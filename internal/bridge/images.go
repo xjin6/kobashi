@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,7 +153,7 @@ func (a *App) imageGateway(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Decode with UseNumber so future fields and large numeric values survive.
-	body, err = readObject(strings.NewReader(string(b)), imageRequestLimit)
+	body, err = readObject(bytes.NewReader(b), imageRequestLimit)
 	if err != nil {
 		fail(400, "invalid_request_body", "Image request body must be a JSON object.")
 		return
@@ -196,7 +197,7 @@ func (a *App) imageGateway(w http.ResponseWriter, r *http.Request) {
 		if turn := r.Header.Get("X-Codex-Image-Turn-Id"); turn != "" {
 			h.Set("X-Codex-Image-Turn-Id", turn)
 		}
-		request, err := http.NewRequestWithContext(ctx, "POST", "https://api.githubcopilot.com"+endpoint, strings.NewReader(string(upstream)))
+		request, err := http.NewRequestWithContext(ctx, "POST", "https://api.githubcopilot.com"+endpoint, bytes.NewReader(upstream))
 		if err != nil {
 			fail(502, "image_gateway_error", err.Error())
 			return
@@ -255,6 +256,7 @@ func (a *App) imageGateway(w http.ResponseWriter, r *http.Request) {
 		if w.Header().Get("Content-Type") == "" {
 			w.Header().Set("Content-Type", "application/json")
 		}
+		w.Header().Set("X-Kobashi-Image-Model", str(out["model"]))
 		w.WriteHeader(response.StatusCode)
 		_, _ = w.Write(data)
 		return

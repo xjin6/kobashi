@@ -265,7 +265,7 @@ func workbuddyStream(input io.Reader, output io.Writer, aliases map[string]strin
 func (a *App) workbuddyGateway(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimRight(r.URL.Path, "/")
 	state := a.snapshot()
-	if state.Token == "" || !state.WorkBuddy {
+	if state.Token == "" || !state.WorkBuddy || !a.active("workbuddy") {
 		workbuddyError(w, 401, "WorkBuddy bridge is not active")
 		return
 	}
@@ -336,6 +336,7 @@ func (a *App) workbuddyGateway(w http.ResponseWriter, r *http.Request) {
 		workbuddyError(w, 400, "Invalid Responses JSON")
 		return
 	}
+	timingCatalog(ctx)
 	raw, err := a.discoverStrict(ctx, false)
 	if err != nil {
 		fail(503, err)
@@ -351,10 +352,19 @@ func (a *App) workbuddyGateway(w http.ResponseWriter, r *http.Request) {
 		workbuddyError(w, 404, "This model is not available on the connected Copilot account")
 		return
 	}
+	timingRoute(ctx, body)
+	requestedEffort := str(nested(body, "reasoning", "effort"))
 	wire, toolNames, err := prepareWorkBuddyRequest(wire, body, *route)
 	if err != nil {
 		workbuddyError(w, 400, err.Error())
 		return
+	}
+	if requestedEffort == "none" && str(nested(body, "reasoning", "effort")) != "none" {
+		a.mu.Lock()
+		if !stale() {
+			a.workbuddyEffortRepairs++
+		}
+		a.mu.Unlock()
 	}
 	aliases := map[string]string{}
 	for upstream, local := range toolNames.wireToOriginal {

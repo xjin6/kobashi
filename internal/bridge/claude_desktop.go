@@ -392,17 +392,20 @@ func (a *App) refreshClaudeBeforeOpen(ctx context.Context) error {
 	return a.prepareClaudeDesktop(ctx, err == nil)
 }
 
-// Configuration changes share the application's action lock with disable,
-// disconnect and reconnect, so an old request cannot republish stale models
-// after a new account or profile has been selected.
-func (a *App) publishClaudeRoutes(routes []claudeRoute, valid func() bool) {
+// Publishing is driven by catalog changes, never a synchronous side effect
+// of a model-list read or message. Discard superseded work before file I/O.
+func (a *App) publishClaudeRoutes(raw []object, version uint64, epoch context.Context) {
+	defer a.wg.Done()
+	routes := buildClaudeRoutes(raw)
 	a.actions.Lock()
 	defer a.actions.Unlock()
-	if !valid() {
-		return
-	}
-	if err := a.applyClaudeDesktop(routes, true); err != nil {
-		a.report(err)
+	a.mu.RLock()
+	valid := epoch.Err() == nil && a.catalogVersion == version && a.activeLocked("claude")
+	a.mu.RUnlock()
+	if valid {
+		if err := a.applyClaudeDesktop(routes, true); err != nil {
+			a.report(err)
+		}
 	}
 }
 func (a *App) applyClaudeDesktop(routes []claudeRoute, refresh bool) error {

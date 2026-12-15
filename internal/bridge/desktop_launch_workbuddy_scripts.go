@@ -7,53 +7,24 @@ package bridge
 const windowsWorkBuddyOpen = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$local = [Environment]::GetFolderPath('LocalApplicationData')
+$targets = ConvertFrom-Json $env:KOBASHI_WORKBUDDY_TARGETS
+Remove-Item Env:KOBASHI_WORKBUDDY_TARGETS
 $specs = @(
   [pscustomobject]@{
     Variant = 'international'
-    Roots = @(
-      (Join-Path $local 'Programs\WorkBuddy AI'),
-      (Join-Path $local 'Programs\WorkBuddyAI'),
-      (Join-Path $local 'WorkBuddy AI')
-    )
+    Roots = @($targets.international)
     Launcher = 'WorkBuddyAI.exe'
     Runtime = 'WorkBuddyAI-app.exe'
     ProcessNames = @('WorkBuddyAI', 'WorkBuddyAI-app')
   },
   [pscustomobject]@{
     Variant = 'domestic'
-    Roots = @(
-      (Join-Path $local 'Programs\WorkBuddy'),
-      (Join-Path $local 'WorkBuddy')
-    )
+    Roots = @($targets.domestic)
     Launcher = 'WorkBuddy.exe'
     Runtime = 'WorkBuddy-app.exe'
     ProcessNames = @('WorkBuddy', 'WorkBuddy-app')
   }
 )
-foreach ($programs in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-  if ($programs) {
-    $specs[0].Roots += (Join-Path $programs 'WorkBuddy AI')
-    $specs[1].Roots += (Join-Path $programs 'WorkBuddy')
-  }
-}
-$uninstallPatterns = @(
-  'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-  'Registry::HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-  'Registry::HKEY_LOCAL_MACHINE\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-)
-$registryRoots = @{ international = @(); domestic = @() }
-foreach ($entry in @(Get-ItemProperty -Path $uninstallPatterns -ErrorAction SilentlyContinue)) {
-  $root = [Environment]::ExpandEnvironmentVariables([string]$entry.InstallLocation).Trim().Trim('"')
-  if (!$root -or $root.Contains([char]0) -or $root.Contains([char]13) -or $root.Contains([char]10)) { continue }
-  if ($entry.DisplayName -eq 'WorkBuddy AI' -or $entry.DisplayName -eq 'WorkBuddyAI') {
-    $registryRoots.international += $root
-  } elseif ($entry.DisplayName -eq 'WorkBuddy') {
-    $registryRoots.domestic += $root
-  }
-}
-$specs[0].Roots += @($registryRoots.international | Sort-Object -Unique)
-$specs[1].Roots += @($registryRoots.domestic | Sort-Object -Unique)
 function PlainInstallItem([string]$path, [bool]$directory) {
   if (!$path -or $path -notmatch '^[A-Za-z]:[\\/]' -or $path.StartsWith('\\')) { return $false }
   $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -67,7 +38,7 @@ function ReviewedWorkBuddyApp($spec, [string]$root) {
   $record = Join-Path $root 'activation.record'
   if (!(PlainInstallItem $root $true) -or !(PlainInstallItem $record $false)) { return $null }
   $fields = @((Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -split '\s+' | Where-Object { $_ })
-  if ($fields.Count -lt 4 -or $fields[0] -ne 'WB-ACTIVATION-1' -or $fields[2] -ne 'healthy' -or $fields[3] -ne '5.12.3') { return $null }
+  if ($fields.Count -lt 4 -or $fields[0] -ne 'WB-ACTIVATION-1' -or $fields[2] -ne 'healthy' -or $fields[3] -ne '` + workbuddyReviewedVersion + `') { return $null }
   $versions = Join-Path $root 'versions'
   $versionRoot = Join-Path $versions $fields[3]
   $launcher = Join-Path $root $spec.Launcher
@@ -85,7 +56,7 @@ $apps = @()
 foreach ($spec in $specs) {
   $seenRoots = @{}
   foreach ($root in $spec.Roots) {
-    if ($seenRoots.ContainsKey($root)) { continue }
+    if (!$root -or $seenRoots.ContainsKey($root)) { continue }
     $seenRoots[$root] = $true
     $app = ReviewedWorkBuddyApp $spec $root
     if ($null -ne $app -and !($apps.LauncherPath -contains $app.LauncherPath)) { $apps += $app }

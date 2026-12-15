@@ -235,7 +235,7 @@ func automaticWindowsProxy(address string, config *winHTTPCurrentUserProxy) (*ur
 	return proxy, true, err
 }
 
-func systemProxy(address string) (*url.URL, error) {
+func systemProxy(address string) (proxyChoice, error) {
 	var current winHTTPCurrentUserProxy
 	ok, _, _ := winhttp.NewProc("WinHttpGetIEProxyConfigForCurrentUser").Call(uintptr(unsafe.Pointer(&current)))
 	if ok != 0 {
@@ -243,55 +243,59 @@ func systemProxy(address string) (*url.URL, error) {
 		defer freeWindowsProxyString(current.Proxy)
 		defer freeWindowsProxyString(current.ProxyBypass)
 		if proxy, resolved, err := automaticWindowsProxy(address, &current); err == nil && resolved {
-			return proxy, nil
+			return proxyChoice{URL: proxy, direct: proxy == nil}, nil
 		}
 		if current.Proxy != nil {
 			if windowsProxyBypasses(address, windowsUTF16String(current.ProxyBypass)) {
-				return nil, nil
+				return proxyChoice{direct: true}, nil
 			}
-			return parseWindowsProxyServer(windowsUTF16String(current.Proxy))
+			return namedProxy(parseWindowsProxyServer(windowsUTF16String(current.Proxy)))
 		}
 	}
 
 	var defaults winHTTPProxyInfo
 	ok, _, defaultErr := winhttp.NewProc("WinHttpGetDefaultProxyConfiguration").Call(uintptr(unsafe.Pointer(&defaults)))
 	if ok == 0 {
-		if fallback, err := legacyWindowsProxy(address); err != nil || fallback != nil {
+		if fallback, err := legacyWindowsProxy(address); err != nil || fallback.URL != nil || fallback.direct {
 			return fallback, err
 		}
 		if defaultErr != nil && defaultErr != syscall.Errno(0) {
-			return nil, defaultErr
+			return proxyChoice{}, defaultErr
 		}
-		return nil, nil
+		return proxyChoice{}, nil
 	}
+	bypass := defaults.AccessType == 3 && windowsProxyBypasses(address, windowsUTF16String(defaults.ProxyBypass))
 	proxy, err := proxyFromWinHTTPInfo(&defaults, address, true)
+	if bypass {
+		return proxyChoice{direct: true}, nil
+	}
 	if err != nil || proxy != nil {
-		return proxy, err
+		return namedProxy(proxy, err)
 	}
 	return legacyWindowsProxy(address)
 }
 
-func legacyWindowsProxy(address string) (*url.URL, error) {
+func legacyWindowsProxy(address string) (proxyChoice, error) {
 	path := `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 	data, _, err := registryRead(path, "ProxyEnable")
 	if err != nil {
-		return nil, err
+		return proxyChoice{}, err
 	}
 	if len(data) < 4 || binary.LittleEndian.Uint32(data) != 1 {
-		return nil, nil
+		return proxyChoice{}, nil
 	}
 	value, err := registryString(path, "ProxyServer")
 	if err != nil || value == nil || *value == "" {
-		return nil, err
+		return proxyChoice{}, err
 	}
 	override, err := registryString(path, "ProxyOverride")
 	if err != nil {
-		return nil, err
+		return proxyChoice{}, err
 	}
 	if override != nil && windowsProxyBypasses(address, *override) {
-		return nil, nil
+		return proxyChoice{direct: true}, nil
 	}
-	return parseWindowsProxyServer(*value)
+	return namedProxy(parseWindowsProxyServer(*value))
 }
 func hideCommand(cmd *exec.Cmd)                       { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }
 func readUserEnvironment(key string) (*string, error) { return registryString("Environment", key) }

@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -120,22 +119,6 @@ func workbuddyPlainInstallPath(path string, directory bool) bool {
 	return parentErr == nil && resolveErr == nil && workbuddySamePath(resolved, expected)
 }
 
-func workbuddySupportedInstall(root, launcher, runtimeName string) bool {
-	record, err := os.ReadFile(filepath.Join(root, "activation.record"))
-	fields := strings.Fields(string(record))
-	if err != nil || len(fields) < 4 || fields[0] != "WB-ACTIVATION-1" || fields[2] != "healthy" || fields[3] != "5.12.3" {
-		return false
-	}
-	versions := filepath.Join(root, "versions")
-	version := filepath.Join(versions, fields[3])
-	return workbuddyPlainInstallPath(root, true) &&
-		workbuddyPlainInstallPath(filepath.Join(root, "activation.record"), false) &&
-		workbuddyPlainInstallPath(filepath.Join(root, launcher), false) &&
-		workbuddyPlainInstallPath(versions, true) &&
-		workbuddyPlainInstallPath(version, true) &&
-		workbuddyPlainInstallPath(filepath.Join(version, runtimeName), false)
-}
-
 func workbuddyRegistryRoots(installs []workbuddyRegistryInstall) map[string][]string {
 	roots := map[string][]string{}
 	seen := map[string]bool{}
@@ -177,64 +160,17 @@ func workbuddyRegistryRoots(installs []workbuddyRegistryInstall) map[string][]st
 	return roots
 }
 
-func workbuddyMacBundleSupported(plist, bundle string) bool {
-	if runtime.GOOS != "darwin" || !workbuddyPathExists(plist) {
-		return false
-	}
-	value := func(key string) string {
-		output, err := exec.Command("/usr/bin/plutil", "-extract", key, "raw", "-o", "-", plist).Output()
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(output))
-	}
-	return value("CFBundleIdentifier") == bundle && value("CFBundleShortVersionString") == "5.12.3"
-}
-
-func (a *App) workbuddyHostInstallations() map[string]bool {
-	installed := map[string]bool{}
-	realHome, err := os.UserHomeDir()
-	if err != nil || !workbuddySamePath(realHome, a.options.Home) {
-		return installed
-	}
-	if runtime.GOOS == "windows" {
-		local := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
-		roots := map[string][]string{}
-		if local != "" {
-			roots[workbuddyInternational] = append(roots[workbuddyInternational], filepath.Join(local, "Programs", "WorkBuddyAI"), filepath.Join(local, "Programs", "WorkBuddy AI"), filepath.Join(local, "WorkBuddy AI"))
-			roots[workbuddyDomestic] = append(roots[workbuddyDomestic], filepath.Join(local, "Programs", "WorkBuddy"), filepath.Join(local, "WorkBuddy"))
-		}
-		for _, key := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
-			if base := strings.TrimSpace(os.Getenv(key)); base != "" {
-				roots[workbuddyInternational] = append(roots[workbuddyInternational], filepath.Join(base, "WorkBuddy AI"))
-				roots[workbuddyDomestic] = append(roots[workbuddyDomestic], filepath.Join(base, "WorkBuddy"))
-			}
-		}
-		for variant, discovered := range workbuddyRegistryRoots(workbuddyRegistryInstallations()) {
-			roots[variant] = append(roots[variant], discovered...)
-		}
-		for _, root := range roots[workbuddyInternational] {
-			installed[workbuddyInternational] = installed[workbuddyInternational] || workbuddySupportedInstall(root, "WorkBuddyAI.exe", "WorkBuddyAI-app.exe")
-		}
-		for _, root := range roots[workbuddyDomestic] {
-			installed[workbuddyDomestic] = installed[workbuddyDomestic] || workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe")
-		}
-	} else if runtime.GOOS == "darwin" {
-		for _, plist := range []string{"/Applications/WorkBuddy AI.app/Contents/Info.plist", filepath.Join(a.options.Home, "Applications", "WorkBuddy AI.app", "Contents", "Info.plist")} {
-			installed[workbuddyInternational] = installed[workbuddyInternational] || workbuddyMacBundleSupported(plist, "com.workbuddy.workbuddy-ai")
-		}
-		for _, plist := range []string{"/Applications/WorkBuddy.app/Contents/Info.plist", filepath.Join(a.options.Home, "Applications", "WorkBuddy.app", "Contents", "Info.plist")} {
-			installed[workbuddyDomestic] = installed[workbuddyDomestic] || workbuddyMacBundleSupported(plist, "com.tencent.workbuddy.mac")
-		}
-	}
-	return installed
-}
-
 func (a *App) discoveredWorkBuddyTargets() []workbuddyConfigTarget {
 	if configured := a.explicitWorkBuddyDataDir(); configured != "" {
+		a.setWorkBuddyCompatibility(a.discoverWorkBuddyInstalls(a.ctx), nil)
 		return []workbuddyConfigTarget{{Name: workbuddyTargetName(filepath.Join(configured, "models.json")), Path: filepath.Join(configured, "models.json")}}
 	}
-	installed := a.workbuddyHostInstallations()
+	installed := map[string]bool{}
+	for _, item := range a.setWorkBuddyCompatibility(a.discoverWorkBuddyInstalls(a.ctx), nil) {
+		if item.CanConfigure {
+			installed[item.Edition] = true
+		}
+	}
 	realHome, homeErr := os.UserHomeDir()
 	isolated := homeErr != nil || !workbuddySamePath(realHome, a.options.Home)
 	candidates := []workbuddyConfigTarget{
@@ -522,6 +458,9 @@ func publishWorkBuddyTransaction(targets []workbuddyConfigTarget, changed map[st
 		}
 		written = append(written, target.Path)
 	}
+	if bytes.Equal(journalBefore, journalAfter) {
+		return nil
+	}
 	if journalAfter == nil {
 		if err := removeOptional(journalPath); err != nil {
 			return rollback(err)
@@ -609,6 +548,7 @@ func workbuddyJournalForTarget(journal *workbuddyConfigJournal, target workbuddy
 	}
 	state, ok := journal.Targets[target.Name]
 	if !ok || !workbuddySamePath(state.Path, target.Path) {
+		ok = false
 		for _, candidate := range journal.Targets {
 			if workbuddySamePath(candidate.Path, target.Path) {
 				state, ok = candidate, true
@@ -716,7 +656,7 @@ func updateWorkBuddyDocument(document workbuddyDocument, entries []object, gatew
 			return document, false, fmt.Errorf("WorkBuddy model %q was edited outside Kobashi", id)
 		}
 		if journal != nil {
-			if expected := journal.Entries[id]; expected != "" && expected != workbuddyEntryDigest(model) {
+			if expected := journal.Entries[id]; expected == "" || expected != workbuddyEntryDigest(model) || oldOwned[id] != nil {
 				return document, false, fmt.Errorf("WorkBuddy model %q was edited outside Kobashi", id)
 			}
 			if journal.KeyHash != "" && !workbuddyEncryptedKey(model["apiKey"]) {
@@ -808,6 +748,9 @@ func updateWorkBuddyDocument(document workbuddyDocument, entries []object, gatew
 }
 
 func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error {
+	if err := a.recoverWorkBuddyCommit(ctx); err != nil {
+		return err
+	}
 	journal, err := readWorkBuddyJournal(a.workbuddyJournalPath())
 	if err != nil {
 		return err
@@ -851,6 +794,9 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 			}
 		}
 		journalPath := a.workbuddyJournalPath()
+		if pending, err := readOptional(a.workbuddyPendingPath()); err != nil || pending != nil {
+			return errors.New("WorkBuddy pending transaction appeared during update")
+		}
 		journalBefore, err := readOptional(journalPath)
 		if err != nil {
 			return err
@@ -905,6 +851,7 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 			changed[target.Path] = didChange
 			if didChange {
 				encoded[target.Path], err = marshalWorkBuddyDocument(document)
+				changed[target.Path] = !bytes.Equal(before[target.Path], encoded[target.Path])
 				if err != nil {
 					return err
 				}
@@ -956,7 +903,11 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 		if err != nil {
 			return err
 		}
-		return publishWorkBuddyTransaction(targets, changed, encoded, before, journalPath, journalBefore, journalAfter, writeAtomic)
+		if err = a.commitWorkBuddy(targets, changed, encoded, before, journalBefore, journalAfter); err != nil {
+			return err
+		}
+		a.setWorkBuddyCompatibility(a.workbuddyCompatibilitySnapshot(), nextJournal)
+		return nil
 	})
 }
 
@@ -971,6 +922,9 @@ func (a *App) injectWorkBuddy(parent context.Context) error {
 	if err != nil {
 		return err
 	}
+	return a.applyWorkBuddyCatalog(ctx, raw)
+}
+func (a *App) applyWorkBuddyCatalog(ctx context.Context, raw []object) error {
 	key, err := a.WorkBuddyGatewayKey()
 	if err != nil {
 		return err

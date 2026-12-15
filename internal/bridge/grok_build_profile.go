@@ -2,12 +2,10 @@ package bridge
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -18,124 +16,28 @@ const (
 	grokBuildGatewayKeyEnv = "KOBASHI_GROK_API_KEY"
 )
 
-type grokBuildPrivateModel struct {
-	ID            string
-	Parent        string
-	Model         string
-	Name          string
-	Base          string
-	Backend       string
-	ContextWindow int64
-	Vision        bool
-	Efforts       []string
-}
-
-// grokBuildPrivateConfig translates the managed Grok.app profile into the
-// stricter private-inference contract shipped by the supported Grok Build clients. That
-// client rejects literal api_key fields, so the loopback key is supplied only
-// through the named process environment variable.
-func grokBuildPrivateConfig(source string) (string, error) {
-	tables, err := grokProfileTables(source)
-	if err != nil {
-		return "", err
-	}
-	type section struct {
-		id  string
-		row *grokSection
-	}
-	children := []section{}
-	for id, row := range tables {
-		if id != "" && row.text("app_parent_provider") != "" {
-			children = append(children, section{id: id, row: row})
-		}
-	}
-	sort.SliceStable(children, func(i, j int) bool { return children[i].row.bodyStart < children[j].row.bodyStart })
-	models := make([]grokBuildPrivateModel, 0, len(children))
-	metadata := map[string][]object{}
-	for _, child := range children {
-		parentID := child.row.text("app_parent_provider")
-		parent := tables[parentID]
-		if parent == nil {
-			return "", errors.New("profile_conflict")
-		}
-		rows := metadata[parentID]
-		if rows == nil {
-			if json.Unmarshal([]byte(parent.text("app_models")), &rows) != nil || len(rows) == 0 {
-				return "", errors.New("profile_conflict")
-			}
-			metadata[parentID] = rows
-		}
-		modelID := child.row.text("model")
-		var meta object
-		for _, candidate := range rows {
-			if str(candidate["id"]) == modelID {
-				meta = candidate
-				break
-			}
-		}
-		if meta == nil || modelID == "" {
-			return "", errors.New("profile_conflict")
-		}
-		backend := child.row.text("api_backend")
-		switch backend {
-		case "responses", "messages":
-		case "chat", "chat_completions":
-			backend = "chat_completions"
-		default:
-			return "", errors.New("profile_conflict")
-		}
-		base := child.row.text("base_url")
-		if base == "" {
-			return "", errors.New("profile_conflict")
-		}
-		name := str(meta["name"])
-		if name == "" {
-			name = child.row.text("name")
-		}
-		if name == "" {
-			name = modelID
-		}
-		efforts := []string{}
-		seenEffort := map[string]bool{}
-		for _, value := range arr(meta["efforts"]) {
-			effort := str(value)
-			if row := obj(value); row != nil {
-				effort = str(row["id"])
-			}
-			if effort != "" && !seenEffort[effort] {
-				seenEffort[effort] = true
-				efforts = append(efforts, effort)
-			}
-		}
-		models = append(models, grokBuildPrivateModel{
-			ID:            child.id,
-			Parent:        parentID,
-			Model:         modelID,
-			Name:          name,
-			Base:          base,
-			Backend:       backend,
-			ContextWindow: int64(number(meta["contextWindow"])),
-			Vision:        meta["supportsVision"] == true,
-			Efforts:       efforts,
-		})
-	}
-	if len(models) == 0 {
+// Build consumes the same typed catalog as Grok.app. The process receives
+// the loopback key via env_key. This renderer never accepts a literal key.
+func grokBuildPrivateConfig(providers []grokProvider, base string) (string, error) {
+	if len(providers) == 0 {
 		return "", errors.New("no_grok_models")
 	}
-	routes := tables[""]
-	if routes == nil {
+	if base == "" {
 		return "", errors.New("profile_conflict")
 	}
-	defaultID := models[0].ID
-	defaultParent := routes.text("default")
-	defaultModel := ""
-	if tables[defaultParent] != nil {
-		defaultModel = tables[defaultParent].text("model")
-	}
-	for _, model := range models {
-		if model.Parent == defaultParent && model.Model == defaultModel {
-			defaultID = model.ID
-			break
+	defaultID := ""
+	for i, p := range providers {
+		if len(p.Models) == 0 || (p.Backend != "responses" && p.Backend != "chat_completions") {
+			return "", errors.New("profile_conflict")
+		}
+		if i == 0 {
+			selected := p.selected()
+			for index, model := range p.Models {
+				if model.ID == selected.ID {
+					defaultID = p.childID(index, nil)
+					break
+				}
+			}
 		}
 	}
 	quote := func(value string) string { return string(jsonBytes(value)) }
@@ -149,37 +51,39 @@ func grokBuildPrivateConfig(source string) (string, error) {
 		"default = " + quote(defaultID),
 		"",
 	}
-	for _, model := range models {
-		path := "model." + quote(model.ID)
-		lines = append(lines,
-			"["+path+"]",
-			"name = "+quote(model.Name),
-			"model = "+quote(model.Model),
-			"base_url = "+quote(model.Base),
-			"env_key = "+quote(grokBuildGatewayKeyEnv),
-			"api_backend = "+quote(model.Backend),
-			"picker = true",
-		)
-		if model.ContextWindow > 0 {
-			lines = append(lines, "context_window = "+strconv.FormatInt(model.ContextWindow, 10))
-		}
-		lines = append(lines, "vision = "+strconv.FormatBool(model.Vision))
-		if len(model.Efforts) == 0 {
-			lines = append(lines, "supports_reasoning_effort = false", "")
-			continue
-		}
-		lines = append(lines, "supports_reasoning_effort = true", "")
-		for i, effort := range model.Efforts {
+	for _, provider := range providers {
+		for index, model := range provider.Models {
+			path := "model." + quote(provider.childID(index, nil))
 			lines = append(lines,
-				"[["+path+".reasoning_efforts]]",
-				"id = "+quote(effort),
-				"value = "+quote(effort),
-				"label = "+quote(grokBuildEffortLabel(effort)),
+				"["+path+"]",
+				"name = "+quote(model.Name),
+				"model = "+quote(model.ID),
+				"base_url = "+quote(base),
+				"env_key = "+quote(grokBuildGatewayKeyEnv),
+				"api_backend = "+quote(provider.Backend),
+				"picker = true",
 			)
-			if i == 0 {
-				lines = append(lines, "default = true")
+			if model.ContextWindow > 0 {
+				lines = append(lines, "context_window = "+strconv.FormatInt(model.ContextWindow, 10))
 			}
-			lines = append(lines, "")
+			lines = append(lines, "vision = "+strconv.FormatBool(model.Vision != nil && *model.Vision))
+			if len(model.Efforts) == 0 {
+				lines = append(lines, "supports_reasoning_effort = false", "")
+				continue
+			}
+			lines = append(lines, "supports_reasoning_effort = true", "")
+			for i, effort := range model.Efforts {
+				lines = append(lines,
+					"[["+path+".reasoning_efforts]]",
+					"id = "+quote(effort),
+					"value = "+quote(effort),
+					"label = "+quote(grokBuildEffortLabel(effort)),
+				)
+				if i == 0 {
+					lines = append(lines, "default = true")
+				}
+				lines = append(lines, "")
+			}
 		}
 	}
 	return strings.Join(lines, "\n"), nil
@@ -208,10 +112,10 @@ func grokBuildOwnedConfig(source string) bool {
 	return false
 }
 
-func ensureGrokBuildPrivateConfig(directory, source string) (string, error) {
+func ensureGrokBuildPrivateConfig(directory string, providers []grokProvider, base string) (string, error) {
 	grokProfileMu.Lock()
 	defer grokProfileMu.Unlock()
-	content, err := grokBuildPrivateConfig(source)
+	content, err := grokBuildPrivateConfig(providers, base)
 	if err != nil {
 		return "", err
 	}
@@ -284,12 +188,8 @@ func (a *App) PrepareGrokBuildProfile(ctx context.Context) (string, string, stri
 		return "", "", "", err
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d/v1", a.options.Ports.Grok)
-	// This compatibility source exists only in memory. The Grok Build profile is
-	// written directly in the private-inference shape and never persists a
-	// literal gateway secret in TOML.
-	source := grokProfileConfig(providers, base, "environment-only", nil)
 	root := a.path("grok-build-desktop")
-	config, err := ensureGrokBuildPrivateConfig(root, source)
+	config, err := ensureGrokBuildPrivateConfig(root, providers, base)
 	if err != nil {
 		if err.Error() == "profile_conflict" || err.Error() == "no_grok_models" {
 			return "", "", "", err

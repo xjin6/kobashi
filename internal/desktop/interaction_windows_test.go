@@ -40,15 +40,16 @@ func TestProviderLaunchStateStaysOnItsRow(t *testing.T) {
 	if label, kind := w.bridgeRowState(0); label != "Opening…" || kind != "opening" {
 		t.Fatal(label, kind)
 	}
-	w.busy, w.pendingLaunchID, w.launchErrorID = false, 0, idOpenClaude
+	w.busy, w.pendingLaunchID = false, 0
+	w.launches = launchNotices{idOpenClaude: {label: "Open failed"}}
 	if label, kind := w.bridgeRowState(0); label != "Open failed" || kind != "error" {
 		t.Fatal(label, kind)
 	}
-	w.launchErrorID, w.launchRestartID = 0, idOpenClaude
+	w.launches[idOpenClaude] = launchNotice{label: "Restart required"}
 	if label, kind := w.bridgeRowState(0); label != "Restart required" || kind != "error" {
 		t.Fatal(label, kind)
 	}
-	w.launchRestartID, w.toggleErrors = 0, map[int]string{idOpenClaude: "Enable failed"}
+	w.launches, w.toggleErrors = nil, map[int]string{idOpenClaude: "Enable failed"}
 	if label, kind := w.bridgeRowState(0); label != "Enable failed" || kind != "error" {
 		t.Fatal(label, kind)
 	}

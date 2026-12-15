@@ -19,8 +19,7 @@ func TestGrokBuildPrivateConfigUsesCurrentCursorContractWithoutStoredSecret(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := grokProfileConfig(providers, "http://127.0.0.1:18924/v1", "literal-secret", nil)
-	config, err := grokBuildPrivateConfig(legacy)
+	config, err := grokBuildPrivateConfig(providers, "http://127.0.0.1:18924/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,8 +53,8 @@ func TestGrokBuildPrivateConfigOwnershipFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := grokProfileConfig(providers, "http://127.0.0.1:18924/v1", "must-not-be-persisted", nil)
-	if path, err := ensureGrokBuildPrivateConfig(root, source); err != nil {
+	base := "http://127.0.0.1:18924/v1"
+	if path, err := ensureGrokBuildPrivateConfig(root, providers, base); err != nil {
 		t.Fatal(err)
 	} else {
 		if err != nil {
@@ -69,7 +68,7 @@ func TestGrokBuildPrivateConfigOwnershipFailsClosed(t *testing.T) {
 		if err = writeAtomic(path, foreign); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = ensureGrokBuildPrivateConfig(root, source); err == nil || err.Error() != "profile_conflict" {
+		if _, err = ensureGrokBuildPrivateConfig(root, providers, base); err == nil || err.Error() != "profile_conflict" {
 			t.Fatal("foreign private config was accepted", err)
 		}
 		after, _ := os.ReadFile(path)

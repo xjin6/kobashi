@@ -20,6 +20,20 @@ const (
 )
 
 func releasePlans(target, architecture string) ([]releasePlan, error) {
+	if target == "all" {
+		if architecture != "" {
+			return nil, errors.New("-target all selects darwin/arm64 and windows/amd64 automatically")
+		}
+		var plans []releasePlan
+		for _, platform := range []string{"darwin", "windows"} {
+			p, err := planRelease(platform, "")
+			if err != nil {
+				return nil, err
+			}
+			plans = append(plans, p)
+		}
+		return plans, nil
+	}
 	p, err := planRelease(target, architecture)
 	if err != nil {
 		return nil, err

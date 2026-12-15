@@ -245,8 +245,26 @@ func antigravitySearchResult(answer object, plan *antigravitySearchPlan, route a
 		}
 	}
 	summary := strings.TrimSpace(strings.Join(texts, "\n\n"))
-	if summary == "" && len(sources) > 0 {
-		lines := []string{"Search results for: " + plan.Query}
+	if len(sources) == 0 {
+		return nil, errors.New("Copilot Web Search returned no verified sources")
+	}
+	// Native Chat has no groundingChunks. Preserve a verified source list
+	// independently of the prose when the search action supplied no inline links.
+	linked := false
+	if plan.Native {
+		for _, raw := range linksInSearchText.FindAllString(summary, -1) {
+			if verifiedSearchLink(raw, seen) != "" {
+				linked = true
+				break
+			}
+		}
+	}
+	if summary == "" || (plan.Native && !linked) {
+		heading := "Search results for: " + plan.Query
+		if summary != "" {
+			heading = summary + "\n\nSearch results:"
+		}
+		lines := []string{heading}
 		for i, source := range sources {
 			title := antigravitySearchTitle(source.Title)
 			if title == "" {
@@ -257,9 +275,6 @@ func antigravitySearchResult(answer object, plan *antigravitySearchPlan, route a
 			lines = append(lines, entry)
 		}
 		summary = strings.Join(lines, "\n\n")
-	}
-	if summary == "" {
-		return nil, errors.New("Copilot Web Search returned no cited summary")
 	}
 	usage := obj(answer["usage"])
 	input := int64(number(usage["input_tokens"]))

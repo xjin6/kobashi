@@ -2,6 +2,15 @@
 
 2026-12-13，Kobashi 正式版 `3.1.3`。覆盖 Apple Silicon macOS 和 Windows x64，基线为公开版 `3.1.3`。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
 
+## 2026-12-15 源码核对
+
+[客户端兼容清单](../internal/bridge/client_compatibility.go)列出客户端、平台、适用版本、检测依据、配置和启动权限、工具与搜索路径，以及上次真实客户端验收的范围。[兼容检查](../internal/bridge/client_compatibility_test.go)另行对照两个 Grok 配置和各客户端入口。下方 3.1.3 的实测记录保留原日期。本次使用隔离回归样例，未重新验证真实账号或桌面会话。
+
+- **WorkBuddy 与 WorkBuddy AI。** 配置与启动共用[安装识别](../internal/bridge/workbuddy_discovery.go)。两端自动接入仍限 5.12.3。启动前复核当前版本、安装身份和该版配置是否已提交，优先复用其中已运行的窗口。Windows 可用经过核验的其他本地盘安装目录。Mac 还会核对已运行实例的实际应用路径。升级残留的托管配置可按原所有权恢复，不能据此启动未经核验的版本。显式目录只授权向该目录配置，无法对应到已核验客户端的自定义目录不会触发自动启动。
+- **中断恢复。** 两版工作区更新期间，[待恢复记录](../internal/bridge/workbuddy_pending.go)只保存目标位置、网关地址、托管条目及事务前后的摘要。意外中断后重新取得两版文件锁，核对各版受管内容并撤回可确认的写入。用户编辑有冲突时保留证据，后续可重试。客户端原地加密密钥仍可识别。
+- **Grok 与 Grok Build。** 两套原生配置从同一份有类型的模型清单独立生成。Grok Build 仅使用环境变量名，不向配置写入明文密钥。Mac 保留原生 Grok.app 优先级及 Grok Build 3.33.38 的签名和版本约束，Windows 继续独立核验发行方与产品身份。
+- **独立 Gemini CLI。** [分版本协议样例](../internal/bridge/gemini_cli_test.go)对照普通对话、并行调用、工具后续图片和 PDF。只为 0.73.0 的既定专用请求启用托管搜索。相邻版本号只用于边界测试，未扩大受支持版本范围。
+
 ## Antigravity 为什么读不到 PDF
 
 Antigravity 的输入框已经把 PDF 作为 `application/pdf` 发给了 Kobashi。旧网关把所有二进制附件送进只处理图片的函数，在模型收到请求前就拒绝了 PDF。通过 `read_file` 读取时，文件可能出现在工具结果内部，或者紧跟在结果后面。旧适配器也没有完整处理这两种形状。

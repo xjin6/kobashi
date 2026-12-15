@@ -119,3 +119,129 @@ if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
 }
 subject.dither.timer?.invalidate()
 subject.window.orderOut(nil)
+
+// The API fixture never opens GitHub, accesses the clipboard, or starts the core.
+final class RecoveryDelegate: AppDelegate {
+    typealias Completion = ([String: Any]?, String?) -> Void
+    var requests: [String] = []
+    var reply: Completion?
+    override func refresh() {}
+    override func request(_ path: String, body: [String: Any]? = nil, completion: @escaping Completion) {
+        requests.append(path)
+        reply = completion
+    }
+}
+let recovery = RecoveryDelegate()
+check(recovery.createWindow(), "Recovery checks use an isolated native window")
+recovery.startupState = .ready
+recovery.currentView = "connected"
+let mixedRows: [String: Any] = [
+    "claude": ["phase":"active"],
+    "codex": ["phase":"preparing"],
+    "grok": ["phase":"paused"],
+    "antigravity": ["phase":"needs_restart","reason":"restart_required"],
+    "workbuddy": ["phase":"failed","reason":"catalog_unavailable"]
+]
+recovery.status = ["connected":true,"providers":mixedRows,"workbuddyEnabled":true,"workbuddyDesktopLaunchSupported":true,
+                   "desktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true]
+recovery.status["workbuddyCompatibility"] = [
+    ["edition":"international","version":"5.13.1","reason":"unsupported_version"],
+    ["edition":"domestic","version":"5.12.3","reason":""]
+]
+recovery.render()
+let wb = recovery.controls["workbuddy"] as! NativeButton
+let wbLaunch = recovery.controls["workbuddyLaunch"] as! NativeButton
+check(wb.toolTip?.contains("WorkBuddy AI 5.13.1 — Unsupported version") == true &&
+      wbLaunch.accessibilityHelp()?.contains("5.13.1") == true && wb.toolTip?.contains("5.12.3") == false,
+      "Only the unsupported edition and version are added to WorkBuddy help")
+check(!wbLaunch.isEnabled && wb.state == .off && wb.accessibilityValue() as? String == "Catalog failed · Retry",
+      "A saved request cannot show as active or launch after failed startup")
+check(recovery.providerStatusText("antigravity") == "Restart required" &&
+      (recovery.controls["antigravityLaunch"] as! NativeButton).isEnabled,
+      "The managed window retains its restart instruction while still available")
+check(recovery.providerStatusText("codex") == "Preparing… · Cancel" &&
+      !(recovery.controls["codexLaunch"] as! NativeButton).isEnabled &&
+      (recovery.controls["codex"] as! NativeButton).isEnabled, "Preparation can be cancelled but cannot launch")
+recovery.openClaude()
+recovery.reply?(nil, "Synthetic failure")
+let deadline = recovery.providerLaunchRevision["claude"]
+recovery.toggleCodex()
+check(recovery.requests.last == "/api/cancel-codex", "Cancel is idempotent and never inverts a completed toggle")
+recovery.reply?(["providers":mixedRows], nil)
+check(recovery.providerStatusText("workbuddy") == "Catalog failed · Retry" &&
+      recovery.providerLaunchStatus["claude"] == .failed && recovery.providerLaunchRevision["claude"] == deadline,
+      "A different row does not change a failure deadline or clear failed preparation")
+recovery.toggleWorkBuddy()
+check(recovery.requests.last == "/api/toggle-workbuddy", "A failed row sends a normal retry")
+recovery.reply?(["providers":["workbuddy":["phase":"active"]]], nil)
+check(wbLaunch.isEnabled && wb.state == .on && recovery.providerStatusText("workbuddy") == "Active",
+      "A successful retry restores the launch control and accessible switch")
+let recoveryToken = recovery.controls["token"] as! NSSecureTextField
+recovery.disconnect()
+recovery.reply?(["providers":mixedRows], "Synthetic disconnect failure")
+check(recovery.currentView == "connected" && recovery.disconnectFailed &&
+      recovery.controls["notice"]!.frame.height > 0 && recovery.controls["usageLabel"]!.isHidden,
+      "An account that failed to disconnect stays connected with a visible retry explanation")
+recoveryToken.stringValue = "synthetic"
+recovery.disconnect()
+recovery.reply?(["ok":true,"next":"token","providers":["workbuddy":["phase":"pending_restore"],"claude":["phase":"pending_restore"]]],nil)
+let retry = recovery.controls["workbuddyRestore"] as! NativeButton
+check(recovery.currentView == "token" && recoveryToken.stringValue.isEmpty &&
+      recoveryToken.currentEditor() != nil && !retry.isHidden && !recovery.controls["claudeRestore"]!.isHidden &&
+      retry.frame.minY >= recovery.controls["claudeRestore"]!.frame.maxY && retry.frame.maxY < recovery.controls["connect"]!.frame.minY,
+      "Disconnect clears and focuses the token field and leaves all signed-out recovery actions reachable")
+let beforeLogin = recovery.requests.count
+recovery.connect()
+check((recovery.controls["connect"] as! NativeButton).isEnabled == false &&
+      recovery.requests.count == beforeLogin &&
+      recovery.controls["notice"]!.frame.maxY <= recovery.controls["claudeRestore"]!.frame.minY,
+      "A pending restore is explained before any new authorization can begin")
+retry.performClick(nil)
+check(recovery.requests.last == "/api/toggle-workbuddy", "Signed-out retry targets only the affected provider")
+recovery.reply?(["providers":["workbuddy":["phase":"paused"],"claude":["phase":"pending_restore"]]],nil)
+check(retry.isHidden && !recovery.controls["claudeRestore"]!.isHidden, "A successful restore removes only its own retry")
+recovery.disconnect()
+recovery.reply?(["ok":true,"next":"idle","providers":[:]],nil)
+check(recovery.currentView == "idle" && !recovery.controls["connect"]!.isHidden, "Device disconnect returns to the login button")
+recovery.status = ["connected":false]
+var oldPoll: RecoveryDelegate.Completion?
+for reason in ["local_expiry", "access_denied", "no_copilot", "network", "expired_token", "authorization_pending", "slow_down"] {
+    recovery.currentView = "device"
+    recovery.deviceCode = "fixture"
+    recovery.verificationURL = "fixture"
+    recovery.setLabel("code","CODE")
+    recovery.nextPoll = .distantPast
+    recovery.pollInterval = 5
+    recovery.expires = reason == "local_expiry" ? .distantPast : .distantFuture
+    recovery.render()
+    check(!recovery.controls["backToSignIn"]!.isHidden, "The device page has a visible exit")
+    let count = recovery.requests.count
+    recovery.pollDevice()
+    if reason != "local_expiry" {
+        check(recovery.requests.last == "/api/poll", "A due, valid code polls once")
+        oldPoll = recovery.reply
+        if reason == "network" {
+            recovery.reply?(nil,"Synthetic failure")
+        } else {
+            recovery.reply?(["ok":false,"pending":["authorization_pending","slow_down"].contains(reason),"reason":reason],nil)
+        }
+    }
+    recovery.pollDevice()
+    check(recovery.requests.count == count + (reason == "local_expiry" ? 0:1), "A second tick never replays \(reason)")
+    if ["authorization_pending","slow_down"].contains(reason) {
+        check(recovery.currentView == "device" && recovery.nextPoll > Date() &&
+              recovery.pollInterval == (reason == "slow_down" ? 10:5), "Explicit waiting respects the requested interval")
+        recovery.done()
+    } else {
+        check(recovery.currentView == "idle" && !recovery.notice.isEmpty && recovery.deviceCode.isEmpty &&
+              recovery.verificationURL.isEmpty && recovery.nextPoll == .distantFuture &&
+              (recovery.controls["code"] as! NativeLabel).stringValue.isEmpty &&
+              recovery.window.firstResponder === recovery.controls["connect"] && !recovery.controls["tokenView"]!.isHidden,
+              "\(reason) clears the code and offers both login paths")
+    }
+}
+recovery.currentView = "device"
+recovery.deviceCode = "new fixture"
+oldPoll?(["reason":"access_denied"],nil)
+check(recovery.deviceCode == "new fixture", "An obsolete callback cannot overwrite the next attempt")
+recovery.window.orderOut(nil)

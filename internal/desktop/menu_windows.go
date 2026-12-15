@@ -49,7 +49,7 @@ func (w *Window) createTrayMenu() uintptr {
 		if !connected || w.busy {
 			flags = 1
 		}
-		if connected && w.status[row.field] == true {
+		if connected && provider(w.status, row.field).active() {
 			flags |= 8
 		}
 		proc("AppendMenuW", menu, flags, uintptr(row.id), uintptr(unsafe.Pointer(wide(row.title))))
@@ -108,7 +108,7 @@ func (w *Window) drawMenuItem(address uintptr) bool {
 		if int(item.ID) != row.id {
 			continue
 		}
-		active := w.trayConnected() && w.status[row.field] == true
+		active := w.trayConnected() && provider(w.status, row.field).active()
 		selected, disabled := item.State&1 != 0, item.State&6 != 0
 		background, foreground := uintptr(4), uintptr(7) // COLOR_MENU / COLOR_MENUTEXT
 		if selected {

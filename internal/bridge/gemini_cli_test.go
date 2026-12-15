@@ -3,6 +3,7 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -192,6 +193,8 @@ func TestGeminiCLISearchRequiresReviewedUtilityAndBothCatalogPermissions(t *test
 	}{
 		{"authorized", agent, true, true, nil, 200},
 		{"wrong-client", "generic HTTP", true, true, nil, 404},
+		{"previous-client", strings.Replace(agent, "0.73.0", "0.72.9", 1), true, true, nil, 404},
+		{"next-client", strings.Replace(agent, "0.73.0", "0.73.1", 1), true, true, nil, 404},
 		{"model-not-entitled", "GeminiCLI-tui/0.73.0/gemini-unknown (darwin; arm64; terminal)", true, true, nil, 404},
 		{"no-selected-model", agent, false, true, nil, 404},
 		{"no-search-helper", agent, true, false, nil, 400},
@@ -222,6 +225,71 @@ func TestGeminiCLISearchRequiresReviewedUtilityAndBothCatalogPermissions(t *test
 			a.antigravityGateway(w, r)
 			if w.Code != tc.code || (*calls > 0) != (tc.code == 200) {
 				t.Fatalf("HTTP %d, helpers %d: %s", w.Code, *calls, w.Body.String())
+			}
+		})
+	}
+}
+
+// Standard GenAI turns remain shape-based. Only the dedicated hosted search
+// exception is version-pinned. These are protocol fixtures, not acceptance of
+// adjacent client binaries.
+func TestGeminiCLIVersionedGenAIShapes(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("PDF fixture requires a supported decoder")
+	}
+	doc, err := os.ReadFile("testdata/document-two-pages.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"0.72.9", geminiCLIReviewedVersion, "0.73.1"} {
+		t.Run(version, func(t *testing.T) {
+			calls := 0
+			a := antigravityTestApp(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				body, e := readObject(r.Body, 16<<20)
+				if e != nil {
+					return nil, e
+				}
+				turns := arr(body["messages"])
+				if r.URL.Path != "/chat/completions" || body["model"] != "gemini-4-neon" {
+					return nil, fmt.Errorf("ordinary turn was rerouted")
+				}
+				if calls == 1 {
+					if len(turns) != 1 || !strings.Contains(string(jsonBytes(turns)), "sample question") {
+						return nil, fmt.Errorf("plain turn changed")
+					}
+				} else {
+					if len(turns) != 4 || obj(turns[1])["tool_call_id"] != "pdf" || obj(turns[2])["tool_call_id"] != "photo" {
+						return nil, fmt.Errorf("parallel tools reordered")
+					}
+					wire := string(jsonBytes(turns[3]))
+					if strings.Count(wire, "data:image/") != 3 || !strings.Contains(wire, "call pdf") || !strings.Contains(wire, "call photo") {
+						return nil, fmt.Errorf("file ownership or page count lost")
+					}
+				}
+				return response(200, object{"choices": []any{object{"message": object{"role": "assistant", "content": "received"}, "finish_reason": "stop"}}}), nil
+			})
+			key, e := a.localGatewayKey("antigravity-gateway.key", true)
+			if e != nil {
+				t.Fatal(e)
+			}
+			send := func(turns ...any) {
+				r := httptest.NewRequest("POST", "/v1beta/models/gemini-4-neon:generateContent", bytes.NewReader(jsonBytes(object{"contents": turns})))
+				r.Header.Set("X-Goog-Api-Key", key)
+				r.Header.Set("User-Agent", "GeminiCLI-tui/"+version+"/gemini-4-neon (darwin; arm64; terminal)")
+				w := httptest.NewRecorder()
+				a.antigravityGateway(w, r)
+				if w.Code != 200 || !strings.Contains(w.Body.String(), "received") {
+					t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+				}
+			}
+			send(object{"role": "user", "parts": []any{object{"text": "sample question"}}})
+			file := func(id, mime, data string) object {
+				return object{"role": "user", "parts": []any{object{"functionResponse": object{"name": "read_file", "id": id, "response": object{"output": "Binary content provided (1 item(s))."}}}, object{"inlineData": object{"mimeType": mime, "data": data}}}}
+			}
+			send(object{"role": "model", "parts": []any{object{"functionCall": object{"name": "read_file", "id": "photo"}}, object{"functionCall": object{"name": "read_file", "id": "pdf"}}}}, file("pdf", "application/pdf", base64.StdEncoding.EncodeToString(doc)), file("photo", "image/png", "YWJj"))
+			if calls != 2 {
+				t.Fatal("unexpected request count", calls)
 			}
 		})
 	}

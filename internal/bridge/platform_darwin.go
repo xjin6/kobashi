@@ -43,14 +43,33 @@ func osCommand(name string, args ...string) ([]byte, error) {
 	defer cancel()
 	return exec.CommandContext(ctx, name, args...).Output()
 }
-func systemProxy(_ string) (*url.URL, error) {
+func systemProxy(address string) (proxyChoice, error) {
 	out, err := osCommand("/usr/sbin/scutil", "--proxy")
 	if err != nil {
-		return nil, err
+		return proxyChoice{}, err
 	}
+	return macStaticProxy(address, string(out))
+}
+func macStaticProxy(address, raw string) (proxyChoice, error) {
 	fields := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
+	inExceptions := false
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "ExceptionsList : <array>") {
+			inExceptions = true
+			continue
+		}
+		if line == "}" {
+			inExceptions = false
+			continue
+		}
 		k, v, ok := strings.Cut(line, ":")
+		if ok && inExceptions {
+			if windowsProxyBypasses(address, strings.TrimSpace(v)) {
+				return proxyChoice{direct: true}, nil
+			}
+			continue
+		}
 		if ok {
 			fields[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
@@ -61,10 +80,10 @@ func systemProxy(_ string) (*url.URL, error) {
 			if kind == "SOCKS" {
 				scheme = "socks5"
 			}
-			return url.Parse(scheme + "://" + fields[kind+"Proxy"] + ":" + fields[kind+"Port"])
+			return namedProxy(url.Parse(scheme + "://" + fields[kind+"Proxy"] + ":" + fields[kind+"Port"]))
 		}
 	}
-	return nil, nil
+	return proxyChoice{}, nil
 }
 func readUserEnvironment(key string) (*string, error) {
 	out, err := osCommand("/bin/launchctl", "getenv", key)

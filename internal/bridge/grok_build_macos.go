@@ -13,7 +13,6 @@ import (
 )
 
 const macGrokBuildBundle = "com.todesktop.230313mzl4w4u92"
-const macGrokBuildVersion = "3.33.38"
 const macGrokBuildCommit = "a8bfc87b85413db79ee7568771c0de26b85f5150"
 const macGrokBuildSignature = `anchor apple generic and identifier "com.todesktop.230313mzl4w4u92" and certificate leaf[subject.OU] = "VDXQ22DGB9" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate 1[field.1.2.840.113635.100.6.2.6] exists`
 const macGrokBuildEnterpriseConfig = "/Library/Application Support/Cursor/private-inference.toml"

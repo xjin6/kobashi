@@ -164,8 +164,8 @@ func TestSignInPreparesClaudeAndGrokEvenIfCodexConfigFails(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := a.validateToken(context.Background(), "fixture-account", "token"); err == nil {
-		t.Fatal("expected the Codex preference error to be reported")
+	if value, err := a.validateToken(context.Background(), "fixture-account", "token"); err != nil || value["ok"] != true || value["codexEnabled"] != false || value["claudeEnabled"] != true || value["providers"].(map[string]providerState)["codex"].Reason == "" {
+		t.Fatal("login must succeed while surfacing the Codex preference failure on its own row", err, value)
 	}
 	files, _ := desktopFiles(dirs)
 	profile, err := readDesktopObject(files.Profile)

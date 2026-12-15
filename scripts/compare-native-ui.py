@@ -67,7 +67,33 @@ def labelled_comparison(left, right, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--require-dashboard", action="store_true")
     options = parser.parse_args()
+    if options.require_dashboard:
+        views = ("connected", "idle", "token", "device", "no-usage", "hover", "workbuddy-hover",
+                 "token-error", "connected-launch-error", "connected-toggle-error", "all-paused",
+                 "provider-phases", "restore")
+        for theme in ("dark", "light"):
+            for view in views:
+                for kind in ("reference", "native"):
+                    base = options.directory / f"{kind}-{view}-{theme}"
+                    if not base.with_suffix(".png").is_file():
+                        raise SystemExit(f"Missing capture {base.name}")
+                base = options.directory / f"native-{view}-{theme}"
+                layout = json.loads(base.with_suffix(".json").read_text())
+                if layout["phase"] != 1.25 or not layout["opaqueBackground"]:
+                    raise SystemExit(f"Unexpected native rendering state {base.name}")
+                visible = {e["key"]: e for e in layout["elements"] if not e["hidden"]}
+                if view in ("connected", "provider-phases"):
+                    # Cocoa owns one control per row. The 44x24 switch hit
+                    # region inside it is checked by the native toggle harness.
+                    for i, key in enumerate(("claude", "codex", "grok", "antigravity", "workbuddy")):
+                        row, icon = visible[key], visible[key + "Launch"]
+                        y = 165 + i * 52
+                        if (row["x"], row["y"], row["width"], row["height"]) != (32, y, 336, 52):
+                            raise SystemExit(f"Unexpected row bounds {base.name} {key}")
+                        if (icon["x"], icon["y"], icon["width"], icon["height"]) != (45, y + 10, 32, 32):
+                            raise SystemExit(f"Unexpected launcher bounds {base.name} {key}")
     results = []
     for reference in sorted(options.directory.glob("reference-*.png")):
         suffix = reference.name.removeprefix("reference-")

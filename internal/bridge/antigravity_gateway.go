@@ -199,7 +199,7 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		antigravityError(w, status, message)
 	}
 	state := a.snapshot()
-	if state.Token == "" || !state.Antigravity {
+	if state.Token == "" || !state.Antigravity || !a.active("antigravity") {
 		failHTTP(401, "Antigravity bridge is not active")
 		return
 	}
@@ -241,6 +241,7 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		failHTTP(405, "Method not supported for this endpoint")
 		return
 	}
+	timingCatalog(ctx)
 	raw, err := a.discoverStrict(ctx, false)
 	if err != nil {
 		fail(503, err)
@@ -328,6 +329,7 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, object{"totalTokens": antigravityTokenEstimate(body)})
 		return
 	}
+	timingRoute(ctx, body)
 	var search *antigravitySearchPlan
 	if cliSearchQuery != "" {
 		search, err = planAntigravitySearchQuery(cliSearchQuery, *route, raw, false)

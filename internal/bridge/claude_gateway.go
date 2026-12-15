@@ -39,7 +39,7 @@ func validClaudeToken(r *http.Request, key string) bool {
 
 func (a *App) claudeSessionCheck() func() bool {
 	a.mu.RLock()
-	gen, token, enabled := a.accountGeneration, a.state.Token, a.state.Claude
+	gen, token, enabled := a.accountGeneration, a.state.Token, a.activeLocked("claude")
 	a.mu.RUnlock()
 	return func() bool {
 		a.mu.RLock()
@@ -281,7 +281,6 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		routes := buildClaudeRoutes(raw)
-		a.publishClaudeRoutes(routes, valid)
 		respond(w, 200, listClaudeRouteModels(routes, desktop))
 		return
 	}
@@ -310,9 +309,10 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 		claudeError(w, 400, "Missing model")
 		return
 	}
-	raw, err := a.discover(ctx, false)
+	timingCatalog(ctx)
+	raw, err := a.discoverStrict(ctx, false)
 	if err != nil {
-		fail(err)
+		fail(gatewayFailure(503, "Copilot model directory unavailable"))
 		return
 	}
 	if !valid() {
@@ -320,12 +320,12 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	catalog := buildClaudeRoutes(raw)
-	a.publishClaudeRoutes(catalog, valid)
 	route := resolveClaudeRoute(catalog, str(body["model"]))
 	if route == nil {
 		claudeError(w, 404, "Copilot model route is unavailable: "+str(body["model"]))
 		return
 	}
+	timingRoute(ctx, body)
 	var plan *claudeSearchPlan
 	var payload object
 	if route.Format != "messages" {
@@ -441,7 +441,7 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "event: error\ndata: %s\n\n", jsonBytes(object{"type": "error", "error": object{"type": "api_error", "message": err.Error()}}))
 		}
 	} else {
-		_ = translateClaudeStream(route.Format, stream, w, str(body["model"]), str(route.Model["id"]), estimateTokens(body))
+		_ = translateClaudeStream(route.Format, stream, w, str(body["model"]), str(route.Model["id"]), estimateTokens(body), arr(payload["tools"])...)
 	}
 }
 

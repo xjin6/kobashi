@@ -98,10 +98,12 @@ func antigravityChatResponse(body object, route antigravityModel, names antigrav
 
 func antigravityChatStream(input io.Reader, output io.Writer, route antigravityModel, names antigravityToolNames) error {
 	type call struct {
-		id, name, signature string
-		arguments           strings.Builder
+		chatToolIdentity
+		signature string
+		arguments strings.Builder
 	}
 	calls := map[int]*call{}
+	var tracker chatToolTracker
 	id, finish, opaque := "", "", ""
 	var usage object
 	send := func(parts []any, reason string, usage object) error {
@@ -113,16 +115,7 @@ func antigravityChatStream(input io.Reader, output io.Writer, route antigravityM
 		}
 		return err
 	}
-	err := readSSE(input, func(event sseEvent) error {
-		value, _ := event.data()
-		if value == nil {
-			for _, line := range event.lines {
-				if data, ok := strings.CutPrefix(line, "data:"); ok && strings.TrimSpace(data) != "" && strings.TrimSpace(data) != "[DONE]" {
-					return errors.New("Invalid Copilot SSE JSON")
-				}
-			}
-			return nil
-		}
+	_, err := readConvertedSSE(input, func(value object) error {
 		if e := parseError(value); e != nil {
 			return fmt.Errorf("Copilot stream error: %s", str(e["message"]))
 		}
@@ -164,17 +157,11 @@ func antigravityChatStream(input io.Reader, output io.Writer, route antigravityM
 					state = &call{}
 					calls[n] = state
 				}
-				if s := str(t["id"]); s != "" {
-					if state.id != "" && state.id != s {
-						return errors.New("Upstream tool ID changed mid-stream")
-					}
-					state.id = s
-				}
-				if s := str(nested(t, "function", "name")); s != "" {
-					state.name += s
+				if err := tracker.collect(n, &state.chatToolIdentity, t); err != nil {
+					return err
 				}
 				if s := str(nested(t, "function", "arguments")); s != "" {
-					if state.arguments.Len()+len(s) > 8<<20 {
+					if state.arguments.Len()+len(s) > maxChatToolArguments {
 						return errors.New("Tool arguments exceed limit")
 					}
 					state.arguments.WriteString(s)
