@@ -603,7 +603,7 @@ func TestWorkBuddyCompatibilityUsesNativeTooltip(t *testing.T) {
 	w.status["workbuddyCompatibility"] = []any{map[string]any{"edition": "international", "version": "5.13.1", "reason": "unsupported_version"}}
 	w.render()
 	const getToolCount = 0x400 + 13
-	if w.compatibilityTip.handle == 0 || proc("SendMessageW", w.compatibilityTip.handle, getToolCount, 0, 0) != 3 {
+	if w.providerTips[4].handle == 0 || proc("SendMessageW", w.providerTips[4].handle, getToolCount, 0, 0) != 3 {
 		t.Fatal("tooltip missing from the row, switch or launcher")
 	}
 	var title [256]uint16
@@ -613,7 +613,24 @@ func TestWorkBuddyCompatibilityUsesNativeTooltip(t *testing.T) {
 	}
 	w.view = "idle"
 	w.render()
-	if w.compatibilityTip.handle != 0 {
+	if w.providerTips[4].handle != 0 {
 		t.Fatal("stale compatibility tooltip after leaving connected view")
+	}
+}
+
+func TestProviderFailureDetailUsesNativeTooltip(t *testing.T) {
+	w := isolatedPaintWindow(t, 144)
+	w.status["providers"] = map[string]any{"codex": map[string]any{
+		"phase": "failed", "reason": "configuration_failed", "detail": "catalog_write",
+	}}
+	w.render()
+	const getToolCount = 0x400 + 13
+	if w.providerTips[1].handle == 0 || proc("SendMessageW", w.providerTips[1].handle, getToolCount, 0, 0) != 3 {
+		t.Fatal("Codex failure detail tooltip is missing")
+	}
+	var title [512]uint16
+	proc("GetWindowTextW", w.control(idCodex), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+	if !strings.Contains(syscall.UTF16ToString(title[:]), "The Codex model catalog could not be updated") {
+		t.Fatal("Codex failure detail is missing from the accessible name")
 	}
 }

@@ -58,7 +58,7 @@ func dashboardViewForStatus(current string, status map[string]any) string {
 // The switch and launcher reflect an applied configuration, not a saved request.
 // Older status responses only expose the boolean enabled fields.
 type providerState struct {
-	phase, reason string
+	phase, reason, detail string
 }
 
 func provider(status map[string]any, field string) providerState {
@@ -66,13 +66,14 @@ func provider(status map[string]any, field string) providerState {
 	row, _ := all[strings.TrimSuffix(field, "Enabled")].(map[string]any)
 	phase, _ := row["phase"].(string)
 	reason, _ := row["reason"].(string)
+	detail, _ := row["detail"].(string)
 	if phase == "" {
 		phase = "paused"
 		if status[field] == true {
 			phase = "active"
 		}
 	}
-	return providerState{phase, reason}
+	return providerState{phase, reason, detail}
 }
 
 func (p providerState) active() bool {
@@ -96,6 +97,13 @@ func (p providerState) label() (string, string) {
 		}
 	}
 	return launchMessages["provider_failed"], "error"
+}
+
+func (p providerState) detailLabel() string {
+	if p.detail == "" {
+		return ""
+	}
+	return launchMessages["provider_detail_"+p.detail]
 }
 
 type launchNotice struct {

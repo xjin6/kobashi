@@ -162,6 +162,14 @@ check(recovery.providerStatusText("antigravity") == "Restart required" &&
 check(recovery.providerStatusText("codex") == "Preparing… · Cancel" &&
       !(recovery.controls["codexLaunch"] as! NativeButton).isEnabled &&
       (recovery.controls["codex"] as! NativeButton).isEnabled, "Preparation can be cancelled but cannot launch")
+recovery.status["providers"] = ["codex":["phase":"failed","reason":"configuration_failed","detail":"catalog_write"]]
+recovery.render()
+let codexDetail = recovery.controls["codex"] as! NativeButton
+check(codexDetail.toolTip?.contains("The Codex model catalog could not be updated") == true &&
+      codexDetail.accessibilityHelp()?.contains("Close Codex, then retry") == true,
+      "A safe actionable configuration detail appears in the tooltip and accessibility help")
+recovery.status["providers"] = mixedRows
+recovery.render()
 recovery.openClaude()
 recovery.reply?(nil, "Synthetic failure")
 let deadline = recovery.providerLaunchRevision["claude"]

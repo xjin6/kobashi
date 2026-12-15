@@ -824,6 +824,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         if providerToggleError[key] != nil {return true}
         return providerLaunchStatus[key] == .failed || providerLaunchStatus[key] == .restartRequired
     }
+    func providerDetailText(_ key:String)->String {
+        guard let detail=providerState(key)["detail"] as? String,!detail.isEmpty else{return ""}
+        return launchMessages["provider_detail_"+detail] ?? ""
+    }
     func postProviderAnnouncement(_ message:String,element:NSView) {
         NSAccessibility.post(element:element,notification:.announcementRequested,userInfo:[
             .announcement:message,
@@ -857,6 +861,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         case "needs_restart": help = launchMessages["antigravity_restart_required"] ?? "Reopen the managed window."
         default: help = "Toggle \(name). Current status: \(value)."
         }
+        let detail = providerDetailText(key)
+        if !detail.isEmpty { help += "\n" + detail }
         let compatibility = key == "workbuddy" ? workBuddyCompatibilityHint() : ""
         var launchHelp = "Open \(name). Current status: \(value)."
         if !compatibility.isEmpty {
@@ -869,7 +875,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         launcher.setAccessibilityLabel("Open \(name)")
         launcher.setAccessibilityValue(value)
         launcher.setAccessibilityHelp(launchHelp)
-        launcher.toolTip = compatibility.isEmpty ? "Open \(name)" : compatibility
+        let launcherHints = [detail,compatibility].filter{!$0.isEmpty}.joined(separator:"\n")
+        launcher.toolTip = launcherHints.isEmpty ? "Open \(name)" : launcherHints
         launcher.setAccessibilityRoleDescription("\(name) launcher")
         guard previous != value else{return}
         NSAccessibility.post(element:row,notification:.valueChanged)
@@ -960,7 +967,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             switch providerPhase(key) {
             case "active": item.toolTip = "Active — click to pause"
             case "paused": item.toolTip = "Paused — click to activate"
-            default: item.toolTip = providerStatusText(key)
+            default:
+                item.toolTip = [providerStatusText(key),providerDetailText(key)]
+                    .filter{!$0.isEmpty}.joined(separator:"\n")
             }
             if !connected { item.toolTip = "Connect with GitHub first" }
             item.attributedTitle = NSAttributedString(string: item.title,

@@ -17,6 +17,7 @@ type providerState struct {
 	Requested bool   `json:"requested"`
 	Phase     string `json:"phase"`
 	Reason    string `json:"reason"`
+	Detail    string `json:"detail,omitempty"`
 	Revision  uint64 `json:"revision"`
 }
 
@@ -49,12 +50,42 @@ func (a *App) providerLocked(name string) providerState {
 	return providerState{Requested: enabled, Phase: phase}
 }
 
-func (a *App) markLocked(name string, requested bool, phase, reason string) {
+func (a *App) markLocked(name string, requested bool, phase, reason string, detail ...string) {
 	if a.providers == nil {
 		a.providers = map[string]providerState{}
 	}
+	safeDetail := ""
+	if len(detail) > 0 {
+		safeDetail = detail[0]
+	}
 	a.revision++
-	a.providers[name] = providerState{requested, phase, reason, a.revision}
+	a.providers[name] = providerState{Requested: requested, Phase: phase, Reason: reason, Detail: safeDetail, Revision: a.revision}
+}
+
+// The control API exposes only fixed diagnostic codes. Raw filesystem errors
+// can contain user names, private paths or client data and stay in local logs.
+func safeProviderDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "codex-model-catalog"), strings.Contains(message, "model catalog"):
+		return "catalog_write"
+	case strings.Contains(message, "used by another process"), strings.Contains(message, "sharing violation"),
+		strings.Contains(message, "access is denied"), strings.Contains(message, "permission denied"):
+		return "file_access"
+	case strings.Contains(message, "invalid toml"), strings.Contains(message, "valid toml"),
+		strings.Contains(message, "already defined"), strings.Contains(message, "ambiguous"):
+		return "invalid_config"
+	case strings.Contains(message, "changed during"), strings.Contains(message, "changed outside"),
+		strings.Contains(message, "conflict"), strings.Contains(message, "journal does not match"),
+		strings.Contains(message, "ownership journal"):
+		return "external_change"
+	case strings.Contains(message, "session.json"):
+		return "state_save"
+	}
+	return ""
 }
 
 func (a *App) activeLocked(name string) bool {
@@ -248,7 +279,7 @@ func (a *App) enableProvider(name string, persist bool) error {
 		return ctx.Err()
 	}
 	if err != nil {
-		a.markLocked(name, true, "failed", "catalog_unavailable")
+		a.markLocked(name, true, "failed", "catalog_unavailable", safeProviderDetail(err))
 		a.mu.Unlock()
 		return err
 	}
@@ -280,15 +311,24 @@ func (a *App) enableProvider(name string, persist bool) error {
 		}
 		a.mu.Lock()
 		if undo != nil {
-			a.markLocked(name, false, "pending_restore", "restore_conflict")
+			a.markLocked(name, false, "pending_restore", "restore_conflict", safeProviderDetail(undo))
 		} else {
-			a.markLocked(name, true, "failed", reason)
+			detail := safeProviderDetail(err)
+			if reason == "storage_failed" && detail == "" {
+				detail = "state_save"
+			}
+			a.markLocked(name, true, "failed", reason, detail)
 		}
 		a.mu.Unlock()
 		return errors.Join(err, undo)
 	}
+	deferredCatalog := name == "codex" && a.models.deferredCatalog()
 	a.mu.Lock()
-	a.markLocked(name, true, "active", "")
+	if deferredCatalog {
+		a.markLocked(name, true, "needs_restart", "restart_required")
+	} else {
+		a.markLocked(name, true, "active", "")
+	}
 	a.mu.Unlock()
 	return nil
 }

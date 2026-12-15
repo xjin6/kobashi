@@ -27,8 +27,11 @@ type tooltipInfo struct {
 	param, reserved uintptr
 }
 
-func (w *Window) setWorkBuddyTooltip(hint string) {
-	tip := &w.compatibilityTip
+func (w *Window) setProviderTooltip(index int, hint string) {
+	if index < 0 || index >= len(w.providerTips) {
+		return
+	}
+	tip := &w.providerTips[index]
 	if hint == tip.hint && w.dpi == tip.dpi {
 		return
 	}
@@ -58,10 +61,12 @@ func (w *Window) setWorkBuddyTooltip(hint string) {
 	info := tooltipInfo{window: w.Handle, text: tip.content}
 	info.size = uint32(unsafe.Sizeof(info))
 	scale := func(v int) int32 { return int32(v * w.dpi / 96) }
-	info.area = rect{scale(32), scale(373), scale(368), scale(425)}
+	top := int(dashboardPanelTop(index, true))
+	info.area = rect{scale(32), scale(top), scale(368), scale(top + 52)}
 	info.id, info.flags = 1, subclass
 	proc("SendMessageW", handle, addToolW, 0, uintptr(unsafe.Pointer(&info)))
-	for _, id := range []int{idWorkBuddy, idOpenWorkBuddy} {
+	switches := [...]int{idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy}
+	for _, id := range []int{switches[index], dashboardBridges[index].openID} {
 		info.id, info.flags = w.control(id), subclass|idIsWindow
 		proc("SendMessageW", handle, addToolW, 0, uintptr(unsafe.Pointer(&info)))
 	}

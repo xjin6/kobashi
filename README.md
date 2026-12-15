@@ -6,13 +6,13 @@ your GitHub Copilot subscription.
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
 the local configuration needed to use them. The downloads below are the current
-public release, **3.2.0**. Kobashi **3.2.0** adds recoverable client configuration,
+public release, **3.2.1**. Kobashi **3.2.1** adds recoverable client configuration,
 per-bridge lifecycle states, exact Codex model templates, more reliable streamed
 tools and substantially lower temporary allocation for long converted answers.
 Client versions, tests and remaining limits are recorded in the
 [compatibility report](docs/NON_CODEX_COMPATIBILITY.md).
 
-See the [change notes](docs/releases/3.2.0.md) for recovery behavior, model
+See the [change notes](docs/releases/3.2.1.md) for recovery behavior, model
 selection and streaming changes.
 
 Kobashi uses a native Go core with Cocoa on macOS and Win32 on Windows.
@@ -22,8 +22,8 @@ Its packages contain no Node.js runtime, browser engine, or Web UI.
 
 | Platform | Download |
 | --- | --- |
-| **macOS — Apple Silicon** | **[Kobashi-macOS.zip (v3.2.0)](https://github.com/xjin6/kobashi/releases/download/v3.2.0/Kobashi-macOS.zip)** |
-| **Windows x64** | **[Kobashi.exe (v3.2.0)](https://github.com/xjin6/kobashi/releases/download/v3.2.0/Kobashi.exe)** |
+| **macOS — Apple Silicon** | **[Kobashi-macOS.zip (v3.2.1)](https://github.com/xjin6/kobashi/releases/download/v3.2.1/Kobashi-macOS.zip)** |
+| **Windows x64** | **[Kobashi.exe (v3.2.1)](https://github.com/xjin6/kobashi/releases/download/v3.2.1/Kobashi.exe)** |
 
 Kobashi 3.0.0 remains the final Intel-compatible Mac release.
 

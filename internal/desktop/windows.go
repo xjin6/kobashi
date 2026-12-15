@@ -124,7 +124,7 @@ type event struct {
 	revision uint64
 }
 type Window struct {
-	compatibilityTip                                                                           rowTooltip
+	providerTips                                                                               [5]rowTooltip
 	copiedUntil                                                                                time.Time
 	usageFrom, usageTarget                                                                     float64
 	usageAt                                                                                    time.Time

@@ -83,6 +83,20 @@ func TestProviderStatusOverridesSavedIntent(t *testing.T) {
 	}
 }
 
+func TestProviderFailureDetailUsesOnlyBundledMessages(t *testing.T) {
+	status := map[string]any{"providers": map[string]any{"codex": map[string]any{
+		"phase": "failed", "reason": "configuration_failed", "detail": "catalog_write",
+	}}}
+	state := provider(status, "codexEnabled")
+	if got := state.detailLabel(); got != "The Codex model catalog could not be updated. Close Codex, then retry." {
+		t.Fatal(got)
+	}
+	status["providers"].(map[string]any)["codex"].(map[string]any)["detail"] = `C:\Users\private`
+	if got := provider(status, "codexEnabled").detailLabel(); got != "" {
+		t.Fatal("untrusted backend text reached native UI", got)
+	}
+}
+
 func TestLaunchNoticesExpireOnIndependentDeadlines(t *testing.T) {
 	now := time.Unix(1000, 0)
 	feedback := launchNotices{1: {"Open failed", now.Add(6 * time.Second)}, 2: {"Restart required", now.Add(10 * time.Second)}}

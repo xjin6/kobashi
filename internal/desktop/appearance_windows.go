@@ -584,16 +584,27 @@ func (w *Window) syncBridgeAccessibility() {
 	if w.view == "connected" {
 		compatibility = workBuddyCompatibilityHint(w.status)
 	}
-	w.setWorkBuddyTooltip(compatibility)
 	ids := []int{idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy}
 	for i, row := range dashboardBridges {
 		label, _ := w.bridgeRowState(i)
 		id := ids[i]
+		detail := ""
+		if w.view == "connected" {
+			detail = provider(w.status, row.field).detailLabel()
+		}
+		hint := detail
+		if id == idWorkBuddy && compatibility != "" {
+			if hint != "" {
+				hint += "\r\n"
+			}
+			hint += compatibility
+		}
+		w.setProviderTooltip(i, hint)
 		before := make([]uint16, 384)
 		proc("GetWindowTextW", w.control(id), uintptr(unsafe.Pointer(&before[0])), uintptr(len(before)))
 		value := bridgeAccessibleLabel(row.name, label)
-		if id == idWorkBuddy && compatibility != "" {
-			value += ". " + strings.ReplaceAll(compatibility, "\r\n", ". ")
+		if hint != "" {
+			value += ". " + strings.ReplaceAll(hint, "\r\n", ". ")
 		}
 		if syscall.UTF16ToString(before) == value {
 			continue
