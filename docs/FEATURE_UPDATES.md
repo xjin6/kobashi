@@ -611,7 +611,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **修复。** `internal/bridge/models.go` 仅在磁盘上已有完整、结构有效且模型标识不重复的 Kobashi 目录时延后替换，继续启用 Codex 并标记 `needs_restart`。缺失、过大、损坏或不完整的旧目录仍令配置失败。`desktop_launch.go` 打开 Codex 前重试发布；新进程读取成功目录后回到 Active，仍在运行的旧进程继续显示重开提示。
 - **诊断。** 控制状态只返回固定的安全 detail 代码。Cocoa 与 Win32 的 tooltip 和辅助功能可区分目录写入、文件访问、无效配置、外部修改和状态保存，原始路径及系统错误仅保留在本地日志。
 - **双端覆盖。** 共享逻辑同时用于 Apple Silicon 和 Windows。新增跨平台延后/严格失败测试、Codex 启用阶段测试，以及 Windows `CreateFileW` 不含 `FILE_SHARE_DELETE` 的真实文件占用回归。发布工作流单独执行该 Windows 用例。Apple Silicon 不受该文件共享限制，界面 detail 合约保持一致。
-- **构建与发布。** 本地 `-target all` 从同一暂存快照生成 3.2.1 双端成品，来源摘要为 `f34f4dbb462a2a1821dd00d763ecec38bdf5162338799cab0e22ba325be7330c`。Mac 包完成模式、架构、签名、运行自检和原生 PDF 检查；Windows 包完成 x64 GUI PE 和资源检查，本地为交叉构建。正式版 `v3.2.1` 由标签工作流在 Mac 和 Windows 主机重新构建、验证和发布，其中 Windows 单独执行无 `FILE_SHARE_DELETE` 的真锁回归。3.1.3 继续保留为已知可用回退，3.2.0 保留撤回记录。真实第三方账号和 Remote 仍由官方客户端及其权限决定。
+- **构建与发布。** 本地 `-target all` 从同一暂存快照生成 3.2.1 双端成品，来源摘要为 `f34f4dbb462a2a1821dd00d763ecec38bdf5162338799cab0e22ba325be7330c`。Mac 包完成模式、架构、签名、运行自检和原生 PDF 检查；Windows 包完成 x64 GUI PE 和资源检查，本地为交叉构建。标签工作流 [49480323443](https://github.com/xjin6/kobashi/actions/runs/49480323443) 在 Mac 和 Windows 主机重新构建并发布，其中 Windows 单独通过无 `FILE_SHARE_DELETE` 的真锁回归。公开 Mac ZIP 和 Windows EXE 的 SHA-256 分别为 `2e3e67a1096b494a265fe7b73b21db9e79932ea347eca37fc3242d7e21eab000` 和 `36f20820ab25c9ec986e71ce27a251cdf9456e2e1017cb3a937eede1d60cf078`。下载后按公开清单复验均通过。3.1.3 继续保留为已知可用回退，3.2.0 保留撤回记录。真实第三方账号和 Remote 仍由官方客户端及其权限决定。
+- **历史资产清理。** 保留 3.2.1 当前版、3.1.3 回退版、3.0.0 最后 Intel Mac 版和 2.4.3 原生迁移基线的资产。其余 62 个历史二进制、校验和及构建附件共约 1.80 GB 已从 GitHub Release 删除，标签与发布说明继续保留。3.2.0 的撤回说明保留，安装资产已经删除。
 - **涉及：** KB-002、KB-004、KB-009、KB-010。TokenX 需区分可安全复用的有效旧目录与首次发布失败，不能重新把任意写错误静默忽略。
 
 ### 2026-12-15 · 3.2.0 配置恢复、模型目录、协议与双端生命周期
@@ -623,7 +624,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **生效。** 手动换用新安装包后生效。Codex 需完整启动才加载新 picker，已运行的 Antigravity 受管窗口按提示手动重开。WorkBuddy 模型热加载。历史版本已经丢失且没有可靠记录的值无法凭空恢复。
 - **Apple Silicon 验证。** 已运行 `go test -race -count=1 ./...`、`go vet ./...`、88 项历史服务样例、真实 Core Graphics 双页 PDF 通过模拟网关、四套隔离 Cocoa 测试以及 26 组明暗主题 WebKit 参考对比。新增状态与恢复页人工检查，保留原生登录按钮、设备卡与历史参考约 40、20 点的纵向差异。没有执行真实账户推理或第三方桌面交互验收。
 - **Windows x64 验证。** 已交叉编译测试及带 `kobashi_native_pdf` 标签的完整网关用例，运行目标 `go vet`。未在 Windows 主机执行程序、WinRT、PAC、托盘或 UI 辅助功能检查。`.github/workflows/native.yml` 增加独立串行原生 PDF 验证、界面截图和双包来源校验，本地未触发远端工作流。
-- **构建与发布。** 正式版 `v3.2.0` 使用标签工作流在 macOS 与 Windows 主机从同一提交重建，并在发布前核对来源清单、提交、主机自检、架构和安装包摘要。本地还通过 `-target all` 同一快照暂存构建，`scripts/check-native-pair.cjs` 与 SHA-256 校验通过。Mac 本地包已校验模式、架构、签名、运行自检及原生 PDF；Windows 本地包已核对 x64 GUI PE 和嵌入资源，真实 Windows 执行结果以标签工作流为准。
+- **构建与发布。** `v3.2.0` 曾使用标签工作流在 macOS 与 Windows 主机从同一提交重建，并在发布前核对来源清单、提交、主机自检、架构和安装包摘要。用户实测发现本条记录所述的 Windows Codex 目录占用回退后，该版本已撤为预发布，并在 3.2.1 通过真实 Windows 文件锁回归后删除安装资产。标签、发布说明和源码保留为历史记录。
 - **TokenX 对照。** 逐项对比恢复日志与外部编辑冲突、账户代次和独立取消、精确模型模板、流式终态及工具分片、同请求附件预算、两端状态和同源构建检查。未核对 TokenX 代码。
 
 ### 2026-12-13 · v3.1.3：非 Codex 文档、WorkBuddy 可靠性、设备码网络与原生 UI 正式版
