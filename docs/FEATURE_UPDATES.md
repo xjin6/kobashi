@@ -619,7 +619,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **所有权修复。** `internal/bridge/toml.go` 继续用严格四字段规则判定可删除 provider，同时新增只复用、永不删除的兼容扩展规则。只有根 selection 为 `kobashi`，且 name、loopback URL、Responses wire 与互斥认证模式全部精确匹配时才复用扩展表。附加字段不写入 journal，也不会在恢复时删除。可信 3.1.3 `.bak` 可恢复原 selection；无可信 backup 时保留升级前 selection，避免猜测用户意图。
 - **回归覆盖。** 新测试覆盖 Windows CRLF、反斜杠与带空格路径、3.1.3 config 与 `.bak`、无 backup、连续两轮启停、native/legacy auth、附加字段保留及 inactive、错误 name、错误 URL、错误 wire、双 auth 等拒绝样例。Windows 文件锁回归和缺失/损坏目录的严格失败继续保留。
 - **资产契约。** 本版把新双 ZIP 规则纳入正式源码和标签工作流。公开安装资产仅为 `Kobashi_Mac.zip` 与顶层只含 `Kobashi.exe` 的 `Kobashi_Windows.zip`。GitHub 自动显示的两个 Source code 项无法删除或改名，不属于安装资产。
-- **构建与发布。** 本地 `-target all` 从同一暂存快照生成两个 3.2.2 ZIP，来源摘要为 `d591e5bc39fcb981d2a8f93f306ecd4e85bf802d27f1cb6bee515d13bcf3cecb`。Mac ZIP 的 SHA-256 为 `0558b296c3222b240eb19909f4acdd145855c39239ca060f9e75fe0bce691983`，完成 arm64、签名、运行自检与原生 PDF 检查。Windows ZIP 的 SHA-256 为 `1e24854bfd9457f1c96701085d4f857fb87311dcc6f37171abd140c70a91d3fb`，顶层只含已通过 x64 GUI PE、版本和资源复验的 `Kobashi.exe`，本地为交叉构建。`dist` 已只保留两个 ZIP。正式版 `v3.2.2` 由标签工作流在 Mac 和 Windows 主机重新构建、验证和发布。3.1.3 在验证期间继续作为 Latest 回退；3.2.0 与 3.2.1 保留撤回说明。真实账号的 Codex profile、workspace、插件与 Remote 继续由官方客户端管理，推理仍通过 Kobashi provider。
+- **构建与发布。** 本地 `-target all` 从同一暂存快照生成两个 3.2.2 ZIP，来源摘要为 `d591e5bc39fcb981d2a8f93f306ecd4e85bf802d27f1cb6bee515d13bcf3cecb`。Mac ZIP 完成 arm64、签名、运行自检与原生 PDF 检查；Windows ZIP 顶层只含已通过 x64 GUI PE、版本和资源复验的 `Kobashi.exe`，本地为交叉构建。`dist` 已只保留两个 ZIP。标签工作流 [49490483876](https://github.com/xjin6/kobashi/actions/runs/49490483876) 在 Mac 和 Windows 主机重新构建并发布，Windows 原生通过文件锁与日志对应的 3.1.3 扩展 provider 两项独立门禁。公开 `Kobashi_Mac.zip` 和 `Kobashi_Windows.zip` 的 SHA-256 分别为 `a34ee39208ce3b9af9bb2f8d1ae53c67a4770c3699752df953ba868973b0b71a` 和 `b58f05da573272f298a409a2fc7edfe6b598d32022a582814b8898d2e8a7ccfe`，Windows ZIP 内部 EXE 为 `0af54cc6f8c5df47243512a7e2ffa2c16b5846b07e4f808f0d2b16924cd3939f`。公开下载后复验成员和压缩完整性通过。3.2.0 与 3.2.1 保留撤回说明但不保留安装资产。真实账号的 Codex profile、workspace、插件与 Remote 继续由官方客户端管理，推理仍通过 Kobashi provider。
 - **涉及：** KB-002、KB-004、KB-009、KB-010。TokenX 需同时保留“可删除所有权”和“只复用兼容表”的区别，不能仅放宽旧 owner 判断。
 
 ### 2026-12-15 · 3.2.1 双 ZIP Release 资产
@@ -628,7 +628,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **校验与摘要。** Windows 在压缩前继续执行 PE、版本、资源与主机匹配的 `--self-test`，压缩后复验成员名、数量及提取字节。Mac 继续执行解压、arm64、0755、完整签名、PDF 与运行自检。双端 provenance、提交、来源清单与 ZIP 摘要仍在发布任务内部配对；不再把 `SHA256SUMS.txt` 作为第三项公开资产。
 - **GitHub 边界。** Release uploader 的白名单严格为两个 ZIP。GitHub 自动追加的两项 Source code 下载无法移除或改名，不属于安装资产。当前 3.2.1 Release 原地替换资产，不创建新版本号；标签和源码提交不因文件名调整而移动。
 - **双目标与 TokenX。** Apple Silicon 和 Windows 的源码、构建器、测试、安装说明及 Release 契约在同一变更中更新。TokenX 对齐时应核对外层资产名、Windows ZIP 单成员、内部 EXE 验证和 GitHub 自动源码项边界，不能只把 EXE 改扩展名。
-- **状态。** 3.2.1 Release 已原地替换为两个公开安装 ZIP，并在删除旧资产前重新下载复核。`Kobashi_Mac.zip` 保留正式 Mac 包原始字节，SHA-256 为 `2e3e67a1096b494a265fe7b73b21db9e79932ea347eca37fc3242d7e21eab000`。`Kobashi_Windows.zip` 顶层只包含经 3.2.1 Windows runner 验证的 `Kobashi.exe`，ZIP SHA-256 为 `1cccbbc6a947d31f075280da2bfbd7ac34a629a8a9b4a2af8389f07467d462d9`，内部 EXE SHA-256 仍为 `36f20820ab25c9ec986e71ce27a251cdf9456e2e1017cb3a937eede1d60cf078`。旧 Mac 名、裸 EXE 和 `SHA256SUMS.txt` 已删除。线上由 Kobashi 维护的资产恰为两个 ZIP，页面另外两项 Source code 为 GitHub 自动项。
+- **状态。** 3.2.1 Release 曾原地替换为两个公开安装 ZIP，并在删除旧资产前重新下载复核。用户日志随后确认另一项 Windows Codex 迁移回退，因此该版本保持撤回状态，两个安装 ZIP 已在 3.2.2 通过真实 Windows 迁移门禁并发布后删除。双 ZIP 契约从 3.2.2 起由源码构建器和标签工作流直接生成。页面另外两项 Source code 仍为 GitHub 自动项。
 - **涉及：** KB-010。
 
 ### 2026-12-15 · 3.2.1 Windows Codex 目录占用兼容
@@ -638,7 +638,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **诊断。** 控制状态只返回固定的安全 detail 代码。Cocoa 与 Win32 的 tooltip 和辅助功能可区分目录写入、文件访问、无效配置、外部修改和状态保存，原始路径及系统错误仅保留在本地日志。
 - **双端覆盖。** 共享逻辑同时用于 Apple Silicon 和 Windows。新增跨平台延后/严格失败测试、Codex 启用阶段测试，以及 Windows `CreateFileW` 不含 `FILE_SHARE_DELETE` 的真实文件占用回归。发布工作流单独执行该 Windows 用例。Apple Silicon 不受该文件共享限制，界面 detail 合约保持一致。
 - **构建与发布。** 本地 `-target all` 从同一暂存快照生成 3.2.1 双端成品，来源摘要为 `f34f4dbb462a2a1821dd00d763ecec38bdf5162338799cab0e22ba325be7330c`。Mac 包完成模式、架构、签名、运行自检和原生 PDF 检查；Windows 包完成 x64 GUI PE 和资源检查，本地为交叉构建。标签工作流 [49480323443](https://github.com/xjin6/kobashi/actions/runs/49480323443) 在 Mac 和 Windows 主机重新构建并发布，其中 Windows 单独通过无 `FILE_SHARE_DELETE` 的真锁回归。公开 Mac ZIP 和 Windows EXE 的 SHA-256 分别为 `2e3e67a1096b494a265fe7b73b21db9e79932ea347eca37fc3242d7e21eab000` 和 `36f20820ab25c9ec986e71ce27a251cdf9456e2e1017cb3a937eede1d60cf078`。下载后按公开清单复验均通过。3.1.3 继续保留为已知可用回退，3.2.0 保留撤回记录。真实第三方账号和 Remote 仍由官方客户端及其权限决定。
-- **历史资产清理。** 保留 3.2.1 当前版、3.1.3 回退版、3.0.0 最后 Intel Mac 版和 2.4.3 原生迁移基线的资产。其余 62 个历史二进制、校验和及构建附件共约 1.80 GB 已从 GitHub Release 删除，标签与发布说明继续保留。3.2.0 的撤回说明保留，安装资产已经删除。
+- **历史资产清理。** 保留 3.2.2 当前版、3.1.3 回退版、3.0.0 最后 Intel Mac 版和 2.4.3 原生迁移基线的资产。其余 64 个历史二进制、校验和及构建附件共约 1.81 GB 已从 GitHub Release 删除，标签与发布说明继续保留。3.2.0 与 3.2.1 的撤回说明保留，安装资产已经删除。
 - **涉及：** KB-002、KB-004、KB-009、KB-010。TokenX 需区分可安全复用的有效旧目录与首次发布失败，不能重新把任意写错误静默忽略。
 
 ### 2026-12-15 · 3.2.0 配置恢复、模型目录、协议与双端生命周期
