@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-16**。当前源码为 **3.2.5**，最新公开正式版为 **3.2.4**。
+基线核对日期为 **2026-12-16**。当前源码与最新公开正式版为 **3.2.5**。
 原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -636,7 +636,9 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **实现。** `internal/bridge/client_compatibility.go`、`workbuddy_discovery.go`、`workbuddy_product.go`、`workbuddy_install_*.go`、`desktop_launch*.go` 根据产品、当前安装、可选公开清单和已提交的目标判断可用性。版本信息用于定位、展示及发现安装切换。`workbuddy_config.go`、`workbuddy_schema.go` 识别数组与对象结构，保护个人模型、已有可见列表和密钥加密格式。遇到重复字段、未知容器或无法安全更新的受管条目时停止写入。`providers.go`、`assets/native-messages.json`、`macos/main.swift` 和 `internal/desktop` 统一状态、提示与辅助说明。`.github/workflows/native.yml` 将升级和配置结构回归纳入双端检查。
 - **生效与边界。** 手动换用新版后，按已启用状态启动、重试或从 Kobashi 打开 WorkBuddy 时复核安装。若更新仍在替换文件，等完成后再重试。新安装布局、配置结构或原生 Responses 协议变化仍可能需要适配，未改动企业权限。见[兼容性记录](NON_CODEX_COMPATIBILITY.md)。
 - **验证。** 本机只读核对 WorkBuddy AI 5.12.3 应用包，模拟国内和国际版的升级、混装、回退、中断、密钥加密及文件保护。完成 28 组 Cocoa 与 WebKit 参考对照，检查深浅主题的安装及配置错误提示。未使用个人登录或用户会话，未实测未来发行版。
-- **本地构建与检查。** Apple Silicon 通过全仓 Go 竞态测试和静态检查、278 项 Cocoa 检查、88 项服务对照及两项配对检查。Windows x64 通过静态检查及交叉编译。`-target all` 从同一份暂存源码生成两个 ZIP，222 项输入的来源摘要为 `47d125ce82f2bf4b173cde1559371b33810a7fb8efa9cc2f3871fc88117432da`，配对及 ZIP 校验通过。Mac 包验证解压后的架构、可执行权限、签名、运行自检及 PDF。Windows 本地验证 PE、资源、ZIP 单成员及 EXE 字节一致性。Windows 原生运行和双端公开发布待工作流验证。
+- **本地构建与检查。** Apple Silicon 通过全仓 Go 竞态测试和静态检查、278 项 Cocoa 检查、88 项服务对照及两项配对检查。Windows x64 通过静态检查及交叉编译。`-target all` 从同一份暂存源码生成两个 ZIP，222 项输入的来源摘要为 `47d125ce82f2bf4b173cde1559371b33810a7fb8efa9cc2f3871fc88117432da`，配对及 ZIP 校验通过。Mac 包验证解压后的架构、可执行权限、签名、运行自检及 PDF。Windows 本地验证 PE、资源、ZIP 单成员及 EXE 字节一致性。
+- **双端原生验证。** [主分支工作流 49799127766](https://github.com/xjin6/kobashi/actions/runs/49799127766) 在 macOS arm64 和 Windows x64 对同一提交 `280e85b` 完成全仓竞态、静态检查及原生打包自检。Mac 通过 Cocoa、WebKit 对照和包签名检查。Windows 通过实际 PowerShell 启动条件检查、Win32 测试、WinRT PDF 和 EXE 自检，另核对深浅主题的 144 DPI 连接页截图。启动条件测试使用模拟安装，未启动用户的 WorkBuddy。
+- **发布。** [v3.2.5](https://github.com/xjin6/kobashi/releases/tag/v3.2.5) 指向 `280e85b`，已公开为 Latest。[标签工作流 49800283443](https://github.com/xjin6/kobashi/actions/runs/49800283443) 的 Windows 构建通过，Mac 一直未分配运行器，取消排队后手动发布了上述同一次主分支工作流产生的两个原生 ZIP。用 `check-native-pair.cjs` 按原生主机、工作流、提交、全部来源和摘要复验。重新下载后逐字节核对、ZIP 完整性和 GitHub SHA-256 全部一致。Mac 包摘要为 `61c35ba9f1a24b63d72b19b407035cf2b9f2988db9de813b35a78b04553e700c`，Windows 包摘要为 `9edac798bf99390b8597d6743f99aa7a8943d03d059f8ad560227435db8a64c8`。保留 3.2.4 供回退。
 - **TokenX 对照。** 核对安装发现、能力声明与双目标启动条件，模拟同一产品多副本、锁内切换、不同版本共存及升级不改写文件。未检查 TokenX 当前源码。
 
 ### 2026-12-16 · 3.2.4 客户端更新与协议兼容
