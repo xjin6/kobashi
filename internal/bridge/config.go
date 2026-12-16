@@ -179,7 +179,46 @@ func (a *App) commitCodex(state session, nativeAuth bool) error {
 	if a.snapshot().Token != state.Token || !a.snapshot().Codex {
 		return errors.New("account changed during Codex preparation")
 	}
-	if err = a.applyCodexConfig(nativeAuth); err != nil {
+	// This deliberately retains the v3.1.3 Codex configuration lifecycle.
+	// Later bridges continue to use their newer ownership journals, while Codex
+	// keeps the field/table backup and restore behavior proven on user machines.
+	if nativeAuth {
+		if err = a.migrateCodexAuth(); err != nil {
+			return err
+		}
+		if err = a.migrateCodexEnvironment(); err != nil {
+			return err
+		}
+	} else if err = a.injectLegacyAuth(); err != nil {
+		return err
+	}
+	a.models.mu.Lock()
+	a.models.persistLocked()
+	a.models.mu.Unlock()
+	if err = os.MkdirAll(a.options.CodexHome, 0700); err != nil {
+		return err
+	}
+	configPath := filepath.Join(a.options.CodexHome, "config.toml")
+	source, err := readOptional(configPath)
+	if err != nil {
+		return err
+	}
+	if source != nil && !managedConfig(string(source)) {
+		if err = writeAtomic(configPath+".bak", source); err != nil {
+			return err
+		}
+	} else if source == nil {
+		backup, readErr := readOptional(configPath + ".bak")
+		if readErr != nil {
+			return readErr
+		}
+		source = backup
+		if managedConfig(string(source)) {
+			source = []byte(restoreConfig(string(source), "", a.path("codex-model-catalog.json")))
+		}
+	}
+	args := []string{"--image-mcp", "--home", a.options.Home, "--port-offset", fmt.Sprint(a.options.Ports.Codex - 18921), "--bridge-pid", fmt.Sprint(os.Getpid())}
+	if err = writeAtomic(configPath, []byte(injectConfigOptions(string(source), a.options.Ports.Codex, a.path("codex-model-catalog.json"), nativeAuth, a.options.Executable, args))); err != nil {
 		return err
 	}
 	env := map[string]string{"NO_PROXY": "127.0.0.1,localhost"}
@@ -198,8 +237,41 @@ func (a *App) commitCodex(state session, nativeAuth bool) error {
 }
 func (a *App) restoreCodex() error {
 	a.models.pause()
-	// A failed environment write must never block repair of config.toml.
-	return errors.Join(a.restoreEnvironment([]string{"NO_PROXY", "no_proxy", "OPENAI_API_KEY", "OPENAI_BASE_URL"}), a.restoreCodexFiles())
+	configPath := filepath.Join(a.options.CodexHome, "config.toml")
+	nativeAuth, err := a.nativeAuthPreference()
+	if err != nil {
+		return err
+	}
+	if !nativeAuth {
+		if err = a.restoreLegacyAuth(); err != nil {
+			return err
+		}
+	}
+	live, err := readOptional(configPath)
+	if err != nil {
+		return err
+	}
+	backup, err := readOptional(configPath + ".bak")
+	if err != nil {
+		return err
+	}
+	if live != nil {
+		err = writeAtomic(configPath, []byte(restoreConfig(string(live), string(backup), a.path("codex-model-catalog.json"))))
+	} else if backup != nil {
+		recovered := string(backup)
+		if managedConfig(recovered) {
+			recovered = restoreConfig(recovered, "", a.path("codex-model-catalog.json"))
+		}
+		err = writeAtomic(configPath, []byte(recovered))
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(
+		removeOptional(configPath+".bak"),
+		removeOptional(a.path("codex-config-state.json")),
+		a.restoreEnvironment([]string{"NO_PROXY", "no_proxy", "OPENAI_API_KEY", "OPENAI_BASE_URL"}),
+	)
 }
 
 var claudeOverrides = []string{"ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"}

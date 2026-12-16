@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-15**。当前源码与最新公开正式版为 **3.2.2**。
+基线核对日期为 **2026-12-16**。当前源码与最新公开正式版为 **3.2.3**。
 原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -100,6 +100,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   避免把任意 400 错误都当认证失败重发。
 
 ### KB-004 · 原生 ChatGPT 登录与配置恢复
+
+- **3.2.3 Codex 配置回滚。** 用户在真实 Windows 配置上连续验证 3.2.0、3.2.1 和 3.2.2 后仍遇到 Codex `Config failed`。按用户决定，Codex 的 `config.toml` 注入、`.bak` 基线、provider 文本替换、环境写入顺序与退出恢复完整恢复到已验证的 3.1.3 路径。3.2.x 的语义 TOML ownership journal、扩展 provider 迁移、模型目录写失败升级和重开状态不再参与 Codex 启停。原生 ChatGPT 账号/profile/Remote 与 Kobashi provider 并存方式恢复为 3.1.3 行为。其他客户端仍使用各自的新 ownership journal。
 
 - **3.2.0 源码。** 按 TOML 语义路径和原文范围修改配置，写前校验，精确识别历史 MCP 文件名。字段及表有独立恢复记录，用户改动冲突时保留并允许重试。新路径不再因本地地址删除其他服务，不创建整份 Codex 配置备份。
 
@@ -612,6 +614,15 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-16 · 3.2.3 Codex 配置路径回滚到 3.1.3
+
+- **决定。** 真实 Windows 机器在 3.2.2 仍显示 Codex `Config failed`。虽然日志对应的扩展 provider 和 Windows 文件锁回归都能在 CI 复现并通过，实际机器仍不满足 3.2.x 的新配置所有权假设。用户明确要求 Codex 部分回滚到 3.1.3，同时保留其他提升。
+- **源码范围。** `internal/bridge/config.go` 的 Codex 注入和恢复恢复 3.1.3 顺序与 `.bak` 语义；`internal/bridge/toml.go` 恢复 3.1.3 文本扫描、provider 替换和恢复实现；移除 3.2.x 专用 `codex_config.go`、语义 ownership journal、扩展 provider 和目录延后逻辑。Codex 模型筛选、协议约束、流式输出、图片历史预算、原生 profile/Remote 分离及共享网络仍保留当前实现。
+- **保留提升。** Claude、Grok、Antigravity、Gemini CLI、WorkBuddy、PDF、工具身份、流终态、长回答内存优化、双端行状态、登录体验和恢复机制保持 3.2.x。Release 继续使用 `Kobashi_Mac.zip` 与 `Kobashi_Windows.zip` 两项安装资产。
+- **验证要求。** Apple Silicon 运行全仓 race、静态检查、Cocoa 与打包验证；Windows 运行全仓 race、静态检查、原生 PDF、打包 EXE 自检和当前 Codex 3.1.3 行为夹具。标签工作流必须从同一提交生成两个 ZIP。最终仍需用户真实 Windows 配置验收，不能以合成测试代替。
+- **构建与发布。** 本地 `-target all` 从同一暂存快照生成两个 3.2.3 ZIP，来源摘要为 `7e0dc5ea35f8df1b19ccaef48baf3efffbca147c222a43fd0757764d6c4ebb70`。Mac ZIP 的 SHA-256 为 `1d3bc1121a6763bb85cdd04494469f34e9ba39b7291ad15e7c3a7e2a999c2447`，完成 arm64、签名、运行自检与原生 PDF 检查。Windows ZIP 的 SHA-256 为 `56d71a8530820ae6535936bf88f7de801f7bde05d655ff41889eb0ae2061c926`，顶层只含已通过 x64 GUI PE、版本和资源复验的 `Kobashi.exe`，本地为交叉构建。`dist` 仅保留两个 ZIP。正式版 `v3.2.3` 由标签工作流重新构建、验证和发布。3.1.3 在用户确认前继续保留为回退版本；3.2.0～3.2.2 保留撤回说明且不作为 Latest。
+- **涉及：** KB-002、KB-003、KB-004、KB-009、KB-010。TokenX 不应复制已撤回的 3.2.x Codex 配置 ownership 设计；其他共享协议改进继续对齐。
 
 ### 2026-12-15 · 3.2.2 Codex 扩展 provider 迁移与双 ZIP 正式版
 

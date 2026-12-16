@@ -110,7 +110,7 @@ func TestCancelPendingEnableIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestCatalogPublicationFailureRollsBackConfig(t *testing.T) {
+func TestCatalogPublicationFailureKeepsV313CodexBehavior(t *testing.T) {
 	a := reliabilityApp(t, nil)
 	setVerifiedModels(a, []object{compatibleModel("gpt-test")})
 	path := a.path("codex-model-catalog.json")
@@ -121,8 +121,8 @@ func TestCatalogPublicationFailureRollsBackConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := controlCall(a, "/api/toggle-codex", object{})
-	if w.Code != 400 || a.active("codex") || a.needsRestore("codex") {
-		t.Fatal("published without picker", w.Body)
+	if w.Code != 200 || !a.active("codex") {
+		t.Fatal("v3.1.3 catalog failure behavior was not retained", w.Body)
 	}
 }
 

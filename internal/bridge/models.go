@@ -64,13 +64,10 @@ type modelRegistry struct {
 	catalogFailure                 error
 	catalogFailureAt               time.Time
 	catalogFailureGeneration       uint64
-	catalogDeferred                bool
-	catalogReloadRequired          bool
-	writeCatalog                   func(string, any) error
 }
 
 func newModelRegistry(a *App) *modelRegistry {
-	return &modelRegistry{app: a, latest: map[string]modelEntry{}, records: map[string]*modelRecord{}, semaphore: make(chan struct{}, 2), writeCatalog: writeJSON}
+	return &modelRegistry{app: a, latest: map[string]modelEntry{}, records: map[string]*modelRecord{}, semaphore: make(chan struct{}, 2)}
 }
 func digest(v any) string {
 	var b bytes.Buffer
@@ -201,8 +198,6 @@ func (m *modelRegistry) setAccount(identity string) {
 	m.sessionStarted = false
 	m.awaitingClient = false
 	m.queued = 0
-	m.catalogDeferred = false
-	m.catalogReloadRequired = false
 	if account != "" {
 		data, err := readOptional(m.app.path("codex-model-capabilities.json"))
 		if err != nil {
@@ -236,7 +231,7 @@ func (m *modelRegistry) setAccount(identity string) {
 	}
 	m.persistLocked()
 }
-func (m *modelRegistry) persistLocked() error {
+func (m *modelRegistry) persistLocked() {
 	cache := modelCache{Version: 1, Account: m.account, Records: []*modelRecord{}, Latest: []modelEntry{}}
 	for _, entry := range m.latest {
 		cache.Latest = append(cache.Latest, entry)
@@ -250,104 +245,16 @@ func (m *modelRegistry) persistLocked() error {
 		log.Printf("Capability cache save: %v", err)
 	}
 	if m.account != "" {
-		return m.persistCatalogLocked()
-	}
-	return nil
-}
-
-func (m *modelRegistry) catalogLocked() object {
-	catalog := buildCatalog(m.bundled, m.visibleLocked())
-	if len(arr(catalog["models"])) == 0 {
-		sentinel := fallbackModel("kobashi-no-available-models", "No models available through GitHub Copilot", 1)
-		sentinel["visibility"] = "hide"
-		sentinel["supported_in_api"] = false
-		catalog["models"] = []any{sentinel}
-	}
-	return catalog
-}
-
-func validCodexCatalog(data []byte) bool {
-	if len(data) == 0 || len(data) > 64<<20 {
-		return false
-	}
-	value, err := decodeObject(data)
-	if err != nil {
-		return false
-	}
-	models := arr(value["models"])
-	if models == nil || len(models) == 0 {
-		return false
-	}
-	seen := map[string]bool{}
-	for _, raw := range models {
-		model := obj(raw)
-		id := str(model["slug"])
-		if id == "" || seen[id] {
-			return false
+		catalog := buildCatalog(m.bundled, m.visibleLocked())
+		if len(arr(catalog["models"])) == 0 {
+			sentinel := fallbackModel("kobashi-no-available-models", "No models available through GitHub Copilot", 1)
+			sentinel["visibility"] = "hide"
+			sentinel["supported_in_api"] = false
+			catalog["models"] = []any{sentinel}
 		}
-		seen[id] = true
-		if id == "kobashi-no-available-models" {
-			if model["supported_in_api"] != false {
-				return false
-			}
-			continue
+		if err := writeJSON(m.app.path("codex-model-catalog.json"), catalog); err != nil {
+			log.Printf("Model catalog save: %v", err)
 		}
-		// decodeObject preserves JSON numbers. usableNative also accepts the
-		// in-memory int/float shapes used while constructing a catalog.
-		validated := model
-		if _, ok := model["priority"].(json.Number); ok {
-			validated = clone(model)
-			validated["priority"] = int(number(model["priority"]))
-		}
-		if !usableNative(validated) {
-			return false
-		}
-	}
-	return true
-}
-
-func (m *modelRegistry) persistCatalogLocked() error {
-	path := m.app.path("codex-model-catalog.json")
-	write := m.writeCatalog
-	if write == nil {
-		write = writeJSON
-	}
-	if err := write(path, m.catalogLocked()); err != nil {
-		previous, readErr := readOptional(path)
-		if readErr == nil && validCodexCatalog(previous) {
-			m.catalogDeferred = true
-			m.catalogReloadRequired = true
-			log.Printf("Model catalog update deferred until Codex releases the current file: %v", err)
-			return nil
-		}
-		log.Printf("Model catalog save: %v", err)
-		return err
-	}
-	m.catalogDeferred = false
-	return nil
-}
-
-func (m *modelRegistry) deferredCatalog() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.catalogDeferred || m.catalogReloadRequired
-}
-
-func (m *modelRegistry) retryDeferredCatalog() (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.catalogDeferred {
-		return false, nil
-	}
-	err := m.persistCatalogLocked()
-	return m.catalogDeferred, err
-}
-
-func (m *modelRegistry) acknowledgeCatalogReload() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.catalogDeferred {
-		m.catalogReloadRequired = false
 	}
 }
 func (m *modelRegistry) visibleLocked() []object {

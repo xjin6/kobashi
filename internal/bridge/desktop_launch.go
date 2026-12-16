@@ -187,34 +187,7 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 		}
 		return launcher.open(ctx, name)
 	}
-	if name == "codex" {
-		wasDeferred := a.models.deferredCatalog()
-		deferred, retryErr := a.models.retryDeferredCatalog()
-		if retryErr != nil {
-			a.report(retryErr)
-		}
-		result, err := launcher.open(ctx, name)
-		if err == nil {
-			a.finishCodexLaunch(wasDeferred, deferred, result)
-		}
-		return result, err
-	}
 	return launcher.open(ctx, name)
-}
-
-func (a *App) finishCodexLaunch(wasDeferred, deferred bool, result object) {
-	restartRequired := deferred || (wasDeferred && result["state"] == "already_running")
-	if !restartRequired {
-		a.models.acknowledgeCatalogReload()
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if restartRequired {
-		result["restartRequired"] = true
-		a.markLocked("codex", true, "needs_restart", "restart_required")
-	} else {
-		a.markLocked("codex", true, "active", "")
-	}
 }
 func (l *desktopLauncher) open(ctx context.Context, name string) (object, error) {
 	l.mu.Lock()

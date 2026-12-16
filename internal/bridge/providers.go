@@ -322,13 +322,8 @@ func (a *App) enableProvider(name string, persist bool) error {
 		a.mu.Unlock()
 		return errors.Join(err, undo)
 	}
-	deferredCatalog := name == "codex" && a.models.deferredCatalog()
 	a.mu.Lock()
-	if deferredCatalog {
-		a.markLocked(name, true, "needs_restart", "restart_required")
-	} else {
-		a.markLocked(name, true, "active", "")
-	}
+	a.markLocked(name, true, "active", "")
 	a.mu.Unlock()
 	return nil
 }
