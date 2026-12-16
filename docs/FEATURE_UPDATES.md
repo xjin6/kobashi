@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-16**。当前源码为 **3.2.4**。正式发布状态见下方更新记录。
+基线核对日期为 **2026-12-16**。当前源码与最新公开正式版为 **3.2.4**。
 原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -632,7 +632,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **变更。** `models.go`、`lifecycle.go`、`platform_windows.go`、`desktop_launch.go` 修复 CLI 优先级、短命进程和 Store 激活时路径切换。保留 Codex 原生账号与 3.1.3 的 TOML 及备份逻辑。`claude_gateway.go`、`claude_search.go`、`antigravity_gateway.go` 增加前述接口形态。`grok_build_*.go`、`grok_windows_launch.go` 复核安装文件和受管窗口。`workbuddy_{config,discovery}.go`、`desktop_launch_workbuddy_scripts.go`、`providers.go` 区分更新中、已核验、未支持和未安装。`macos/main.swift`、`internal/desktop` 和 `assets/native-messages.json` 统一行内提示及辅助说明。
 - **生效及限制。** 用户手动换用新版本后，在启动恢复、开关操作或打开受管客户端时重新核对。更新进行中等安装完成后重试。不会自动重启用户程序或扫描个人会话，未验证的新版本不自动扩展授权。没有验证用户实际 Windows 安装、真实 Remote、商业上游或所有未来发行版。
 - **本地验证。** Apple Silicon 完成全仓 Go 竞态测试、静态检查、88 项服务对照、275 条 Cocoa 检查和 28 组 WebKit 对照。隔离使用本机 Codex 副本验证内置模型目录、模拟登录和推理，使用已签名 Grok Build 3.33.38 离线验证配置解析。Windows x64 完成交叉编译及静态检查。双目标通过 `-target all` 暂存打包与配对校验，本地来源摘要为 `2f7fe62be0f1c05157b018211b6122982d04226d1879c68b5cde4f3f9661f1ce`。Mac 包通过解压、签名、架构、PDF 和运行自检。Windows 包通过 PE、资源和解压后 EXE 一致性验证，本地未执行 Windows 程序。
-- **发布状态。** 新增两端客户端更新回归任务。正式构建与发布结果另记。
+- **正式验证与发布。** [主分支验证](https://github.com/xjin6/kobashi/actions/runs/49764505672)及[标签工作流](https://github.com/xjin6/kobashi/actions/runs/49765338724)均通过，含双端新增客户端升级回归、全仓竞态及静态检查。macOS arm64 完成 Cocoa、WebKit 参考对照、签名和运行自检。Windows amd64 完成 Win32 测试、WinRT PDF、原生 EXE 自检和压缩前后字节比对。两端来源记录及 217 项输入均对应提交 `9aefa63`。[v3.2.4](https://github.com/xjin6/kobashi/releases/tag/v3.2.4) 已公开为 Latest，下载复核 ZIP 完整性、文件名和 GitHub 及构建记录摘要一致。Mac ZIP SHA-256 为 `3ce103529ef37e574b929cc0ae860972a5c3305ee1fcb0bbac9bb50357310e4f`，Windows ZIP SHA-256 为 `01616a0397ef0d03e1da29ab1256d9afc08733d08a9b4ca43bf68762c7a8779d`。保留 3.2.3 供回退。
 - **TokenX 对照。** 核对发现、配置和启动对同一版本的判定是否一致，覆盖升级中断、同产品混装、旧版残留、降级重试、工具版本与协议分流。未检查 TokenX 当前源码。
 
 ### 2026-12-16 · 3.2.3 Codex 配置路径回滚到 3.1.3
