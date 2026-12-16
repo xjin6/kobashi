@@ -621,7 +621,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **源码范围。** `internal/bridge/config.go` 的 Codex 注入和恢复恢复 3.1.3 顺序与 `.bak` 语义；`internal/bridge/toml.go` 恢复 3.1.3 文本扫描、provider 替换和恢复实现；移除 3.2.x 专用 `codex_config.go`、语义 ownership journal、扩展 provider 和目录延后逻辑。Codex 模型筛选、协议约束、流式输出、图片历史预算、原生 profile/Remote 分离及共享网络仍保留当前实现。
 - **保留提升。** Claude、Grok、Antigravity、Gemini CLI、WorkBuddy、PDF、工具身份、流终态、长回答内存优化、双端行状态、登录体验和恢复机制保持 3.2.x。Release 继续使用 `Kobashi_Mac.zip` 与 `Kobashi_Windows.zip` 两项安装资产。
 - **验证要求。** Apple Silicon 运行全仓 race、静态检查、Cocoa 与打包验证；Windows 运行全仓 race、静态检查、原生 PDF、打包 EXE 自检和当前 Codex 3.1.3 行为夹具。标签工作流必须从同一提交生成两个 ZIP。最终仍需用户真实 Windows 配置验收，不能以合成测试代替。
-- **构建与发布。** 本地 `-target all` 从同一暂存快照生成两个 3.2.3 ZIP，来源摘要为 `7e0dc5ea35f8df1b19ccaef48baf3efffbca147c222a43fd0757764d6c4ebb70`。Mac ZIP 的 SHA-256 为 `1d3bc1121a6763bb85cdd04494469f34e9ba39b7291ad15e7c3a7e2a999c2447`，完成 arm64、签名、运行自检与原生 PDF 检查。Windows ZIP 的 SHA-256 为 `56d71a8530820ae6535936bf88f7de801f7bde05d655ff41889eb0ae2061c926`，顶层只含已通过 x64 GUI PE、版本和资源复验的 `Kobashi.exe`，本地为交叉构建。`dist` 仅保留两个 ZIP。正式版 `v3.2.3` 由标签工作流重新构建、验证和发布。3.1.3 在用户确认前继续保留为回退版本；3.2.0～3.2.2 保留撤回说明且不作为 Latest。
+- **构建与发布。** 本地 `-target all` 从同一暂存快照生成两个 3.2.3 ZIP，来源摘要为 `7e0dc5ea35f8df1b19ccaef48baf3efffbca147c222a43fd0757764d6c4ebb70`。Mac ZIP 完成 arm64、签名、运行自检与原生 PDF 检查；Windows ZIP 顶层只含已通过 x64 GUI PE、版本和资源复验的 `Kobashi.exe`，本地为交叉构建。`dist` 仅保留两个 ZIP。标签工作流 [49722345599](https://github.com/xjin6/kobashi/actions/runs/49722345599) 在 Mac 和 Windows 主机从同一提交重新构建并发布。公开 `Kobashi_Mac.zip` 和 `Kobashi_Windows.zip` 的 SHA-256 分别为 `fa612700232bfdd02c1968f06fec3e3b49996cfe2fc38095585d869b03aa60c9` 和 `b6b40f787b24b557f2ffe6c1184754d00ef5bf43dd72165c8d95760f0ce54b78`，Windows ZIP 内部 EXE 为 `a90a73d3fed7af2dae2bfacb80deac59d2eb375d86bf470b80faded2f8a3cf60`。公开下载后复验两文件白名单、ZIP 成员和压缩完整性通过。3.1.3 在用户确认前继续保留为回退版本；3.2.0～3.2.2 保留撤回说明且不作为 Latest，安装资产已经删除。
 - **涉及：** KB-002、KB-003、KB-004、KB-009、KB-010。TokenX 不应复制已撤回的 3.2.x Codex 配置 ownership 设计；其他共享协议改进继续对齐。
 
 ### 2026-12-15 · 3.2.2 Codex 扩展 provider 迁移与双 ZIP 正式版
@@ -649,7 +649,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 - **诊断。** 控制状态只返回固定的安全 detail 代码。Cocoa 与 Win32 的 tooltip 和辅助功能可区分目录写入、文件访问、无效配置、外部修改和状态保存，原始路径及系统错误仅保留在本地日志。
 - **双端覆盖。** 共享逻辑同时用于 Apple Silicon 和 Windows。新增跨平台延后/严格失败测试、Codex 启用阶段测试，以及 Windows `CreateFileW` 不含 `FILE_SHARE_DELETE` 的真实文件占用回归。发布工作流单独执行该 Windows 用例。Apple Silicon 不受该文件共享限制，界面 detail 合约保持一致。
 - **构建与发布。** 本地 `-target all` 从同一暂存快照生成 3.2.1 双端成品，来源摘要为 `f34f4dbb462a2a1821dd00d763ecec38bdf5162338799cab0e22ba325be7330c`。Mac 包完成模式、架构、签名、运行自检和原生 PDF 检查；Windows 包完成 x64 GUI PE 和资源检查，本地为交叉构建。标签工作流 [49480323443](https://github.com/xjin6/kobashi/actions/runs/49480323443) 在 Mac 和 Windows 主机重新构建并发布，其中 Windows 单独通过无 `FILE_SHARE_DELETE` 的真锁回归。公开 Mac ZIP 和 Windows EXE 的 SHA-256 分别为 `2e3e67a1096b494a265fe7b73b21db9e79932ea347eca37fc3242d7e21eab000` 和 `36f20820ab25c9ec986e71ce27a251cdf9456e2e1017cb3a937eede1d60cf078`。下载后按公开清单复验均通过。3.1.3 继续保留为已知可用回退，3.2.0 保留撤回记录。真实第三方账号和 Remote 仍由官方客户端及其权限决定。
-- **历史资产清理。** 保留 3.2.2 当前版、3.1.3 回退版、3.0.0 最后 Intel Mac 版和 2.4.3 原生迁移基线的资产。其余 64 个历史二进制、校验和及构建附件共约 1.81 GB 已从 GitHub Release 删除，标签与发布说明继续保留。3.2.0 与 3.2.1 的撤回说明保留，安装资产已经删除。
+- **历史资产清理。** 保留 3.2.3 当前版、3.1.3 回退版、3.0.0 最后 Intel Mac 版和 2.4.3 原生迁移基线的资产。其余 66 个历史二进制、校验和及构建附件共约 1.82 GB 已从 GitHub Release 删除，标签与发布说明继续保留。3.2.0～3.2.2 的撤回说明保留，安装资产已经删除。
 - **涉及：** KB-002、KB-004、KB-009、KB-010。TokenX 需区分可安全复用的有效旧目录与首次发布失败，不能重新把任意写错误静默忽略。
 
 ### 2026-12-15 · 3.2.0 配置恢复、模型目录、协议与双端生命周期
