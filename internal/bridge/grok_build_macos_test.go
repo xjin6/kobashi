@@ -29,6 +29,9 @@ func macGrokBuildFixture(t *testing.T) (*desktopLauncher, string) {
 	if err := writeAtomic(executable, []byte("fixture")); err != nil {
 		t.Fatal(err)
 	}
+	if err := writeAtomic(filepath.Join(app, "Contents", "Info.plist"), []byte("fixture")); err != nil {
+		t.Fatal(err)
+	}
 	product := object{"nameDisplay": "Grok Build", "displayBrand": "grok-build", "applicationName": "cursor", "darwinBundleIdentifier": macGrokBuildBundle, "version": macGrokBuildVersion, "commit": macGrokBuildCommit}
 	if err := writeJSON(filepath.Join(app, "Contents", "Resources", "app", "product.json"), product); err != nil {
 		t.Fatal(err)
@@ -114,41 +117,63 @@ func TestMacGrokBuildLauncherKeepsPersonalCursorSeparate(t *testing.T) {
 	if starts != 1 || focus != 2 {
 		t.Fatal("failed to reuse own window", starts, focus)
 	}
+	// A same-path replacement while refreshing the catalog invalidates the
+	// previous launch approval, even when the managed window is still open.
+	prepare := l.PrepareGrokBuild
+	l.PrepareGrokBuild = func(ctx context.Context) (string, string, string, error) {
+		if err := writeAtomic(filepath.Join(app, "Contents", "MacOS", "Cursor"), []byte("updated")); err != nil {
+			t.Fatal(err)
+		}
+		return prepare(ctx)
+	}
+	if _, err := l.open(t.Context(), "grok"); err == nil || err.Error() != "launch_failed" || starts != 1 || focus != 2 {
+		t.Fatal("reused stale approval", err, starts, focus)
+	}
 }
 
 func TestMacGrokBuildRejectsUnreviewedIdentities(t *testing.T) {
-	for _, why := range []string{"signature", "brand", "commit", "version"} {
-		t.Run(why, func(t *testing.T) {
+	const current, next = macGrokBuildVersion, "3.33.39"
+	for _, tc := range []struct {
+		name, brand, bundleVersion, productVersion, commit string
+		signed                                             bool
+		want                                               string
+	}{
+		{"signature", "Grok Build", current, current, macGrokBuildCommit, false, "desktop_not_found"},
+		{"brand", "Cursor", current, current, macGrokBuildCommit, true, "desktop_not_found"},
+		{"commit", "Grok Build", current, current, "other", true, "grok_build_unreviewed"},
+		{"version", "Grok Build", next, current, macGrokBuildCommit, true, "grok_build_unreviewed"},
+		{"product_version", "Grok Build", current, next, macGrokBuildCommit, true, "grok_build_unreviewed"},
+		{"update", "Grok Build", next, next, "other", true, "grok_build_unreviewed"},
+		{"unsigned_update", "Grok Build", next, next, "other", false, "desktop_not_found"},
+		{"cursor_update", "Cursor", next, next, "other", true, "desktop_not_found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			l, app := macGrokBuildFixture(t)
 			productPath := filepath.Join(app, "Contents", "Resources", "app", "product.json")
 			product, err := readDesktopObject(productPath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if why == "brand" {
-				product["nameDisplay"] = "Cursor"
-			}
-			if why == "commit" {
-				product["commit"] = "unreviewed"
-			}
+			product["nameDisplay"], product["commit"], product["version"] = tc.brand, tc.commit, tc.productVersion
 			if err = writeJSON(productPath, product); err != nil {
 				t.Fatal(err)
 			}
 			l.Run = func(_ context.Context, file string, _, _ []string) (string, error) {
 				if file == "/usr/bin/codesign" {
-					if why == "signature" {
+					if !tc.signed {
 						return "", errors.New("untrusted")
 					}
 					return "", nil
 				}
-				version := macGrokBuildVersion
-				if why == "version" {
-					version = "other"
-				}
-				return string(jsonBytes(object{"CFBundleExecutable": "Cursor", "CFBundleShortVersionString": version, "CFBundleIdentifier": macGrokBuildBundle})), nil
+				return string(jsonBytes(object{"CFBundleExecutable": "Cursor", "CFBundleShortVersionString": tc.bundleVersion, "CFBundleIdentifier": macGrokBuildBundle})), nil
 			}
-			if _, err = l.macGrokBuildApp(t.Context()); err == nil {
-				t.Fatal("accepted", why)
+			l.PrepareGrokBuild = func(context.Context) (string, string, string, error) {
+				t.Fatal("an unreviewed build must never prepare a profile")
+				return "", "", "", nil
+			}
+			l.Platform = "darwin"
+			if _, err = l.open(t.Context(), "grok"); err == nil || err.Error() != tc.want {
+				t.Fatalf("got %v, want %s", err, tc.want)
 			}
 		})
 	}
@@ -184,7 +209,7 @@ if(cfg.models.length!==1||cfg.models[0].providerModelId!=='grok-synthetic'||
    cfg.models[0].endpoint.apiBackend!=='responses'||cfg.models[0].endpoint.apiKey!==process.env.KOBASHI_GROK_API_KEY||
    !cfg.models[0].endpoint.baseUrl.startsWith('http://127.0.0.1:')) throw Error('private route contract mismatch');
 `
-	cmd := exec.CommandContext(t.Context(), "node", "-e", verify, filepath.Join(app, "Contents", "Resources", "app", "extensions", "cursor-agent-host", "dist", "main.js"), config)
+	cmd := exec.CommandContext(t.Context(), "node", "-e", verify, filepath.Join(filepath.Dir(app.executable), "..", "Resources", "app", "extensions", "cursor-agent-host", "dist", "main.js"), config)
 	cmd.Dir = root
 	cmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH"), grokBuildGatewayKeyEnv + "=" + key}
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -208,7 +233,7 @@ func TestMacGrokBuildRefusesRedirectedIPCEvidence(t *testing.T) {
 		t.Fatal("looked up or activated an owner for a redirected socket")
 		return "", nil
 	}}
-	if ok, err := l.activateMacGrokBuild(t.Context(), dir, "fixture"); ok || err == nil || err.Error() != "profile_conflict" {
+	if ok, err := l.activateMacGrokBuild(t.Context(), dir, &grokBuildInstall{executable: "fixture"}); ok || err == nil || err.Error() != "profile_conflict" {
 		t.Fatal("accepted a redirected managed socket", ok, err)
 	}
 }

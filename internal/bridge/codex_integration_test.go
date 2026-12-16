@@ -114,6 +114,19 @@ func TestInstalledCodexProviderAuthentication(t *testing.T) {
 			t.Fatalf("sign isolated Codex probe: %v: %s", err, output)
 		}
 	}
+	t.Run("installed-bundled-catalog", func(t *testing.T) {
+		dir := t.TempDir()
+		models, err := readCatalogCandidates(t.Context(), []string{path}, func(ctx context.Context, exe string) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, exe, "debug", "models", "--bundled")
+			cmd.Dir = dir
+			cmd.Env = []string{"CODEX_HOME=" + dir, "PATH=" + os.Getenv("PATH"), "TMPDIR=" + dir, "TEMP=" + dir, "TMP=" + dir}
+			hideCommand(cmd)
+			return cmd.Output()
+		})
+		if err != nil || len(models) == 0 {
+			t.Fatal("installed Codex did not provide usable model metadata", err)
+		}
+	})
 	nativeExecutable := filepath.Join(t.TempDir(), "kobashi-image-probe")
 	if runtime.GOOS == "windows" {
 		nativeExecutable += ".exe"

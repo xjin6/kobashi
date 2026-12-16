@@ -984,6 +984,44 @@ func (a *App) probe(ctx context.Context, entry modelEntry) modelRecord {
 	}
 	return result
 }
+
+// Standalone Windows updates install a stable CLI under Programs. Extracted
+// versions from older releases can have newer mtimes after a restore.
+func windowsCatalogCommands(local string) []string {
+	if !filepath.IsAbs(local) {
+		return nil
+	}
+	var commands []string
+	current := filepath.Join(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe")
+	if info, err := os.Stat(current); err == nil && info.Mode().IsRegular() {
+		commands = append(commands, current)
+	}
+	root := filepath.Join(local, "OpenAI", "Codex", "bin")
+	type candidate struct {
+		name     string
+		modified time.Time
+	}
+	var cached []candidate
+	add := func(dir string) {
+		path := filepath.Join(dir, "codex.exe")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			cached = append(cached, candidate{path, info.ModTime()})
+		}
+	}
+	add(root)
+	dirs, _ := os.ReadDir(root)
+	for _, dir := range dirs {
+		if dir.IsDir() {
+			add(filepath.Join(root, dir.Name()))
+		}
+	}
+	sort.SliceStable(cached, func(i, j int) bool { return cached[i].modified.After(cached[j].modified) })
+	for _, c := range cached {
+		commands = append(commands, c.name)
+	}
+	return commands
+}
+
 func loadNativeCatalog(ctx context.Context, home string) ([]object, error) {
 	scratch, err := os.MkdirTemp("", "kobashi-codex-catalog-")
 	if err != nil {
@@ -992,18 +1030,28 @@ func loadNativeCatalog(ctx context.Context, home string) ([]object, error) {
 	defer os.RemoveAll(scratch)
 	commands := append(codexCommands(home), "codex")
 	commands = append(commands, filepath.Join(home, ".local", "bin", "codex"), filepath.Join(home, ".npm-global", "bin", "codex"))
+	return readCatalogCandidates(ctx, commands, func(bounded context.Context, command string) ([]byte, error) {
+		cmd := exec.CommandContext(bounded, command, "debug", "models", "--bundled")
+		cmd.Env = replaceEnv(os.Environ(), "CODEX_HOME", scratch)
+		cmd.Dir = scratch
+		hideCommand(cmd)
+		return cmd.Output()
+	})
+}
+
+func readCatalogCandidates(ctx context.Context, commands []string, read func(context.Context, string) ([]byte, error)) ([]object, error) {
 	var last error
 	for _, command := range commands {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if strings.ContainsAny(command, `\/`) {
 			if _, err := os.Stat(command); err != nil {
 				continue
 			}
 		}
 		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
-		cmd := exec.CommandContext(bounded, command, "debug", "models", "--bundled")
-		cmd.Env = replaceEnv(os.Environ(), "CODEX_HOME", scratch)
-		hideCommand(cmd)
-		out, e := cmd.Output()
+		out, e := read(bounded, command)
 		cancel()
 		if e != nil {
 			last = e
@@ -1015,7 +1063,7 @@ func loadNativeCatalog(ctx context.Context, home string) ([]object, error) {
 		var catalog struct {
 			Models []object `json:"models"`
 		}
-		if json.Unmarshal(out, &catalog) == nil && catalog.Models != nil {
+		if json.Unmarshal(bytes.TrimPrefix(out, []byte("\ufeff")), &catalog) == nil && slices.ContainsFunc(catalog.Models, usableNative) {
 			return catalog.Models, nil
 		}
 		last = errors.New("native Codex catalog is invalid")

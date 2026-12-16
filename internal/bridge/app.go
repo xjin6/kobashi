@@ -51,6 +51,7 @@ type App struct {
 	workbuddyEffortRepairs uint64
 	catalogVersion         uint64
 	workbuddyCompatibility []workbuddyInstall
+	workbuddyDiscovery     func(context.Context) []workbuddyInstall
 	providers              map[string]providerState
 	revision               uint64
 	preparing              map[string]context.CancelFunc
@@ -693,7 +694,6 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 			}
 			a.mu.RUnlock()
 			a.scheduleUsageRefresh()
-			status["workbuddyCompatibility"] = a.workbuddyCompatibilitySnapshot()
 			status["desktopLaunchSupported"] = true
 			status["claudeDesktopLaunchSupported"] = true
 			status["grokDesktopLaunchSupported"] = grokDesktopSupported()

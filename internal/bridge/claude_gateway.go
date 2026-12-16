@@ -154,7 +154,7 @@ func claudeRequestHeaders(token string, route claudeRoute, body, payload object,
 			version = "2023-06-01"
 		}
 		h.Set("anthropic-version", version)
-		if beta := client.Get("anthropic-beta"); beta != "" {
+		if beta := strings.Join(client.Values("anthropic-beta"), ","); beta != "" {
 			h.Set("anthropic-beta", beta)
 		}
 	}
@@ -270,7 +270,8 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 		}
 		path = strings.TrimPrefix(path, "/claude-desktop")
 	}
-	if r.Method == "GET" && path == "/v1/models" {
+	id, lookup := strings.CutPrefix(path, "/v1/models/")
+	if r.Method == "GET" && (path == "/v1/models" || (lookup && id != "" && !strings.Contains(id, "/"))) {
 		raw, err := a.discover(ctx, false)
 		if err != nil {
 			fail(err)
@@ -280,8 +281,20 @@ func (a *App) claudeGateway(w http.ResponseWriter, r *http.Request) {
 			fail(gatewayFailure(401, "Claude bridge session changed"))
 			return
 		}
-		routes := buildClaudeRoutes(raw)
-		respond(w, 200, listClaudeRouteModels(routes, desktop))
+		catalog := listClaudeRouteModels(buildClaudeRoutes(raw), desktop)
+		if !lookup {
+			respond(w, 200, catalog)
+			return
+		}
+		// SDKs can probe a picker ID before sending a message. Match only
+		// IDs published to this client, without role-based inference fallback.
+		for _, row := range arr(catalog["data"]) {
+			if obj(row)["id"] == id {
+				respond(w, 200, row)
+				return
+			}
+		}
+		claudeError(w, 404, "Claude model is unavailable")
 		return
 	}
 	if r.Method != "POST" || (path != "/v1/messages" && path != "/v1/messages/count_tokens") {

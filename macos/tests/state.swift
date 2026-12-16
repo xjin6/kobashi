@@ -168,6 +168,20 @@ let codexDetail = recovery.controls["codex"] as! NativeButton
 check(codexDetail.toolTip?.contains("The Codex model catalog could not be updated") == true &&
       codexDetail.accessibilityHelp()?.contains("Close Codex, then retry") == true,
       "A safe actionable configuration detail appears in the tooltip and accessibility help")
+recovery.status["providers"] = ["workbuddy":["phase":"failed","reason":"unsupported_version","detail":"workbuddy_unsupported_version"],
+                                "grok":["phase":"active"]]
+recovery.status["grokDesktopLaunchSupported"] = true
+recovery.render()
+check(recovery.providerStatusText("workbuddy") == "Unsupported version" &&
+      wb.toolTip?.contains("5.13.1") == true && !wbLaunch.isEnabled, "WorkBuddy reports an unsupported update on its own row")
+recovery.openGrok()
+recovery.reply?(["error":"grok_build_unreviewed"], "Fixture")
+let grokLaunch = recovery.controls["grokLaunch"] as! NativeButton
+check(recovery.providerStatusText("grok") == "Unsupported version" &&
+      grokLaunch.toolTip?.contains("Grok Build") == true &&
+      grokLaunch.accessibilityHelp()?.contains("Grok Build") == true &&
+      grokLaunch.isEnabled, "An unverified Grok Build update preserves the active gateway and explains the launch restriction")
+recovery.setProviderLaunchStatus("grok",nil)
 recovery.status["providers"] = mixedRows
 recovery.render()
 recovery.openClaude()

@@ -33,13 +33,21 @@ func processClient(p processInfo) bool {
 	if p.Command == "" {
 		return macDesktopPattern.MatchString(p.Executable)
 	}
-	args := argumentPattern.FindAllString(p.Command, -1)
-	if len(args) > 0 {
+	line := strings.TrimSpace(p.Command)
+	// ps and the Windows process API can return an unquoted executable
+	// path containing spaces. Remove the full path before tokenizing.
+	rest, found := strings.CutPrefix(line, p.Executable)
+	exact := p.Executable != "" && found && (rest == "" || rest[0] == ' ' || rest[0] == '\t')
+	if exact {
+		line = rest
+	}
+	args := argumentPattern.FindAllString(line, -1)
+	if !exact && len(args) > 0 {
 		args = args[1:]
 	}
 	for i := range args {
 		args[i] = strings.Trim(args[i], `"'`)
-		if strings.HasPrefix(args[i], "--type") || contains([]string{"--version", "--help", "-V", "-h"}, args[i]) {
+		if args[i] == "--type" || strings.HasPrefix(args[i], "--type=") || contains([]string{"--version", "--help", "-V", "-h"}, args[i]) {
 			return false
 		}
 	}
@@ -92,6 +100,30 @@ func selectClients(processes []processInfo) []clientProcess {
 	}
 	return out
 }
+func codexClientChanges(processes []processInfo, previous map[string]bool) (next map[string]bool, started, stopped bool) {
+	next = make(map[string]bool)
+	for _, client := range selectClients(processes) {
+		if !previous[client.Key] {
+			started = true
+		}
+		for _, key := range client.ProcessKeys {
+			next[key] = true
+		}
+	}
+	for _, p := range processes {
+		if p.Command != "" || p.Started == "" || !strings.EqualFold(p.Name, "codex.exe") && !strings.EqualFold(p.Name, "chatgpt.exe") {
+			continue
+		}
+		key := fmt.Sprintf("%d:%s", p.PID, p.Started)
+		// Only retain a previously observed identity. A process name alone
+		// cannot initiate a model discovery request.
+		if previous[key] {
+			next[key] = true
+		}
+	}
+	return next, started, len(previous) > 0 && len(next) == 0
+}
+
 func (a *App) startWatcher() {
 	a.watchOnce.Do(func() {
 		a.wg.Add(1)
@@ -112,21 +144,9 @@ func (a *App) startWatcher() {
 					log.Printf("Client inspection: %v", err)
 					return
 				}
-				clients := selectClients(processes)
-				started := false
-				for _, client := range clients {
-					if !previous[client.Key] {
-						started = true
-					}
-				}
 				initial := previous == nil
-				stopped := len(previous) > 0 && len(clients) == 0
-				previous = map[string]bool{}
-				for _, client := range clients {
-					for _, key := range client.ProcessKeys {
-						previous[key] = true
-					}
-				}
+				next, started, stopped := codexClientChanges(processes, previous)
+				previous = next
 				if started {
 					a.models.mu.Lock()
 					adopt := a.models.sessionStarted && (initial || a.models.awaitingClient) && (a.models.roundResult == nil || a.models.roundResult.err == nil)

@@ -36,6 +36,11 @@ jobs:
         run: node scripts/service-parity-fixtures.cjs --check
       - name: Test paired build checks
         run: node --test scripts/check-native-pair.test.cjs
+      - name: Verify client upgrades and protocol revisions
+        run: >-
+          go test -count=1 -v -run
+          '^Test(ReviewedClientContracts|WindowsCodexCatalogPrefersInstalledCLIOverUpdatedCache|CodexCatalogSkipsBrokenUpgradeCandidates|CodexUpgradeProcessIdentification|CodexStoreUpdateBetweenDiscoveryAndActivation|ClaudeGetModelMatchesPublishedCatalog|ClaudeHostedSearchDirectToolRevisions|ClaudeRepeatedBetaHeadersOnMessagesOnly|AntigravityGenAIEndpointVersions|AntigravityStableGenAIBoundaries|WorkBuddySharedProfileCannotBeAuthorizedByOldCopy|WorkBuddyUpgrade.*|MacGrokBuildRejectsUnreviewedIdentities|WindowsGrokBuild.*|GeminiCLIVersionedGenAIShapes)$'
+          ./internal/bridge
       - name: Test shared core and platform code
         env:
           KOBASHI_UI_CAPTURE_DIR: ${{ github.workspace }}/output/native-ui

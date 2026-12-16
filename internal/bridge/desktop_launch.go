@@ -180,6 +180,10 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 		}
 		if err := a.injectWorkBuddy(ctx); err != nil {
 			a.report(err)
+			if issue := a.workBuddyIssue(err); issue != "" {
+				a.markWorkBuddyUnavailable(issue)
+				return nil, errors.New("workbuddy_" + issue)
+			}
 			if err.Error() == "no_workbuddy_models" {
 				return nil, err
 			}
@@ -216,7 +220,7 @@ func (l *desktopLauncher) open(ctx context.Context, name string) (object, error)
 		op.result, op.err = l.openWorkBuddy(ctx)
 	}
 	if op.err != nil {
-		safe := []string{"unsupported_platform", "desktop_not_found", "launch_failed", "launch_pending", "proxy_settings_unavailable", "shared_backend_running", "bridge_not_ready", "grok_other_profile_running", "no_grok_models", "profile_conflict", "profile_unavailable", "catalog_unavailable", "no_workbuddy_models", "workbuddy_config_unavailable"}
+		safe := []string{"unsupported_platform", "desktop_not_found", "launch_failed", "launch_pending", "proxy_settings_unavailable", "shared_backend_running", "bridge_not_ready", "grok_other_profile_running", "grok_build_unreviewed", "no_grok_models", "profile_conflict", "profile_unavailable", "catalog_unavailable", "no_workbuddy_models", "workbuddy_config_unavailable", "workbuddy_unsupported_version", "workbuddy_install_pending"}
 		if !contains(safe, op.err.Error()) {
 			op.err = errors.New("launch_failed")
 		}
@@ -320,6 +324,11 @@ func (l *desktopLauncher) openWorkBuddy(ctx context.Context) (object, error) {
 		}
 	}
 	if len(installed) == 0 {
+		for _, row := range rows {
+			if row.Reason == "unsupported_version" {
+				return nil, errors.New("workbuddy_unsupported_version")
+			}
+		}
 		return nil, errors.New("desktop_not_found")
 	}
 	if l.Platform == "windows" {
@@ -569,7 +578,7 @@ func sameWindowsExecutable(a, b string) bool {
 	}
 	return normalize(a) == normalize(b)
 }
-func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) {
+func (l *desktopLauncher) windowsStoreCodex(ctx context.Context) ([]object, error) {
 	store, err := l.windowsJSON(ctx, windowsCodexDiscovery)
 	if err != nil {
 		return nil, err
@@ -581,6 +590,14 @@ func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) 
 		if regexp.MustCompile(`^OpenAI\.Codex_[A-Za-z0-9]+![A-Za-z0-9._-]+$`).MatchString(id) && regexp.MustCompile(`(?i)^(ChatGPT|Codex)\.exe$`).MatchString(base) && len(file) > 2 && file[1] == ':' && l.Exists(file) {
 			desktops = append(desktops, app)
 		}
+	}
+	return desktops, nil
+}
+
+func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) {
+	desktops, err := l.windowsStoreCodex(ctx)
+	if err != nil {
+		return nil, err
 	}
 	local := os.Getenv("LOCALAPPDATA")
 	if local == "" {
@@ -649,6 +666,10 @@ func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) 
 	if _, err = l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsCodexActivate}, replaceLaunchEnv(os.Environ(), values)); err != nil {
 		return nil, err
 	}
+	// The Store can finish an update during activation. Its package family
+	// remains stable while the versioned executable path changes.
+	storeID := str(desktop["appId"])
+	rechecked := false
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		rows, e := l.windowsJSON(ctx, windowsCodexProcesses)
@@ -656,6 +677,19 @@ func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) 
 			return nil, e
 		}
 		after := matching(rows, desktop)
+		if len(after) == 0 && storeID != "" && !rechecked && len(rows) > 0 {
+			rechecked = true
+			if installed, e := l.windowsStoreCodex(ctx); e == nil {
+				for _, updated := range installed {
+					if updated["appId"] == storeID && len(matching(rows, updated)) > 0 {
+						desktop = updated
+						before = matching(processes, desktop)
+						after = matching(rows, desktop)
+						break
+					}
+				}
+			}
+		}
 		if len(after) > 0 {
 			state := "opened"
 			for _, row := range after {

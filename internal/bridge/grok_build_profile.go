@@ -16,6 +16,49 @@ const (
 	grokBuildGatewayKeyEnv = "KOBASHI_GROK_API_KEY"
 )
 
+// A client updater can replace the installation at the same path while
+// signature checks or model discovery are in progress. Keep this snapshot
+// local to a single click. A retry must verify the new installation afresh.
+type grokBuildInstall struct {
+	executable string
+	files      map[string]os.FileInfo
+}
+
+func snapshotGrokBuild(executable string, metadata ...string) *grokBuildInstall {
+	app := &grokBuildInstall{executable: executable, files: make(map[string]os.FileInfo)}
+	for _, file := range append(metadata, executable) {
+		if checkGrokFile(file, false) != nil {
+			return nil
+		}
+		// File.Stat records the Windows file ID at snapshot time. A path
+		// Stat can defer the lookup until SameFile, after a replacement.
+		f, err := os.Open(file)
+		if err != nil {
+			return nil
+		}
+		info, err := f.Stat()
+		f.Close()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		app.files[file] = info
+	}
+	return app
+}
+
+func (app *grokBuildInstall) unchanged() bool {
+	if app == nil || len(app.files) == 0 {
+		return false
+	}
+	for file, before := range app.files {
+		after, err := os.Lstat(file)
+		if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+			return false
+		}
+	}
+	return true
+}
+
 // Build consumes the same typed catalog as Grok.app. The process receives
 // the loopback key via env_key. This renderer never accepts a literal key.
 func grokBuildPrivateConfig(providers []grokProvider, base string) (string, error) {

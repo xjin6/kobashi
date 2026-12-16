@@ -72,7 +72,7 @@ def main():
     if options.require_dashboard:
         views = ("connected", "idle", "token", "device", "no-usage", "hover", "workbuddy-hover",
                  "token-error", "connected-launch-error", "connected-toggle-error", "all-paused",
-                 "provider-phases", "restore")
+                 "provider-phases", "restore", "client-update")
         for theme in ("dark", "light"):
             for view in views:
                 for kind in ("reference", "native"):
@@ -84,7 +84,7 @@ def main():
                 if layout["phase"] != 1.25 or not layout["opaqueBackground"]:
                     raise SystemExit(f"Unexpected native rendering state {base.name}")
                 visible = {e["key"]: e for e in layout["elements"] if not e["hidden"]}
-                if view in ("connected", "provider-phases"):
+                if view in ("connected", "provider-phases", "client-update"):
                     # Cocoa owns one control per row. The 44x24 switch hit
                     # region inside it is checked by the native toggle harness.
                     for i, key in enumerate(("claude", "codex", "grok", "antigravity", "workbuddy")):

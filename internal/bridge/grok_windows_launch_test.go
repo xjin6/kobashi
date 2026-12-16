@@ -103,18 +103,25 @@ func TestPrepareGrokBuildProfilePersistsNoLiteralGatewayKey(t *testing.T) {
 	}
 }
 
+func windowsGrokBuildFixture(t *testing.T, home string) string {
+	t.Helper()
+	executable := filepath.Join(home, "AppData", "Local", "Programs", "cursor", "Cursor.exe")
+	if err := writeAtomic(executable, []byte("fixture")); err != nil {
+		t.Fatal(err)
+	}
+	product := object{"nameDisplay": "Grok Build", "displayBrand": "grok-build", "applicationName": "cursor", "win32ExeBasename": "Cursor", "version": "3.33.39"}
+	if err := writeJSON(filepath.Join(filepath.Dir(executable), "resources", "app", "product.json"), product); err != nil {
+		t.Fatal(err)
+	}
+	return executable
+}
+
 func TestWindowsGrokBuildLauncherUsesVerifiedIsolatedProfileBesidePersonalWindow(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("CURSOR_PRIVATE_INFERENCE_API_KEY", "ambient-secret")
 	t.Setenv("KOBASHI_GROK_API_KEY", "ambient-gateway-key")
-	executable := filepath.Join(home, "AppData", "Local", "Programs", "cursor", "Cursor.exe")
-	if err := os.MkdirAll(filepath.Dir(executable), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(executable, []byte("fixture"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	executable := windowsGrokBuildFixture(t, home)
 	root := filepath.Join(home, ".kobashi", "grok-desktop")
 	config := filepath.Join(root, "agent-home", "grok-build-private-inference.toml")
 	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
@@ -125,12 +132,19 @@ func TestWindowsGrokBuildLauncherUsesVerifiedIsolatedProfileBesidePersonalWindow
 	}
 	userData := filepath.Join(root, "windows-user-data")
 	started, starts, activations, prepares := false, 0, 0, 0
+	pending, waits, discoveries := false, 0, 0
 	l := &desktopLauncher{
 		Platform: "windows",
 		Home:     home,
 		Exists:   desktopExists,
 		Ready:    func() bool { return true },
-		Wait:     func(context.Context) error { return nil },
+		Wait: func(context.Context) error {
+			waits++
+			if waits > 1 {
+				t.Fatal("did not reuse the ready managed window")
+			}
+			return nil
+		},
 		PrepareGrokBuild: func(context.Context) (string, string, string, error) {
 			prepares++
 			return root, config, "managed-gateway-key", nil
@@ -175,6 +189,7 @@ func TestWindowsGrokBuildLauncherUsesVerifiedIsolatedProfileBesidePersonalWindow
 			}
 			return string(jsonBytes([]object{{"executable": executable}})), nil
 		case windowsGrokBuildProcesses:
+			discoveries++
 			rows := []object{{"pid": 11, "executable": executable, "commandLine": `"` + executable + `"`}}
 			if started {
 				rows = append(rows, object{"pid": 42, "executable": executable, "commandLine": `"` + executable + `" "--user-data-dir=` + userData + `"`})
@@ -184,6 +199,10 @@ func TestWindowsGrokBuildLauncherUsesVerifiedIsolatedProfileBesidePersonalWindow
 			activations++
 			for _, entry := range env {
 				if strings.HasPrefix(entry, "KOBASHI_GROK_BUILD_TARGET=") && strings.Contains(entry, `"pid":42`) {
+					if pending {
+						pending = false
+						return "launch_pending", nil
+					}
 					return "activated", nil
 				}
 			}
@@ -195,9 +214,26 @@ func TestWindowsGrokBuildLauncherUsesVerifiedIsolatedProfileBesidePersonalWindow
 	if err != nil || result["state"] != "opened" || result["profile"] != "kobashi" || starts != 1 || activations != 1 || prepares != 1 {
 		t.Fatal(result, err, starts, prepares)
 	}
+	// On an update an existing managed process can temporarily have no
+	// top-level window. Recheck process identity before trying to focus it.
+	pending, discoveries = true, 0
 	result, err = l.openWindowsGrokBuild(context.Background())
-	if err != nil || result["state"] != "already_running" || starts != 1 || activations != 2 || prepares != 2 {
-		t.Fatal(result, err, starts, activations, prepares)
+	if err != nil || result["state"] != "already_running" || starts != 1 || activations != 3 || prepares != 2 || waits != 1 || discoveries != 2 {
+		t.Fatal(result, err, starts, activations, prepares, waits, discoveries)
+	}
+	// Replacing product.json at the same path after verification must not
+	// send a launch environment to the new installation on this click.
+	started = false
+	prepare := l.PrepareGrokBuild
+	l.PrepareGrokBuild = func(ctx context.Context) (string, string, string, error) {
+		product := filepath.Join(filepath.Dir(executable), "resources", "app", "product.json")
+		if err := writeJSON(product, object{"nameDisplay": "Cursor"}); err != nil {
+			t.Fatal(err)
+		}
+		return prepare(ctx)
+	}
+	if _, err = l.openWindowsGrokBuild(t.Context()); err == nil || err.Error() != "launch_failed" || starts != 1 || activations != 3 {
+		t.Fatal("reused stale approval", err, starts, activations)
 	}
 }
 
@@ -247,13 +283,7 @@ func TestWindowsGrokBuildLauncherRejectsOrdinaryCursorAndProfileLookalikes(t *te
 func TestWindowsGrokBuildExistingManagedProcessActivationFailureDoesNotRelaunch(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
-	executable := filepath.Join(home, "AppData", "Local", "Programs", "cursor", "Cursor.exe")
-	if err := os.MkdirAll(filepath.Dir(executable), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(executable, []byte("fixture"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	executable := windowsGrokBuildFixture(t, home)
 	root := filepath.Join(home, ".kobashi", "grok-build-desktop")
 	config := filepath.Join(root, "private-inference.toml")
 	if err := os.MkdirAll(root, 0700); err != nil {

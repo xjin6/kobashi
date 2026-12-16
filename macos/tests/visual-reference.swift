@@ -18,7 +18,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         try! FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused","provider-phases","restore"] {fixtures.append((theme,view))}}
+        for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused","provider-phases","restore","client-update"] {fixtures.append((theme,view))}}
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addUserScript(WKUserScript(source: """
@@ -87,6 +87,8 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           };
           appendBridge('antigravity','Antigravity','\(antigravityImage)');
           appendBridge('workbuddy','WorkBuddy','\(workbuddyImage)',30,'\(view)'==='workbuddy-hover');
+          document.getElementById('grok-launch').classList.remove('launch-error');
+          for (const key of ['grok','antigravity','workbuddy']) document.getElementById(key+'-text').style.color='';
           for(const label of document.querySelectorAll('#view-connected>.panel:not(.acct) .panel-label')) label.textContent=label.textContent.replace(/ Bridge$/,'');
           const bridgeList=document.createElement('div');bridgeList.id='bridge-list';
           for(const panel of [...document.querySelectorAll('#view-connected>.panel:not(.acct)')]) bridgeList.appendChild(panel);
@@ -123,6 +125,16 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             document.getElementById('antigravity-toggle').classList.add('on');
           } else {
             document.getElementById('codex-text').style.color='';
+          }
+          if ('\(view)'==='client-update') {
+            setToggle('grok',true);
+            document.getElementById('grok-launch').classList.add('launch-error');
+            for (const key of ['grok','workbuddy']) {
+              const label=document.getElementById(key+'-text');
+              label.textContent='Unsupported version';
+              label.style.color='var(--disconnect-color)';
+              document.getElementById(key+'-dot').className='dot dot-error';
+            }
           }
           document.getElementById('visual-style')?.remove();
           let style=document.createElement('style');style.id='visual-style';

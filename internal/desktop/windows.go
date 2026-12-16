@@ -732,6 +732,9 @@ func (w *Window) accept(e event) {
 	if rows := object(e.value["providers"]); rows != nil {
 		w.status["providers"] = rows
 	}
+	if installations, ok := e.value["workbuddyCompatibility"]; ok {
+		w.status["workbuddyCompatibility"] = installations
+	}
 	for _, row := range dashboardBridges {
 		if enabled, ok := e.value[row.field].(bool); ok {
 			w.status[row.field] = enabled
@@ -744,7 +747,11 @@ func (w *Window) accept(e event) {
 	if e.err != nil {
 		w.notice = e.err.Error()
 		if launchID != 0 {
-			w.launches[launchID] = launchNotice{"Open failed", time.Now().Add(6 * time.Second)}
+			label := "Open failed"
+			if launchID == idOpenGrok && text(e.value["error"]) == "grok_build_unreviewed" || launchID == idOpenWorkBuddy && text(e.value["error"]) == "workbuddy_unsupported_version" {
+				label = launchMessages["provider_unsupported_version"]
+			}
+			w.launches[launchID] = launchNotice{label, time.Now().Add(6 * time.Second)}
 			w.scheduleLaunchNotices()
 			w.notice = ""
 		}

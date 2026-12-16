@@ -118,6 +118,59 @@ func TestClaudeNativeGatewayModelsProtocolsAndCredentials(t *testing.T) {
 		})
 	}
 }
+func TestClaudeGetModelMatchesPublishedCatalog(t *testing.T) {
+	visible := serviceTestModel("gpt-6-test", "OpenAI", "/responses")
+	obj(visible["capabilities"])["limits"] = object{"max_context_window_tokens": 1000000, "max_prompt_tokens": 900000}
+	hidden := serviceTestModel("claude-sonnet-99", "Anthropic", "/v1/messages")
+	hidden["model_picker_enabled"] = false
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("model lookup should not issue an inference request: %s", r.URL.Path)
+		return nil, nil
+	})
+	prepareServiceApp(a, []object{visible, hidden})
+	key, err := a.claudeGatewayKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, key string }{
+		{"/v1/models", ""},
+		{"/claude-desktop/v1/models", key},
+	} {
+		list := callClaude(a, tc.path, nil, tc.key)
+		rows := arr(decodedServiceResponse(t, list)["data"])
+		if list.Code != 200 || len(rows) != 1 {
+			t.Fatal("expected one visible model", list.Code, list.Body.String())
+		}
+		path := tc.path + "/" + str(obj(rows[0])["id"])
+		if tc.key != "" && callClaude(a, path, nil, "wrong-key").Code != 401 {
+			t.Fatal("Desktop model lookup accepted an invalid local key")
+		}
+		got := callClaude(a, path, nil, tc.key)
+		if got.Code != 200 || !reflect.DeepEqual(decodedServiceResponse(t, got), rows[0]) {
+			t.Fatal("single-model lookup disagrees with the published catalog", path, got.Code, got.Body.String())
+		}
+		for _, unavailable := range []string{"claude-sonnet-99", "default", "unknown", "unknown/subpath"} {
+			if lookup := callClaude(a, tc.path+"/"+unavailable, nil, tc.key); lookup.Code != 404 {
+				t.Fatalf("model lookup silently remapped %s: %d", unavailable, lookup.Code)
+			}
+		}
+	}
+}
+
+func TestClaudeGetModelPropagatesCatalogFailure(t *testing.T) {
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/models" {
+			return nil, errors.New("unexpected inference request")
+		}
+		return response(403, object{"error": "denied"}), nil
+	})
+	prepareServiceApp(a, nil)
+	got := callClaude(a, "/v1/models/claude-sonnet-5", nil, "")
+	if got.Code != 502 || !strings.Contains(got.Body.String(), "403") {
+		t.Fatal("catalog error hidden by model lookup", got.Code, got.Body.String())
+	}
+}
+
 func searchFixtureOutput() object {
 	return object{"id": "search", "status": "completed", "output": []any{object{"type": "web_search_call", "id": "search1", "status": "completed", "action": object{"type": "search", "query": "query", "sources": []any{object{"url": "https://example.com/verified", "title": "Verified"}}}}, object{"type": "message", "content": []any{object{"type": "output_text", "text": "Verified result.", "annotations": []any{object{"type": "url_citation", "url": "https://example.com/verified", "title": "Verified"}}}}}}, "usage": object{"input_tokens": 9, "output_tokens": 5}}
 }
@@ -182,6 +235,92 @@ func TestClaudeHostedSearchOnlyRetriesUnsupportedToolAndOncePerAuthentication(t 
 		})
 	}
 }
+
+func TestClaudeHostedSearchDirectToolRevisions(t *testing.T) {
+	model := serviceTestModel("gpt-6-test", "OpenAI", "/responses")
+	for _, tc := range []struct {
+		name, revision string
+		callers        any
+		inclusion      string
+		accepted       bool
+	}{
+		{"basic", "web_search_20250305", nil, "", true},
+		{"direct", "web_search_20260209", []string{"direct"}, "", true},
+		{"direct-full", "web_search_20260318", []string{"direct"}, "full", true},
+		{"direct-excluded", "web_search_20260318", []string{"direct"}, "excluded", true},
+		{"implicit-code", "web_search_20260209", nil, "", false},
+		{"explicit-code", "web_search_20260318", []string{"code_execution_20260120"}, "", false},
+		{"mixed", "web_search_20260318", []string{"direct", "code_execution_20260120"}, "", false},
+		{"malformed", "web_search_20260318", []any{"direct", false}, "", false},
+		{"unknown-inclusion", "web_search_20260318", []string{"direct"}, "unknown", false},
+		{"premature-inclusion", "web_search_20260209", []string{"direct"}, "full", false},
+		{"unknown-contract", "web_search_20991231", []string{"direct"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			a := testApp(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				sent, err := readObject(r.Body, 1<<20)
+				if err != nil || r.URL.Path != "/responses" || r.Header.Get("anthropic-beta") != "" {
+					t.Fatal("unexpected search route or beta flags", r.URL.Path, err)
+				}
+				if nested(arr(sent["input"])[0], "content") != "query" || strings.Contains(string(jsonBytes(sent)), "private context") {
+					t.Fatal("search input changed or included unrelated context", sent)
+				}
+				tool := obj(arr(sent["tools"])[0])
+				if tool["type"] != "web_search" || number(sent["max_tool_calls"]) != 1 || !reflect.DeepEqual(stringsOf(nested(tool, "filters", "allowed_domains")), []string{"example.com"}) {
+					t.Fatal("search restrictions not preserved", sent)
+				}
+				return response(200, searchFixtureOutput()), nil
+			})
+			prepareServiceApp(a, []object{model})
+			tool := object{"type": tc.revision, "name": "web_search", "max_uses": 1, "allowed_domains": []string{"example.com"}}
+			if tc.callers != nil {
+				tool["allowed_callers"] = tc.callers
+			}
+			if tc.inclusion != "" {
+				tool["response_inclusion"] = tc.inclusion
+			}
+			body := object{"model": claudePickerID(model), "system": "private context", "messages": []any{object{"role": "user", "content": "Perform a web search for the query: query"}}, "tools": []any{tool}}
+			r := httptest.NewRequest("POST", "/v1/messages", bytes.NewReader(jsonBytes(body)))
+			r.Header.Add("anthropic-beta", "feature-a")
+			r.Header.Add("anthropic-beta", "feature-b,web-search-results-only-2026-02-09")
+			w := httptest.NewRecorder()
+			a.claudeGateway(w, r)
+			if !tc.accepted {
+				if calls != 0 || w.Code != 400 {
+					t.Fatalf("unsupported revision or mode ran a direct search: status=%d calls=%d", w.Code, calls)
+				}
+				return
+			}
+			if calls != 1 || w.Code != 200 {
+				t.Fatal(w.Code, calls, w.Body.String())
+			}
+			blocks := arr(decodedServiceResponse(t, w)["content"])
+			if len(blocks) != 2 || obj(blocks[0])["type"] != "server_tool_use" || obj(blocks[1])["type"] != "web_search_tool_result" || !strings.Contains(w.Body.String(), "https://example.com/verified") {
+				t.Fatal("direct search lost results or ignored results-only beta", blocks)
+			}
+		})
+	}
+}
+
+func TestClaudeRepeatedBetaHeadersOnMessagesOnly(t *testing.T) {
+	client := http.Header{}
+	client.Set("anthropic-version", "client-protocol")
+	client.Add("anthropic-beta", "first,second")
+	client.Add("anthropic-beta", "third")
+	for _, format := range []string{"messages", "responses", "chat"} {
+		got := claudeRequestHeaders("test", claudeRoute{Format: format}, nil, nil, client)
+		if format == "messages" {
+			if got.Get("anthropic-version") != "client-protocol" || got.Get("anthropic-beta") != "first,second,third" {
+				t.Fatal("native Messages protocol or feature flags lost")
+			}
+		} else if got.Get("anthropic-version") != "" || got.Get("anthropic-beta") != "" {
+			t.Fatal("Messages-only headers leaked to", format)
+		}
+	}
+}
+
 func TestServiceGatewaysCancelQuietUpstreamAcrossRapidToggle(t *testing.T) {
 	for _, kind := range []string{"claude", "grok"} {
 		t.Run(kind, func(t *testing.T) {

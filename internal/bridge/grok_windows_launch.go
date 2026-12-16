@@ -128,30 +128,37 @@ func (l *desktopLauncher) windowsGrokBuildCandidatePaths() []string {
 	return paths
 }
 
-func (l *desktopLauncher) windowsGrokBuildExecutable(ctx context.Context) (string, error) {
+func (l *desktopLauncher) windowsGrokBuildExecutable(ctx context.Context) (*grokBuildInstall, error) {
 	candidates := l.windowsGrokBuildCandidatePaths()
 	if len(candidates) == 0 {
-		return "", errors.New("desktop_not_found")
+		return nil, errors.New("desktop_not_found")
+	}
+	installs := make(map[string]*grokBuildInstall, len(candidates))
+	for _, path := range candidates {
+		installs[path] = snapshotGrokBuild(path, filepath.Join(filepath.Dir(path), "resources", "app", "product.json"))
 	}
 	payload, _ := json.Marshal(candidates)
 	env := replaceLaunchEnv(os.Environ(), map[string]string{"KOBASHI_GROK_BUILD_CANDIDATES": string(payload)})
 	text, err := l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsGrokBuildIdentity}, env)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var rows []object
 	if json.Unmarshal([]byte(strings.TrimPrefix(text, "\ufeff")), &rows) != nil {
-		return "", errors.New("launch_failed")
+		return nil, errors.New("launch_failed")
 	}
 	for _, row := range rows {
 		path := str(row["executable"])
 		for _, candidate := range candidates {
-			if sameWindowsExecutable(path, candidate) && l.Exists(path) {
-				return path, nil
+			if sameWindowsExecutable(path, candidate) {
+				if !installs[candidate].unchanged() {
+					return nil, errors.New("launch_failed")
+				}
+				return installs[candidate], nil
 			}
 		}
 	}
-	return "", errors.New("desktop_not_found")
+	return nil, errors.New("desktop_not_found")
 }
 
 func windowsCommandLineHasGrokProfile(commandLine, userData string) bool {
@@ -233,10 +240,11 @@ func (l *desktopLauncher) openWindowsGrokBuild(ctx context.Context) (object, err
 	if !ready() {
 		return nil, errors.New("bridge_not_ready")
 	}
-	executable, err := l.windowsGrokBuildExecutable(ctx)
+	app, err := l.windowsGrokBuildExecutable(ctx)
 	if err != nil {
 		return nil, err
 	}
+	executable := app.executable
 	if l.PrepareGrokBuild == nil {
 		return nil, errors.New("profile_unavailable")
 	}
@@ -267,53 +275,53 @@ func (l *desktopLauncher) openWindowsGrokBuild(ctx context.Context) (object, err
 	if err != nil {
 		return nil, err
 	}
-	before := []object{}
+	state := "opened"
 	for _, row := range rows {
 		if managedGrokBuildRow(row, executable, userData) {
-			before = append(before, row)
+			state = "already_running"
+			break
 		}
 	}
-	if len(before) > 0 {
-		activated, activateErr := l.activateWindowsGrokBuild(ctx, before[0], executable, userData)
-		if activateErr != nil {
-			return nil, activateErr
+	if state == "opened" {
+		start := l.Start
+		if start == nil {
+			start = startDesktop
 		}
-		if activated {
-			return object{"state": "already_running", "profile": "kobashi"}, nil
+		if !ready() {
+			return nil, errors.New("bridge_not_ready")
 		}
-		return nil, errors.New("launch_failed")
+		if !app.unchanged() {
+			return nil, errors.New("launch_failed")
+		}
+		if err = start(ctx, executable, args, env); err != nil {
+			return nil, err
+		}
+		rows = nil
 	}
-	start := l.Start
-	if start == nil {
-		start = startDesktop
-	}
-	if !ready() {
-		return nil, errors.New("bridge_not_ready")
-	}
-	if err = start(ctx, executable, args, env); err != nil {
-		return nil, err
-	}
+	// A managed process can be between windows during an update. Wait for
+	// it as we do on first launch, without starting a second instance.
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		if !ready() {
 			return nil, errors.New("bridge_not_ready")
 		}
-		rows, err = l.windowsGrokBuildRows(ctx)
-		if err != nil {
-			return nil, err
+		if rows == nil {
+			rows, err = l.windowsGrokBuildRows(ctx)
+			if err != nil {
+				return nil, err
+			}
 		}
 		for _, row := range rows {
 			if managedGrokBuildRow(row, executable, userData) {
+				if !app.unchanged() {
+					return nil, errors.New("launch_failed")
+				}
 				activated, activateErr := l.activateWindowsGrokBuild(ctx, row, executable, userData)
 				if activateErr != nil {
 					return nil, activateErr
 				}
 				if !activated {
 					continue
-				}
-				state := "opened"
-				if len(before) > 0 {
-					state = "already_running"
 				}
 				return object{"state": state, "profile": "kobashi"}, nil
 			}
@@ -324,5 +332,6 @@ func (l *desktopLauncher) openWindowsGrokBuild(ctx context.Context) (object, err
 		if err = l.Wait(ctx); err != nil {
 			return nil, err
 		}
+		rows = nil
 	}
 }

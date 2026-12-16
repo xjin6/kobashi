@@ -135,16 +135,24 @@ func planClaudeSearch(body object, selected claudeRoute, catalog []claudeRoute, 
 	if query == "" {
 		return nil, errors.New("Expected a text query for the hosted WebSearch tool")
 	}
-	if typ != "web_search" && typ != "web_search_20250305" {
+	// The newer tools default to code execution for dynamic filtering. Only
+	// their explicit direct mode has the same contract as basic web search.
+	dynamicDefault := typ == "web_search_20260209" || typ == "web_search_20260318"
+	if typ != "web_search" && typ != "web_search_20250305" && !dynamicDefault {
 		return nil, fmt.Errorf("Unsupported hosted WebSearch tool version: %s", typ)
 	}
-	if (tool["search_profile"] != nil && tool["search_profile"] != "fast") || tool["response_inclusion"] != nil {
-		return nil, errors.New("Unsupported WebSearch search_profile or response_inclusion on this Copilot route")
-	}
-	if value := tool["allowed_callers"]; value != nil {
-		if v := stringsOf(value); len(v) != 1 || v[0] != "direct" {
-			return nil, errors.New("Only direct WebSearch calls are supported")
+	if value := tool["allowed_callers"]; dynamicDefault || value != nil {
+		if v := arr(value); len(v) != 1 || v[0] != "direct" {
+			return nil, errors.New("Direct WebSearch requires allowed_callers set to [\"direct\"]")
 		}
+	}
+	// response_inclusion affects results nested in code execution only.
+	// For direct calls both documented modes return the full result.
+	if v := tool["response_inclusion"]; v != nil && (typ != "web_search_20260318" || (v != "full" && v != "excluded")) {
+		return nil, errors.New("Unsupported WebSearch response_inclusion on this Copilot route")
+	}
+	if v := tool["search_profile"]; v != nil && v != "fast" {
+		return nil, errors.New("Unsupported WebSearch search_profile on this Copilot route")
 	}
 	if v := tool["max_uses"]; v != nil {
 		n := number(v)
@@ -181,7 +189,7 @@ func planClaudeSearch(body object, selected claudeRoute, catalog []claudeRoute, 
 		return nil, errors.New("This Copilot account has no eligible Responses model for hosted WebSearch")
 	}
 	resultsOnly := false
-	for _, v := range strings.Split(headers.Get("anthropic-beta"), ",") {
+	for _, v := range strings.Split(strings.Join(headers.Values("anthropic-beta"), ","), ",") {
 		resultsOnly = resultsOnly || strings.HasPrefix(strings.TrimSpace(v), "web-search-results-only-")
 	}
 	return &claudeSearchPlan{Tool: tool, SearchTool: search, Query: query, Routes: routes, ResultsOnly: resultsOnly}, nil

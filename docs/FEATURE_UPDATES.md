@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-16**。当前源码与最新公开正式版为 **3.2.3**。
+基线核对日期为 **2026-12-16**。当前源码为 **3.2.4**。正式发布状态见下方更新记录。
 原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -60,6 +60,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   loopback 例外；不要复制凭证、账户信息或过时的计费倍率假设。
 
 ### KB-002 · Codex 实时模型目录与能力验证
+
+- **3.2.4 客户端更新。** Windows 独立安装的 Programs CLI 优先于旧提取缓存。跳过不可执行或无法产生可用模板的候选。临时缺失单个进程的命令行不会使整个快照失效，带空格路径的后台目录查询不触发新的启动验证。Codex 配置沿用 3.2.3 的回滚路径。
 
 - **3.2.0 源码。** 精确匹配模型标识及原生元数据才能采用行为模板。其他型号使用中性默认指令，明确禁用的视觉与搜索能力优先。目录按账户代次合并刷新，各等待者可取消，失败轮次保留错误并支持恢复。受认证的本地 `/api/model-sources` 只给出来源摘要和 WorkBuddy 档位修复次数。
 
@@ -119,6 +121,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-005 · Claude Code / Claude Desktop 桥接与推理力度
 
+- **3.2.4。** 两个入口可以按各自菜单的精确 ID 查询模型详情，未知 ID 不做角色别名回退。原生 Messages 合并多行 `anthropic-beta`，托管 WebSearch 新增对 20260209、20260318 明确 direct 调用的转换，保留动态过滤边界。
+
 - **3.2.0 源码。** Claude CLI 仅记录所需的托管字段，旧备份只在确认历史注入时使用。Desktop 菜单随目录变更或启动准备更新，常规消息不再同步发布配置。推理须使用有效目录，旧快照仅作显示。Chat 转换按调用收集工具名和参数，合法终态停止读取。
 
 - **状态：源码已具备。** 提供 Anthropic 兼容网关，把 Claude Code 和 Claude Desktop
@@ -166,6 +170,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-007 · Grok Bridge 与独立桌面 profile
 
+- **3.2.4。** Grok Build 在启动和前置前复核已验证的应用文件是否被替换。Windows 等待已有受管进程创建窗口。Mac 已签名且品牌匹配但版本或 commit 尚未核验时提示版本不支持。Grok.app 优先级、个人资料隔离及 Mac 3.33.38 审查条件保持不变。
+
 - **3.2.0 源码。** Grok 与 Grok Build 共享类型明确的模型清单，分别生成所需格式，移除中间 TOML 解析。应用身份、版本与个人资料隔离要求保持不变。
 
 - **状态：源码已具备；v2.4.0 更新包含此能力。** 主面板新增 Grok Bridge 开关并保存
@@ -206,6 +212,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   网关鉴权、原生 composer 选项、profile 隔离及窗口复用。
 
 ### KB-008 · 五个桌面启动图标
+
+- **3.2.4。** Windows Store 启动 Codex 期间若包路径变化，按同一应用 ID 重新确认新路径。WorkBuddy 及 Grok Build 的未核验版本通过各自行提示及辅助功能说明。
 
 - **3.2.0 源码。** WorkBuddy 启动和配置共用已核验安装信息，只启动已配置且已验证的版本。Antigravity 在桥接开关或启动时改变受管配置后，打开旧窗口能提示手动重开。
 
@@ -449,6 +457,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-014 · Antigravity 原生登录保留与 Copilot Gemini 网关
 
+- **3.2.4。** GenAI 列表、详情、令牌估算、生成、流式生成兼容 `v1` 和 `v1beta`。共享的 `/v1/models` 在本地 Bearer 下保持 OpenAI 输出，仅提供本地 Google key 头时使用 GenAI。独立 Gemini CLI 特殊搜索继续要求已验证版本和原有请求形态。
+
 - **3.2.0 源码。** GenAI 转换识别错误事件和终止标记。Chat PDF 在同一请求内复用相同字节及渲染参数的页面，每次出现仍计入总预算。Gemini CLI 搜索形态继续仅接受核验过的 0.73.0。
 
 - **状态：已随 v3.1.0 正式发布。** 独立的 loopback
@@ -512,6 +522,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-015 · WorkBuddy 原生 Responses 网关与个人账号 / Remote 共存
 
+- **3.2.4。** 写入时重新核验安装状态，同一产品混装时旧副本不再为未经审核的升级提供自动授权。安装记录暂缺时保留旧条目与摘要，禁止用暂存条目决定启动。确认已升级至未验证版本后只撤回归属明确的托管条目，保留外部编辑冲突。两版独立评估，自动接入仍限 5.12.3。
+
 - **3.2.0 源码。** 双版本写入前增加仅含受管内容摘要的中断记录，支持再次启动时恢复。相同内容不再替换模型文件。流式工具保留调用身份，长推理文本改为增量缓冲。`none` 到最低支持档位的兼容作用于符合条件的请求，不依赖标题提示词。
 
 - **状态：已纳入 3.1.1；正式构建与发布证据见本日 3.1.1 更新记录。** 新增独立 loopback `18926`、
@@ -547,8 +559,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   最低档，其他未知或不受支持的 effort 仍返回 400。严格模型目录继续拒绝 stale 权限，
   仅对 408、5xx 与读取中断执行最多三次、总退避 600 毫秒的刷新，403 不重试，最终 503
   明确记录尝试次数。
-- **同 profile 共存：** 一个 WorkBuddy toggle 同时向精确识别为 5.12.3、显式 override
-  或已有 ownership journal 的国内 `~/.workbuddy/models.json` 与国际
+- **同 profile 共存。** 一个 WorkBuddy toggle 同时向精确识别为 5.12.3 或显式指定的国内 `~/.workbuddy/models.json` 与国际
   `~/.workbuddy-ai/models.json` 累加相同的
   `KOBASHI_WORKBUDDY_OWNER: "v1"` 原生 Responses 条目；显式
   `WORKBUDDY_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` 仍是单目标 override。不改
@@ -614,6 +625,15 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-16 · 3.2.4 客户端更新与协议兼容
+
+- **触发及范围。** 用户询问客户端更新后的接入稳定性。涉及 KB-002、004、005、006、007、008、009、010、014、015。核对范围见[兼容性记录](NON_CODEX_COMPATIBILITY.md)和 `internal/bridge/client_compatibility.go`。Codex、Claude Code、Claude Desktop、Antigravity、Mac 原生 Grok.app、Windows Grok Build 不按客户端版本数字拒绝接入。WorkBuddy 双版本和 Mac Grok Build 继续按上方核验范围识别，Gemini CLI 限制只适用于专用搜索。
+- **变更。** `models.go`、`lifecycle.go`、`platform_windows.go`、`desktop_launch.go` 修复 CLI 优先级、短命进程和 Store 激活时路径切换。保留 Codex 原生账号与 3.1.3 的 TOML 及备份逻辑。`claude_gateway.go`、`claude_search.go`、`antigravity_gateway.go` 增加前述接口形态。`grok_build_*.go`、`grok_windows_launch.go` 复核安装文件和受管窗口。`workbuddy_{config,discovery}.go`、`desktop_launch_workbuddy_scripts.go`、`providers.go` 区分更新中、已核验、未支持和未安装。`macos/main.swift`、`internal/desktop` 和 `assets/native-messages.json` 统一行内提示及辅助说明。
+- **生效及限制。** 用户手动换用新版本后，在启动恢复、开关操作或打开受管客户端时重新核对。更新进行中等安装完成后重试。不会自动重启用户程序或扫描个人会话，未验证的新版本不自动扩展授权。没有验证用户实际 Windows 安装、真实 Remote、商业上游或所有未来发行版。
+- **本地验证。** Apple Silicon 完成全仓 Go 竞态测试、静态检查、88 项服务对照、275 条 Cocoa 检查和 28 组 WebKit 对照。隔离使用本机 Codex 副本验证内置模型目录、模拟登录和推理，使用已签名 Grok Build 3.33.38 离线验证配置解析。Windows x64 完成交叉编译及静态检查。双目标通过 `-target all` 暂存打包与配对校验，本地来源摘要为 `2f7fe62be0f1c05157b018211b6122982d04226d1879c68b5cde4f3f9661f1ce`。Mac 包通过解压、签名、架构、PDF 和运行自检。Windows 包通过 PE、资源和解压后 EXE 一致性验证，本地未执行 Windows 程序。
+- **发布状态。** 新增两端客户端更新回归任务。正式构建与发布结果另记。
+- **TokenX 对照。** 核对发现、配置和启动对同一版本的判定是否一致，覆盖升级中断、同产品混装、旧版残留、降级重试、工具版本与协议分流。未检查 TokenX 当前源码。
 
 ### 2026-12-16 · 3.2.3 Codex 配置路径回滚到 3.1.3
 

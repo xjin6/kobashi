@@ -62,6 +62,30 @@ func (a *App) markLocked(name string, requested bool, phase, reason string, deta
 	a.providers[name] = providerState{Requested: requested, Phase: phase, Reason: reason, Detail: safeDetail, Revision: a.revision}
 }
 
+// The installation can change between enabling a bridge and opening its
+// client. Incomplete discovery leaves recovery evidence with the file owner.
+func (a *App) workBuddyIssue(err error) string {
+	if errors.Is(err, errWorkBuddyUpdating) {
+		return "install_pending"
+	}
+	if errors.Is(err, errWorkBuddyUnsupported) {
+		for _, installation := range a.workbuddyCompatibilitySnapshot() {
+			if installation.Reason == "unsupported_version" {
+				return "unsupported_version"
+			}
+		}
+		return "not_installed"
+	}
+	return ""
+}
+
+func (a *App) markWorkBuddyUnavailable(issue string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.resetProviderLocked("workbuddy")
+	a.markLocked("workbuddy", true, "failed", issue, "workbuddy_"+issue)
+}
+
 // The control API exposes only fixed diagnostic codes. Raw filesystem errors
 // can contain user names, private paths or client data and stay in local logs.
 func safeProviderDetail(err error) string {
@@ -100,6 +124,7 @@ func (a *App) active(name string) bool {
 }
 
 func (a *App) providerSummaryLocked(out object) {
+	out["workbuddyCompatibility"] = a.workbuddyCompatibility
 	rows := map[string]providerState{}
 	for _, name := range providers {
 		rows[name] = a.providerLocked(name)
@@ -298,6 +323,17 @@ func (a *App) enableProvider(name string, persist bool) error {
 		reason = "storage_failed"
 	}
 	if err != nil {
+		if name == "workbuddy" {
+			if issue := a.workBuddyIssue(err); issue != "" {
+				// No partial writes to compensate: the transaction either
+				// deferred all changes or only retired the incompatible overlay.
+				a.mu.Lock()
+				a.state.WorkBuddy = before
+				a.mu.Unlock()
+				a.markWorkBuddyUnavailable(issue)
+				return err
+			}
+		}
 		a.mu.Lock()
 		*a.state.flag(name) = before
 		if name == "grok" {

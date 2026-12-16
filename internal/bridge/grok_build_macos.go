@@ -17,13 +17,20 @@ const macGrokBuildCommit = "a8bfc87b85413db79ee7568771c0de26b85f5150"
 const macGrokBuildSignature = `anchor apple generic and identifier "com.todesktop.230313mzl4w4u92" and certificate leaf[subject.OU] = "VDXQ22DGB9" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate 1[field.1.2.840.113635.100.6.2.6] exists`
 const macGrokBuildEnterpriseConfig = "/Library/Application Support/Cursor/private-inference.toml"
 
-func (l *desktopLauncher) macGrokBuildApp(ctx context.Context) (string, error) {
+func (l *desktopLauncher) macGrokBuildApp(ctx context.Context) (*grokBuildInstall, error) {
+	unreviewed := false
 	for _, app := range []string{"/Applications/Grok Build.app", filepath.Join(l.Home, "Applications", "Grok Build.app")} {
-		if !l.Exists(filepath.Join(app, "Contents", "MacOS", "Cursor")) {
+		executable := filepath.Join(app, "Contents", "MacOS", "Cursor")
+		if !l.Exists(executable) {
+			continue
+		}
+		productPath := filepath.Join(app, "Contents", "Resources", "app", "product.json")
+		install := snapshotGrokBuild(executable, productPath, filepath.Join(app, "Contents", "Info.plist"))
+		if install == nil {
 			continue
 		}
 		info, err := l.readPlist(ctx, app)
-		if err != nil || info["CFBundleIdentifier"] != macGrokBuildBundle || info["CFBundleExecutable"] != "Cursor" || info["CFBundleShortVersionString"] != macGrokBuildVersion {
+		if err != nil || info["CFBundleIdentifier"] != macGrokBuildBundle || info["CFBundleExecutable"] != "Cursor" {
 			continue
 		}
 		if _, err := l.run(ctx, "/usr/bin/codesign", "--verify", "--strict", "-R="+macGrokBuildSignature, app); err != nil {
@@ -31,19 +38,31 @@ func (l *desktopLauncher) macGrokBuildApp(ctx context.Context) (string, error) {
 		}
 		// The outer signature seals product.json and the private-inference
 		// parser. The ordinary Cursor app shares both the publisher and ID.
-		f, err := os.Open(filepath.Join(app, "Contents", "Resources", "app", "product.json"))
+		f, err := os.Open(productPath)
 		if err != nil {
 			continue
 		}
 		product, err := readObject(f, 1<<20)
 		f.Close()
-		if err == nil && product["nameDisplay"] == "Grok Build" && product["displayBrand"] == "grok-build" &&
-			product["applicationName"] == "cursor" && product["darwinBundleIdentifier"] == macGrokBuildBundle &&
-			product["version"] == macGrokBuildVersion && product["commit"] == macGrokBuildCommit {
-			return app, nil
+		if !install.unchanged() {
+			return nil, errors.New("launch_failed")
 		}
+		if err != nil || product["nameDisplay"] != "Grok Build" || product["displayBrand"] != "grok-build" ||
+			product["applicationName"] != "cursor" || product["darwinBundleIdentifier"] != macGrokBuildBundle {
+			continue
+		}
+		// Only a signed, branded app can be identified as an unreviewed
+		// update. Keep looking in case a second installation is compatible.
+		if info["CFBundleShortVersionString"] != macGrokBuildVersion || product["version"] != macGrokBuildVersion || product["commit"] != macGrokBuildCommit {
+			unreviewed = true
+			continue
+		}
+		return install, nil
 	}
-	return "", errors.New("desktop_not_found")
+	if unreviewed {
+		return nil, errors.New("grok_build_unreviewed")
+	}
+	return nil, errors.New("desktop_not_found")
 }
 
 // The primary process of this signed version writes code.lock and listens on
@@ -59,7 +78,7 @@ function run(args) {
   return app.activateWithOptions(3) ? "activated" : "pending";
 }`
 
-func (l *desktopLauncher) activateMacGrokBuild(ctx context.Context, data, executable string) (bool, error) {
+func (l *desktopLauncher) activateMacGrokBuild(ctx context.Context, data string, app *grokBuildInstall) (bool, error) {
 	lock := filepath.Join(data, "code.lock")
 	if err := checkGrokFile(lock, false); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -100,9 +119,12 @@ func (l *desktopLauncher) activateMacGrokBuild(ctx context.Context, data, execut
 	}
 	for _, line := range strings.Split(names, "\n") {
 		if name, ok := strings.CutPrefix(line, "n"); ok && (name == socket || name == canonicalSocket) {
-			resolved, e := filepath.EvalSymlinks(executable)
+			resolved, e := filepath.EvalSymlinks(app.executable)
 			if e != nil {
 				return false, e
+			}
+			if !app.unchanged() {
+				return false, errors.New("launch_failed")
 			}
 			result, e := l.run(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", macGrokBuildActivate, pid, macGrokBuildBundle, resolved)
 			if e != nil {
@@ -161,8 +183,7 @@ func (l *desktopLauncher) openMacGrokBuild(ctx context.Context) (object, error) 
 			return nil, errors.New("profile_conflict")
 		}
 	}
-	executable := filepath.Join(app, "Contents", "MacOS", "Cursor")
-	if activated, e := l.activateMacGrokBuild(ctx, data, executable); e != nil {
+	if activated, e := l.activateMacGrokBuild(ctx, data, app); e != nil {
 		return nil, e
 	} else if activated {
 		return object{"state": "already_running", "profile": "kobashi"}, nil
@@ -201,13 +222,16 @@ func (l *desktopLauncher) openMacGrokBuild(ctx context.Context) (object, error) 
 		if !ready() {
 			return nil, errors.New("bridge_not_ready")
 		}
-		if err = launch(ctx, executable, args, env); err != nil {
+		if !app.unchanged() {
+			return nil, errors.New("launch_failed")
+		}
+		if err = launch(ctx, app.executable, args, env); err != nil {
 			return nil, err
 		}
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for ready() {
-		if ok, e := l.activateMacGrokBuild(ctx, data, executable); e != nil {
+		if ok, e := l.activateMacGrokBuild(ctx, data, app); e != nil {
 			return nil, e
 		} else if ok {
 			state := "already_running"

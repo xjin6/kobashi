@@ -38,7 +38,7 @@ function ReviewedWorkBuddyApp($spec, [string]$root) {
   $record = Join-Path $root 'activation.record'
   if (!(PlainInstallItem $root $true) -or !(PlainInstallItem $record $false)) { return $null }
   $fields = @((Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -split '\s+' | Where-Object { $_ })
-  if ($fields.Count -lt 4 -or $fields[0] -ne 'WB-ACTIVATION-1' -or $fields[2] -ne 'healthy' -or $fields[3] -ne '` + workbuddyReviewedVersion + `') { return $null }
+  if ($fields.Count -lt 4 -or $fields[0] -cne 'WB-ACTIVATION-1' -or $fields[2] -cne 'healthy' -or $fields[3] -ne '` + workbuddyReviewedVersion + `') { return $null }
   $versions = Join-Path $root 'versions'
   $versionRoot = Join-Path $versions $fields[3]
   $launcher = Join-Path $root $spec.Launcher
@@ -46,7 +46,8 @@ function ReviewedWorkBuddyApp($spec, [string]$root) {
   if (!(PlainInstallItem $versions $true) -or !(PlainInstallItem $versionRoot $true) -or
       !(PlainInstallItem $launcher $false) -or !(PlainInstallItem $runtime $false)) { return $null }
   return [pscustomobject]@{
-    Variant = $spec.Variant
+    Spec = $spec
+    Root = $root
     LauncherPath = $launcher
     RuntimePaths = @($launcher, $runtime)
     ProcessNames = $spec.ProcessNames
@@ -95,6 +96,7 @@ foreach ($app in $apps) {
 }
 if ($running.Count) {
   $selected = @($running | Sort-Object Rank)[0]
+  if ($null -eq (ReviewedWorkBuddyApp $selected.App.Spec $selected.App.Root)) { 'desktop_not_found'; return }
   $window = $selected.Process.MainWindowHandle
   if ([KobashiWorkBuddyActivation]::IsIconic($window)) {
     [void][KobashiWorkBuddyActivation]::ShowWindowAsync($window, 9)
@@ -108,7 +110,11 @@ if ($running.Count) {
   'launch_failed'
   return
 } else {
-  $selected = $apps[0]
+  # Compiling the native activation helper can give the updater time to
+  # switch the active version. Check the record again before starting it.
+  $candidate = $apps[0]
+  $selected = ReviewedWorkBuddyApp $candidate.Spec $candidate.Root
+  if ($null -eq $selected) { 'desktop_not_found'; return }
   Start-Process -FilePath $selected.LauncherPath -WorkingDirectory (Split-Path -Parent $selected.LauncherPath)
 }
 $deadline = [DateTime]::UtcNow.AddSeconds(8)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,6 +45,100 @@ func antigravityCall(t *testing.T, a *App, method, path string, body object) *ht
 	w := httptest.NewRecorder()
 	a.antigravityGateway(w, r)
 	return w
+}
+
+func TestAntigravityGenAIEndpointVersions(t *testing.T) {
+	for _, version := range []string{"v1beta", "v1"} {
+		t.Run(version, func(t *testing.T) {
+			calls := 0
+			a := antigravityTestApp(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				payload, err := readObject(r.Body, 1<<20)
+				if err != nil || r.URL.Path != "/chat/completions" || r.Header.Get("X-Goog-Api-Key") != "" || r.Header.Get("Authorization") != "Bearer synthetic-copilot" {
+					t.Fatal("unexpected route or credentials", r.URL.Path, err)
+				}
+				if payload["model"] != "gemini-4-neon" || payload["reasoning_effort"] != "high" || nested(arr(payload["tools"])[0], "function", "name") != "read_file" {
+					t.Fatal("lost model, effort or tool declaration", payload)
+				}
+				if payload["stream"] == true {
+					stream := "data: " + string(jsonBytes(object{"choices": []any{object{"index": 0, "delta": object{"content": "answer"}, "finish_reason": "stop"}}})) + "\n\ndata: [DONE]\n\n"
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(stream))}, nil
+				}
+				return response(200, object{"choices": []any{object{"message": object{"content": "answer"}, "finish_reason": "stop"}}}), nil
+			})
+			key, err := a.localGatewayKey("antigravity-gateway.key", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := "/" + version + "/models"
+			model := "/gemini-4-neon@high"
+			body := object{
+				"contents": []any{object{"role": "user", "parts": []any{object{"text": "question"}}}},
+				"tools":    []any{object{"functionDeclarations": []any{object{"name": "read_file"}}}},
+			}
+			for _, tc := range []struct {
+				method, suffix string
+				code           int
+				want           string
+			}{
+				{"GET", "", 200, `"models":[`},
+				{"GET", model, 200, `"name":"models/` + strings.TrimPrefix(model, "/") + `"`},
+				{"POST", model + ":countTokens", 200, `"totalTokens":`},
+				{"POST", model + ":generateContent", 200, `"text":"answer"`},
+				{"POST", model + ":streamGenerateContent?alt=sse", 200, `"finishReason":"STOP"`},
+				{"POST", model + ":embedContent", 404, ""},
+				{"POST", "/gemini-4-neon@max:generateContent", 404, ""},
+			} {
+				r := httptest.NewRequest(tc.method, base+tc.suffix, bytes.NewReader(jsonBytes(body)))
+				r.Header.Set("X-Goog-Api-Key", key)
+				r.Header.Set("User-Agent", "Antigravity/99.0.0")
+				w := httptest.NewRecorder()
+				a.antigravityGateway(w, r)
+				if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.want) {
+					t.Errorf("%s: HTTP %d %s", r.URL, w.Code, w.Body.String())
+				}
+			}
+			if calls != 2 {
+				t.Fatalf("expected exactly two inference calls, got %d", calls)
+			}
+		})
+	}
+}
+
+func TestAntigravityStableGenAIBoundaries(t *testing.T) {
+	a, calls := antigravitySearchApp(t)
+	key, err := a.localGatewayKey("antigravity-gateway.key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := antigravityCall(t, a, "GET", "/v1/models", nil)
+	if list.Code != 200 || !strings.Contains(list.Body.String(), `"object":"list"`) || strings.Contains(list.Body.String(), `"models":`) {
+		t.Fatal("Bearer OpenAI model list changed", list.Body.String())
+	}
+	body := object{
+		"systemInstruction": object{"parts": []any{object{"text": "private workspace"}}},
+		"contents":          []any{object{"role": "user", "parts": []any{object{"text": "Go stable"}}}},
+		"tools":             []any{object{"googleSearch": object{}}},
+		"generationConfig":  object{"temperature": 0, "topP": 1},
+	}
+	for _, tc := range []struct {
+		path, localKey string
+		code           int
+	}{
+		{"/v1/models/gemini-3-flash-preview:generateContent", key, 404},
+		{"/v1/models/gemini-4-neon:generateContent", "wrong-key", 401},
+		{"/v1/chat/completions", key, 401},
+		{"/v2/models/gemini-4-neon:generateContent", key, 404},
+	} {
+		r := httptest.NewRequest("POST", tc.path, bytes.NewReader(jsonBytes(body)))
+		r.Header.Set("X-Goog-Api-Key", tc.localKey)
+		r.Header.Set("User-Agent", "GeminiCLI-tui/"+geminiCLIReviewedVersion+"/gemini-4-neon (darwin; arm64; terminal)")
+		w := httptest.NewRecorder()
+		a.antigravityGateway(w, r)
+		if w.Code != tc.code || *calls != 0 {
+			t.Fatal("unexpected protocol, authentication or CLI utility scope", tc.path, w.Code, *calls)
+		}
+	}
 }
 
 func TestAntigravityCatalogUsesRealLimitsAndEfforts(t *testing.T) {

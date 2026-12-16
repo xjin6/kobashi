@@ -1,6 +1,24 @@
 # 非 Codex 客户端适配报告
 
-2026-12-13，Kobashi 正式版 `3.1.3`。覆盖 Apple Silicon macOS 和 Windows x64，基线为公开版 `3.1.3`。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
+覆盖 Apple Silicon macOS 和 Windows x64。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
+
+## 2026-12-16 · 3.2.4 客户端升级核对
+
+版本号变化和接口变化是两种不同的风险。下表中的“无固定版本”只说明 Kobashi 不按客户端的版本数字拒绝接入。安装身份、配置结构、网关协议、工具定义和账号权限仍须匹配。
+
+| 客户端 | 是否要求精确版本 | 更新后的处理 |
+| --- | --- | --- |
+| Codex | 否 | 维持 3.1.3 配置注入和恢复。Windows 优先读 Programs 安装的 CLI，缺失或目录不可用时按顺序尝试其他候选。Store 在启动中换路径时复核相同应用 ID。目录更新后须完整重开客户端才能刷新 picker |
+| Claude Code、Claude Desktop | 否 | 继续使用 Messages 接口，模型详情只匹配各自可见的模型 ID。合并重复的 `anthropic-beta` 头。托管搜索额外兼容明确使用 `allowed_callers: ["direct"]` 的 `web_search_20260209` 和 `web_search_20260318`。动态过滤、代码执行和未知搜索格式不会强制转换 |
+| WorkBuddy、WorkBuddy AI | 两端自动接入限定 5.12.3 | 启用、启动恢复和从 Kobashi 打开时重新识别。安装切换中保留旧内容，完成后点重试。确认升级到未核验版本时只撤回该产品可证明归属的条目。另一产品可独立使用。外部编辑冲突时保留现场。显式目录仍是单目标配置，不授予自动启动资格 |
+| Antigravity | 否 | 支持 GenAI `v1beta` 与 `v1` 的列表、详情、令牌估算、生成和流式生成。`/v1/models` 使用本地 Bearer 时返回 OpenAI 列表，仅传本地 Google API key 头时返回 GenAI 列表。受管配置变更后按提示手动重开受管窗口 |
+| Grok | macOS 原生 Grok.app 和 Windows Grok Build 无固定版本 | 保留应用身份及受管目录核验。Windows 已有受管进程暂时没有窗口时有界等待，不重复打开 |
+| macOS Grok Build | 3.33.38 和已审查的 commit | 仍优先使用原生 Grok.app。签名、品牌通过但版本或 commit 未经核验时，启动图标提示版本不支持，网关仍可用。更新中程序文件被替换时本次启动停止，需重新点击核验 |
+| 独立 Gemini CLI | 专用搜索限 0.73.0 | 此限制仅用于识别特定的 `google_web_search` 辅助请求，普通 GenAI 对话与读文件不按该版本号拦截 |
+
+**验证范围。** 新旧版本切换、混装、工具请求和模型路由使用临时目录及模拟上游。另在本机用官方 Codex 程序副本检查内置目录、原生登录和模拟推理，用已签名 Grok Build 3.33.38 的解析器离线读取测试配置。没有用个人配置、真实账号或未来客户端实测。下文 2026-12-13 的真实客户端记录保留原有验证范围。
+
+协议参考包括 [Anthropic Models](https://platform.claude.com/docs/en/api/models/retrieve)、[Web search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)、Google GenAI [v1](https://generativelanguage.googleapis.com/$discovery/rest?version=v1) 和 [v1beta](https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta)。版本和能力对照见[客户端清单](../internal/bridge/client_compatibility.go)。
 
 ## 2026-12-15 源码核对
 

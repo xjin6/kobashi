@@ -9,11 +9,17 @@ import (
 )
 
 func TestReviewedClientContracts(t *testing.T) {
+	seen := map[string]bool{}
 	for _, row := range reviewedClients {
+		seen[row.Product] = true
 		if row.Detection == "" || row.Tools == "" || row.Search == "" || row.LastVerified == "" {
 			t.Fatalf("missing compatibility scope for %s", row.Product)
 		}
 		switch row.Product {
+		case "Codex", "Claude Code", "Claude Desktop", "Antigravity", "Grok.app":
+			if row.Version != "" || !row.Configure || row.Launch != (row.Product != "Claude Code") {
+				t.Fatal("unexpected client restriction", row.Product)
+			}
 		case "WorkBuddy", "WorkBuddy AI":
 			if !row.Configure || !row.Launch || row.Version != "5.12.3" || !strings.Contains(windowsWorkBuddyOpen, "-ne '"+row.Version+"'") || !workbuddyIdentity("", "", row.Version, true).CanConfigure {
 				t.Fatalf("mismatched configuration and launcher contracts for %s", row.Product)
@@ -29,6 +35,11 @@ func TestReviewedClientContracts(t *testing.T) {
 			if row.Platform == "windows" && (row.Version != "" || !strings.Contains(windowsGrokBuildIdentity, "Get-AuthenticodeSignature")) {
 				t.Fatal("incorrect Windows verification scope")
 			}
+		}
+	}
+	for _, product := range []string{"Codex", "Claude Code", "Claude Desktop", "WorkBuddy", "WorkBuddy AI", "Antigravity", "Grok.app", "Grok Build", "Gemini CLI"} {
+		if !seen[product] {
+			t.Fatal("missing client contract", product)
 		}
 	}
 }

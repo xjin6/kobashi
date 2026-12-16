@@ -92,7 +92,7 @@ func (p providerState) label() (string, string) {
 		return launchMessages["provider_"+p.phase], "error"
 	case "failed":
 		switch p.reason {
-		case "catalog_unavailable", "configuration_failed", "storage_failed":
+		case "catalog_unavailable", "configuration_failed", "storage_failed", "unsupported_version", "install_pending", "not_installed":
 			return launchMessages["provider_"+p.reason], "error"
 		}
 	}

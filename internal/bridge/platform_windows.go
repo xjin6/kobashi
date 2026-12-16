@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -308,28 +307,11 @@ func writeUserEnvironment(key string, value *string) error {
 	return nil
 }
 func codexCommands(home string) []string {
-	root := filepath.Join(os.Getenv("LOCALAPPDATA"), "OpenAI", "Codex", "bin")
-	if os.Getenv("LOCALAPPDATA") == "" {
-		root = filepath.Join(home, "AppData", "Local", "OpenAI", "Codex", "bin")
+	local := os.Getenv("LOCALAPPDATA")
+	if local == "" {
+		local = filepath.Join(home, "AppData", "Local")
 	}
-	commands := []string{filepath.Join(root, "codex.exe")}
-	dirs, err := os.ReadDir(root)
-	if err == nil {
-		for _, d := range dirs {
-			if d.IsDir() {
-				commands = append(commands, filepath.Join(root, d.Name(), "codex.exe"))
-			}
-		}
-	}
-	sort.SliceStable(commands, func(i, j int) bool {
-		a, e := os.Stat(commands[i])
-		if e != nil {
-			return false
-		}
-		b, e := os.Stat(commands[j])
-		return e != nil || a.ModTime().After(b.ModTime())
-	})
-	return commands
+	return windowsCatalogCommands(local)
 }
 
 type processEntry struct {
@@ -362,18 +344,14 @@ func readProcesses(ctx context.Context) ([]processInfo, error) {
 		}
 		p := processInfo{PID: int(entry.PID), Parent: int(entry.Parent), Name: syscall.UTF16ToString(entry.Name[:])}
 		if contains([]string{"codex.exe", "chatgpt.exe"}, strings.ToLower(p.Name)) {
-			handle, _, openErr := kernel.NewProc("OpenProcess").Call(0x1000, 0, uintptr(entry.PID))
-			if handle == 0 && !errors.Is(openErr, syscall.Errno(87)) {
-				return nil, openErr
-			}
+			// Updaters can retire one process between the snapshot and the
+			// individual query. Keep its ancestry without losing every other row.
+			handle, _, _ := kernel.NewProc("OpenProcess").Call(0x1000, 0, uintptr(entry.PID))
 			if handle != 0 {
 				var created, exited, kern, user syscall.Filetime
-				ok, _, e := kernel.NewProc("GetProcessTimes").Call(handle, uintptr(unsafe.Pointer(&created)), uintptr(unsafe.Pointer(&exited)), uintptr(unsafe.Pointer(&kern)), uintptr(unsafe.Pointer(&user)))
+				ok, _, _ := kernel.NewProc("GetProcessTimes").Call(handle, uintptr(unsafe.Pointer(&created)), uintptr(unsafe.Pointer(&exited)), uintptr(unsafe.Pointer(&kern)), uintptr(unsafe.Pointer(&user)))
 				if ok != 0 {
 					p.Started = strconv.FormatUint(uint64(created.HighDateTime)<<32|uint64(created.LowDateTime), 10)
-				} else {
-					kernel.NewProc("CloseHandle").Call(handle)
-					return nil, e
 				}
 				buffer := make([]uint16, 32768)
 				size := uint32(len(buffer))
@@ -400,9 +378,6 @@ func readProcesses(ctx context.Context) ([]processInfo, error) {
 					}
 				}
 				kernel.NewProc("CloseHandle").Call(handle)
-				if p.Command == "" {
-					return nil, errors.New("cannot inspect Codex command line")
-				}
 			}
 		}
 		out = append(out, p)

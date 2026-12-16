@@ -43,6 +43,9 @@ type workbuddyTargetJournal struct {
 	Path    string            `json:"path"`
 	KeyHash string            `json:"keyHash,omitempty"`
 	Entries map[string]string `json:"entries"`
+	// An updater can temporarily remove an edition's activation record.
+	// Keep its previous ownership proof, never its launch authorization.
+	Deferred bool `json:"deferred,omitempty"`
 }
 
 type workbuddyConfigJournal struct {
@@ -160,19 +163,18 @@ func workbuddyRegistryRoots(installs []workbuddyRegistryInstall) map[string][]st
 	return roots
 }
 
-func (a *App) discoveredWorkBuddyTargets() []workbuddyConfigTarget {
+func (a *App) discoveredWorkBuddyTargets(installs []workbuddyInstall) []workbuddyConfigTarget {
 	if configured := a.explicitWorkBuddyDataDir(); configured != "" {
-		a.setWorkBuddyCompatibility(a.discoverWorkBuddyInstalls(a.ctx), nil)
 		return []workbuddyConfigTarget{{Name: workbuddyTargetName(filepath.Join(configured, "models.json")), Path: filepath.Join(configured, "models.json")}}
 	}
 	installed := map[string]bool{}
-	for _, item := range a.setWorkBuddyCompatibility(a.discoverWorkBuddyInstalls(a.ctx), nil) {
+	for _, item := range installs {
 		if item.CanConfigure {
 			installed[item.Edition] = true
 		}
 	}
 	realHome, homeErr := os.UserHomeDir()
-	isolated := homeErr != nil || !workbuddySamePath(realHome, a.options.Home)
+	isolated := a.workbuddyDiscovery == nil && homeErr == nil && !workbuddySamePath(realHome, a.options.Home)
 	candidates := []workbuddyConfigTarget{
 		{Name: workbuddyInternational, Path: filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")},
 		{Name: workbuddyDomestic, Path: filepath.Join(a.options.Home, ".workbuddy", "models.json")},
@@ -191,8 +193,7 @@ func (a *App) discoveredWorkBuddyTargets() []workbuddyConfigTarget {
 	return targets
 }
 
-func (a *App) workbuddyConfigTargets(journal *workbuddyConfigJournal) []workbuddyConfigTarget {
-	targets := a.discoveredWorkBuddyTargets()
+func appendWorkBuddyJournalTargets(targets []workbuddyConfigTarget, journal *workbuddyConfigJournal) []workbuddyConfigTarget {
 	seen := map[string]bool{}
 	for _, target := range targets {
 		seen[workbuddyPathKey(target.Path)] = true
@@ -246,7 +247,8 @@ func (a *App) validateWorkBuddyJournalTargets(journal *workbuddyConfigJournal) e
 }
 
 func (a *App) workbuddyDataDir() string {
-	if targets := a.discoveredWorkBuddyTargets(); len(targets) > 0 {
+	installs := workbuddyProfileCapabilities(a.discoverWorkBuddyInstalls(a.ctx), nil, a.options.Home, a.explicitWorkBuddyDataDir())
+	if targets := a.discoveredWorkBuddyTargets(installs); len(targets) > 0 {
 		return filepath.Dir(targets[0].Path)
 	}
 	return filepath.Join(a.options.Home, ".workbuddy-ai")
@@ -377,6 +379,16 @@ func readWorkBuddyJournal(path string) (*workbuddyConfigJournal, error) {
 				return nil, errors.New("invalid WorkBuddy multi-profile target journal")
 			}
 			paths[key] = true
+			if target.Deferred {
+				// Deferred fingerprints can predate the current active catalog.
+				// They authorize only validation and surgical restoration.
+				for client, hash := range target.Entries {
+					if strings.TrimSpace(client) == "" || hash == "" {
+						return nil, errors.New("invalid deferred WorkBuddy target journal")
+					}
+				}
+				continue
+			}
 			if len(target.Entries) != len(journal.Routes) {
 				return nil, errors.New("incomplete WorkBuddy multi-profile route journal")
 			}
@@ -761,12 +773,36 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 	if journal != nil && journal.Gateway != a.workbuddyGatewayURL() {
 		return errors.New("WorkBuddy ownership journal does not match the active configuration")
 	}
-	targets := a.workbuddyConfigTargets(journal)
+	installs := a.discoverWorkBuddyInstalls(ctx)
+	status := a.setWorkBuddyCompatibility(installs, journal)
+	eligible := a.discoveredWorkBuddyTargets(status)
+	targets := appendWorkBuddyJournalTargets(eligible, journal)
+	// Ownership survives updates and uninstalls. It permits restoration, not
+	// publishing another catalog into an unreviewed version. A transient gap
+	// in discovery is weaker evidence: leave existing rows untouched.
+	unsupported := map[string]bool{}
+	for _, item := range status {
+		if item.Reason == "unsupported_version" {
+			unsupported[item.Edition] = true
+		}
+	}
+	deferred := map[string]bool{}
+	if entries != nil {
+		for _, target := range targets[len(eligible):] {
+			if !unsupported[target.Name] {
+				deferred[target.Name] = true
+			}
+		}
+		if len(eligible) == 0 && (len(deferred) > 0 || len(installs) > 0 && len(unsupported) == 0) {
+			return errWorkBuddyUpdating
+		}
+	}
+	unavailable := entries != nil && len(eligible) == 0
 	if len(targets) == 0 {
 		if entries == nil {
 			return nil
 		}
-		return errors.New("no verified supported WorkBuddy installation or explicit profile")
+		return errWorkBuddyUnsupported
 	}
 	targetNames := map[string]string{}
 	for _, target := range targets {
@@ -788,6 +824,18 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 		}
 	}
 	return withWorkBuddyLocks(ctx, targets, func() error {
+		// The active version may have changed while waiting for the client
+		// locks. Never promote a stale discovery result to write permission.
+		if entries != nil && a.explicitWorkBuddyDataDir() == "" {
+			recheck, cancel := context.WithTimeout(ctx, 2*time.Second)
+			current := a.discoverWorkBuddyInstalls(recheck)
+			err := recheck.Err()
+			cancel()
+			if err != nil || !slices.Equal(installs, current) {
+				a.setWorkBuddyCompatibility(current, journal)
+				return errWorkBuddyUpdating
+			}
+		}
 		for _, target := range targets {
 			if err := validateWorkBuddyTargetPath(target.Path); err != nil {
 				return err
@@ -829,7 +877,14 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 		if journal != nil && journal.Version >= 2 {
 			persistedRoutes = journal.Routes
 		}
-		prepared, err := stabilizeWorkBuddyEntries(entries, documents, persistedRoutes)
+		activeDocuments := map[string]workbuddyDocument{}
+		for _, target := range eligible {
+			activeDocuments[target.Path] = documents[target.Path]
+		}
+		if unavailable {
+			entries = nil
+		}
+		prepared, err := stabilizeWorkBuddyEntries(entries, activeDocuments, persistedRoutes)
 		if err != nil {
 			return err
 		}
@@ -842,10 +897,19 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 		encoded := map[string][]byte{}
 		changed := map[string]bool{}
 		for _, target := range targets {
+			var desired []object
+			if slices.Contains(eligible, target) {
+				desired = cloneWorkBuddyEntries(prepared)
+			}
 			document, didChange, updateErr := updateWorkBuddyDocument(
-				documents[target.Path], cloneWorkBuddyEntries(prepared), a.workbuddyGatewayURL(), workbuddyJournalForTarget(journal, target))
+				documents[target.Path], desired, a.workbuddyGatewayURL(), workbuddyJournalForTarget(journal, target))
 			if updateErr != nil {
 				return updateErr
+			}
+			if deferred[target.Name] {
+				// Validate prior ownership before including it in crash recovery,
+				// but do not publish changes to a temporarily unavailable client.
+				continue
 			}
 			documents[target.Path] = document
 			changed[target.Path] = didChange
@@ -874,7 +938,15 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 				}
 				nextJournal.Routes[client] = upstream
 			}
-			for _, target := range targets {
+			for _, target := range targets[len(eligible):] {
+				if deferred[target.Name] {
+					previous := workbuddyJournalForTarget(journal, target)
+					nextJournal.Targets[target.Name] = workbuddyTargetJournal{
+						Path: target.Path, KeyHash: previous.KeyHash, Entries: previous.Entries, Deferred: true,
+					}
+				}
+			}
+			for _, target := range eligible {
 				targetState := workbuddyTargetJournal{Path: target.Path, KeyHash: desiredKeyHash, Entries: map[string]string{}}
 				if targetState.KeyHash == "" {
 					if previous := workbuddyJournalForTarget(journal, target); previous != nil {
@@ -906,7 +978,10 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 		if err = a.commitWorkBuddy(targets, changed, encoded, before, journalBefore, journalAfter); err != nil {
 			return err
 		}
-		a.setWorkBuddyCompatibility(a.workbuddyCompatibilitySnapshot(), nextJournal)
+		a.setWorkBuddyCompatibility(installs, nextJournal)
+		if unavailable {
+			return errWorkBuddyUnsupported
+		}
 		return nil
 	})
 }

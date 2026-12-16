@@ -87,7 +87,7 @@ func antigravitySearchApp(t *testing.T) (*App, *int) {
 }
 
 func TestAntigravityHostedSearchBothWireProtocols(t *testing.T) {
-	for _, protocol := range []string{"openai", "genai"} {
+	for _, protocol := range []string{"openai", "genai", "genai-v1"} {
 		t.Run(protocol, func(t *testing.T) {
 			a, calls := antigravitySearchApp(t)
 			var path string
@@ -104,6 +104,9 @@ func TestAntigravityHostedSearchBothWireProtocols(t *testing.T) {
 				}
 			} else {
 				path = "/v1beta/models/gemini-4-neon@medium:generateContent"
+				if protocol == "genai-v1" {
+					path = "/v1/models/gemini-4-neon@medium:generateContent"
+				}
 				body = object{
 					"systemInstruction": object{"role": "user", "parts": []any{object{"text": antigravitySearchInstruction}}},
 					"contents":          []any{object{"role": "user", "parts": []any{object{"text": "current Go stable release"}}}},

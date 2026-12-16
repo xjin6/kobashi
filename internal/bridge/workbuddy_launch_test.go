@@ -3,10 +3,69 @@ package bridge
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestWorkBuddySharedProfileCannotBeAuthorizedByOldCopy(t *testing.T) {
+	home := t.TempDir()
+	journal := &workbuddyConfigJournal{Version: 3, Targets: map[string]workbuddyTargetJournal{
+		workbuddyInternational: {Path: filepath.Join(home, ".workbuddy-ai", "models.json")},
+		workbuddyDomestic:      {Path: filepath.Join(home, ".workbuddy", "models.json")},
+	}}
+	windowsRoots := map[string][]string{}
+	for _, spec := range []struct{ edition, name, version string }{
+		{workbuddyInternational, "WorkBuddyAI", "5.12.3"},
+		{workbuddyInternational, "WorkBuddyAI", "5.13.1"},
+		{workbuddyDomestic, "WorkBuddy", "5.12.3"},
+	} {
+		root := t.TempDir()
+		windowsRoots[spec.edition] = append(windowsRoots[spec.edition], root)
+		for path, body := range map[string]string{
+			filepath.Join(root, spec.name+".exe"):                               "launcher",
+			filepath.Join(root, "activation.record"):                            "WB-ACTIVATION-1\n1\nhealthy\n" + spec.version + "\n-\n0\n",
+			filepath.Join(root, "versions", spec.version, spec.name+"-app.exe"): "runtime",
+		} {
+			if err := writeAtomic(path, []byte(body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mac := desktopLauncher{Home: "/isolated", Exists: func(path string) bool {
+		return strings.HasPrefix(path, "/Applications/") || strings.HasPrefix(path, "/isolated/Applications/WorkBuddy AI.app/")
+	}, Run: func(_ context.Context, file string, args, _ []string) (string, error) {
+		path := filepath.ToSlash(args[len(args)-1])
+		if strings.HasPrefix(path, "/isolated/") {
+			return `{"CFBundleIdentifier":"com.workbuddy.workbuddy-ai","CFBundleExecutable":"Electron","CFBundleShortVersionString":"5.13.1"}`, nil
+		}
+		if strings.Contains(path, "WorkBuddy AI.app") {
+			return `{"CFBundleIdentifier":"com.workbuddy.workbuddy-ai","CFBundleExecutable":"Electron","CFBundleShortVersionString":"5.12.3"}`, nil
+		}
+		return `{"CFBundleIdentifier":"com.tencent.workbuddy.mac","CFBundleExecutable":"Electron","CFBundleShortVersionString":"5.12.3"}`, nil
+	}}
+	for platform, installs := range map[string][]workbuddyInstall{
+		"mac": mac.macWorkBuddyInstalls(t.Context()), "windows": windowsWorkBuddyInstalls(windowsRoots),
+	} {
+		rows := workbuddyProfileCapabilities(installs, journal, home, "")
+		if len(rows) != 3 || rows[0].CanLaunch || rows[0].CanConfigure || !rows[0].CanRestore ||
+			rows[1].CanLaunch || rows[1].CanConfigure || rows[1].Reason != "unsupported_version" ||
+			!rows[2].CanLaunch || !rows[2].CanConfigure {
+			t.Errorf("%s shared profile permitted an unverified upgrade or blocked the independent edition: %+v", platform, rows)
+		}
+	}
+	// An inactive installation with only a launcher and an obsolete record
+	// does not consume the shared profile.
+	root := windowsRoots[workbuddyInternational][1]
+	if err := os.Remove(filepath.Join(root, "versions", "5.13.1", "WorkBuddyAI-app.exe")); err != nil {
+		t.Fatal(err)
+	}
+	rows := workbuddyProfileCapabilities(windowsWorkBuddyInstalls(windowsRoots), journal, home, "")
+	if !rows[0].CanConfigure || !rows[0].CanLaunch {
+		t.Fatal("an obsolete activation record disabled the verified installation")
+	}
+}
 
 func configuredMacWorkBuddy(l *desktopLauncher, edition string) func(context.Context) ([]workbuddyInstall, error) {
 	return func(ctx context.Context) ([]workbuddyInstall, error) {
@@ -124,6 +183,11 @@ func TestWorkBuddyWindowsLauncherUsesBoundedKnownExecutableScript(t *testing.T) 
 			}
 			if strings.Contains(script, "Stop-Process") || strings.Contains(script, "taskkill") {
 				t.Fatal("Windows launcher can stop the user's WorkBuddy")
+			}
+			for _, check := range []string{"-cne 'healthy'", "-cne 'WB-ACTIVATION-1'", "ReviewedWorkBuddyApp $selected.App.Spec $selected.App.Root", "ReviewedWorkBuddyApp $candidate.Spec $candidate.Root"} {
+				if !strings.Contains(script, check) {
+					t.Errorf("Windows launcher did not revalidate the active version: %s", check)
+				}
 			}
 			return "opened", nil
 		},

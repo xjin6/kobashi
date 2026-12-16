@@ -5,16 +5,10 @@ your GitHub Copilot subscription.
 
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
-the local configuration needed to use them. The downloads below are the current
-public release, **3.2.3**. Kobashi **3.2.3** keeps the native multi-client,
-per-bridge lifecycle, exact model template, streaming and performance improvements
-while restoring Codex configuration injection and recovery to the proven 3.1.3
-path.
-Client versions, tests and remaining limits are recorded in the
-[compatibility report](docs/NON_CODEX_COMPATIBILITY.md).
-
-See the [change notes](docs/releases/3.2.3.md) for recovery behavior, model
-selection and streaming changes.
+the local configuration needed to use them. [Kobashi 3.2.4](docs/releases/3.2.4.md)
+improves client update handling while retaining the 3.1.3 Codex configuration path.
+See the [client update guide](docs/NON_CODEX_COMPATIBILITY.md) for supported
+versions, upgrade behavior and testing limits.
 
 Kobashi uses a native Go core with Cocoa on macOS and Win32 on Windows.
 Its packages contain no Node.js runtime, browser engine, or Web UI.
@@ -23,8 +17,8 @@ Its packages contain no Node.js runtime, browser engine, or Web UI.
 
 | Platform | Download |
 | --- | --- |
-| **macOS — Apple Silicon** | **[Kobashi_Mac.zip (v3.2.3)](https://github.com/xjin6/kobashi/releases/download/v3.2.3/Kobashi_Mac.zip)** |
-| **Windows x64** | **[Kobashi_Windows.zip (v3.2.3)](https://github.com/xjin6/kobashi/releases/download/v3.2.3/Kobashi_Windows.zip)** |
+| **macOS — Apple Silicon** | **[Kobashi_Mac.zip](https://github.com/xjin6/kobashi/releases/latest/download/Kobashi_Mac.zip)** |
+| **Windows x64** | **[Kobashi_Windows.zip](https://github.com/xjin6/kobashi/releases/latest/download/Kobashi_Windows.zip)** |
 
 Kobashi 3.0.0 remains the final Intel-compatible Mac release.
 
@@ -65,6 +59,10 @@ After connecting, open a new terminal window before starting the `codex` or
 
 ### OpenAI Codex
 
+Codex has no fixed desktop or CLI version requirement. On Windows the CLI
+installed under Programs takes priority over older extracted copies. A Store
+upgrade can change the executable path while preserving the application ID.
+
 - Account-aware model discovery with an online streaming tool-call check before a
   new model enters the picker.
 - Model-specific reasoning levels, context limits, Ultra support, and verified
@@ -85,6 +83,9 @@ a version that adds a new MCP tool.
 
 ### Claude Code and Claude Desktop
 
+- Both support exact lookups of the models published to that client. The
+  hosted search adapter accepts direct-mode requests for the 20260209 and
+  20260318 tools. Dynamic filtering still requires a compatible native route.
 - Anthropic-compatible Messages gateway with streaming, images, tool calls, and
   tool-result translation.
 - Dynamic mapping from the Claude model picker to compatible Copilot models and
@@ -103,6 +104,8 @@ a version that adds a new MCP tool.
   3.33.38 when the older native app is absent. The launcher checks the signed
   bundle and Grok product identity, uses separate user-data and extensions
   directories, and respects a machine-wide Cursor private-inference policy.
+  An unverified build displays **Unsupported version** on launch. The local
+  gateway and native Grok.app have independent availability.
 - On Windows, the product distributed as Grok Build is an Anysphere-signed
   Cursor shell. Kobashi verifies that exact Grok-branded identity, then launches
   a separate Kobashi user-data/extensions profile with the current private-
@@ -113,6 +116,8 @@ a version that adds a new MCP tool.
 
 ### Antigravity
 
+- The GenAI gateway accepts both the stable v1 and v1beta model endpoints.
+  The OpenAI-compatible model list still accepts the local Bearer header.
 - An opt-in bridge for Copilot-enabled Gemini models, including Gemini 4 Neon when
   available on the connected account. Models, context limits and reasoning levels
   come from the Copilot catalog.
@@ -246,6 +251,11 @@ from `google_web_search`. [Compatibility and validation](docs/NON_CODEX_COMPATIB
   `WORKBUDDY_CONFIG_DIR` override with model hot-load and a normal conversation.
   Automatic discovery remains disabled until its tools, images, reasoning, SSE,
   key encryption, locking and restore contract are exercised.
+- Kobashi checks the active installation when applying models and opening
+  WorkBuddy. If the updater is still switching files, let it finish and retry.
+  Hover over the WorkBuddy row for edition and version details. Two copies
+  of the same edition share one profile, so a verified old copy cannot
+  authorize a new unverified copy. The other edition is evaluated separately.
 - The fifth platform row and desktop launcher are implemented for Windows and
   Apple Silicon macOS. The native release uses a compact 400×456
   logical-pixel dashboard with one continuous five-row panel; the launcher

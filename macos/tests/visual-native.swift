@@ -24,13 +24,13 @@ final class VisualNative: AppDelegate {
         dither.frozen=true
         window.title="Kobashi Native Visual Test — isolated"
         if testingFonts {fixtures=fontVariants.map{_ in ("dark","device")}}
-        else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused","provider-phases","restore"] {fixtures.append((theme,view))}}}
+        else {for theme in ["light","dark"] {for view in ["connected","idle","token","device","no-usage","hover","workbuddy-hover","token-error","connected-launch-error","connected-toggle-error","all-paused","provider-phases","restore","client-update"] {fixtures.append((theme,view))}}}
         nextFixture()
     }
     func nextFixture() {
         guard index<fixtures.count else {NSApp.terminate(nil);return}
         let (theme,view)=fixtures[index]
-        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","connected-toggle-error","all-paused","provider-phases"].contains(view) ? "connected":view=="token-error" ? "token":view=="restore" ? "idle":view
+        currentView=["no-usage","hover","workbuddy-hover","connected-launch-error","connected-toggle-error","all-paused","provider-phases","client-update"].contains(view) ? "connected":view=="token-error" ? "token":view=="restore" ? "idle":view
         status=["connected":true,"username":"example","version":"2.4.3","releaseDate":"2026-11-28","appearance":theme,
                 "claudeEnabled":view != "all-paused","codexEnabled":view != "all-paused","grokEnabled":false,"antigravityEnabled":false,"workbuddyEnabled":view=="workbuddy-hover","desktopLaunchSupported":true,
                 "claudeDesktopLaunchSupported":true,"grokDesktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true,"workbuddyDesktopLaunchSupported":true]
@@ -42,6 +42,10 @@ final class VisualNative: AppDelegate {
         providerToggleError.removeAll()
         if view=="connected-launch-error" {providerLaunchStatus["claude"] = .failed}
         if view=="connected-toggle-error" {providerToggleError["workbuddy"] = "Unsupported app"}
+        if view=="client-update" {
+            status["providers"] = ["grok":["phase":"active"],"workbuddy":["phase":"failed","reason":"unsupported_version"]]
+            providerLaunchStatus["grok"] = .unsupportedVersion
+        }
         if view=="provider-phases" {
             status["providers"] = ["claude":["phase":"active"],"codex":["phase":"preparing"],"grok":["phase":"paused"],
                                    "antigravity":["phase":"needs_restart"],"workbuddy":["phase":"failed","reason":"catalog_unavailable"]]

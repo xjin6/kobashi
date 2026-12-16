@@ -190,7 +190,10 @@ func antigravityRequestSummary(payload object, size int) string {
 
 func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	nativeChat := path == "/v1/chat/completions" || path == "/v1/models"
+	// GenAI v1 and OpenAI share a model-list URL. Preserve the existing
+	// Bearer list, including when a client also sends a Google header.
+	googleList := path == "/v1/models" && r.Header.Get("Authorization") == "" && r.Header.Get("X-Goog-Api-Key") != ""
+	nativeChat := path == "/v1/chat/completions" || (path == "/v1/models" && !googleList)
 	failHTTP := func(status int, message string) {
 		if nativeChat {
 			grokError(w, status, message)
@@ -233,11 +236,16 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		failHTTP(403, "Foreign origin rejected")
 		return
 	}
-	if !nativeChat && path != "/v1beta/models" && !strings.HasPrefix(path, "/v1beta/models/") {
+	modelList := path == "/v1/models" || path == "/v1beta/models"
+	resource, beta := strings.CutPrefix(path, "/v1beta/models/")
+	if !beta {
+		resource, _ = strings.CutPrefix(path, "/v1/models/")
+	}
+	if !nativeChat && !modelList && (resource == path || resource == "") {
 		failHTTP(404, "Unknown Antigravity gateway endpoint")
 		return
 	}
-	if (r.Method != "GET" && r.Method != "POST") || (path == "/v1/chat/completions" && r.Method != "POST") || (path == "/v1/models" && r.Method != "GET") {
+	if (r.Method != "GET" && r.Method != "POST") || (path == "/v1/chat/completions" && r.Method != "POST") || (modelList && r.Method != "GET") {
 		failHTTP(405, "Method not supported for this endpoint")
 		return
 	}
@@ -252,7 +260,7 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	models := antigravityModels(raw)
-	if path == "/v1/models" {
+	if modelList && nativeChat {
 		list := []any{}
 		for _, m := range models {
 			list = append(list, object{"id": m.ID, "object": "model", "owned_by": "google", "display_name": m.Name})
@@ -261,7 +269,7 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, object{"object": "list", "data": list})
 		return
 	}
-	if path == "/v1beta/models" && r.Method == "GET" {
+	if modelList {
 		list := []any{}
 		for _, model := range models {
 			list = append(list, antigravityPublicModel(model))
@@ -272,7 +280,7 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 	}
 	var body object
 	var wire []byte
-	id, method, _ := strings.Cut(strings.TrimPrefix(path, "/v1beta/models/"), ":")
+	id, method, _ := strings.Cut(resource, ":")
 	if nativeChat {
 		wire, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 128<<20))
 		if err != nil {
@@ -292,7 +300,8 @@ func (a *App) antigravityGateway(w http.ResponseWriter, r *http.Request) {
 		id = str(body["model"])
 	}
 	var cliSearchQuery string
-	if sessionModel := geminiCLISearchSessionModel(r.UserAgent(), id, method); r.Method == "POST" && sessionModel != "" {
+	// Only the observed beta utility endpoint may reinterpret the CLI's model.
+	if sessionModel := geminiCLISearchSessionModel(r.UserAgent(), id, method); beta && r.Method == "POST" && sessionModel != "" {
 		body, err = readObject(r.Body, 128<<20)
 		if err != nil {
 			fail(400, errors.New("Invalid GenAI request JSON"))

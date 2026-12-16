@@ -27,15 +27,23 @@ type workbuddyInstall struct {
 
 var workbuddyVersionText = regexp.MustCompile(`^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$`)
 
+var (
+	errWorkBuddyUnsupported = errors.New("no verified supported WorkBuddy installation or explicit profile")
+	errWorkBuddyUpdating    = errors.New("WorkBuddy installation could not be verified during update; try again")
+)
+
 func workbuddyIdentity(edition, root, version string, healthy bool) workbuddyInstall {
 	item := workbuddyInstall{Edition: edition, Root: root, Reason: "not_verified"}
 	if !workbuddyVersionText.MatchString(version) {
 		return item
 	}
 	item.Version = version
+	if !healthy {
+		return item
+	}
 	if version != workbuddyReviewedVersion {
 		item.Reason = "unsupported_version"
-	} else if healthy {
+	} else {
 		item.CanConfigure = true
 		item.Reason = "not_configured"
 	}
@@ -52,10 +60,14 @@ func inspectWindowsWorkBuddy(root, edition, launcher, runtimeName string) workbu
 	if err != nil || len(fields) < 4 || fields[0] != "WB-ACTIVATION-1" {
 		return workbuddyIdentity(edition, root, "", false)
 	}
+	// A staged or incomplete update is not proof of an active new version.
+	// Validate the version before using it as a single path component.
+	if fields[2] != "healthy" || !workbuddyVersionText.MatchString(fields[3]) {
+		return workbuddyIdentity(edition, root, fields[3], false)
+	}
 	versions := filepath.Join(root, "versions")
-	version := filepath.Join(versions, workbuddyReviewedVersion)
-	healthy := fields[2] == "healthy" && fields[3] == workbuddyReviewedVersion &&
-		workbuddyPlainInstallPath(filepath.Join(root, launcher), false) &&
+	version := filepath.Join(versions, fields[3])
+	healthy := workbuddyPlainInstallPath(filepath.Join(root, launcher), false) &&
 		workbuddyPlainInstallPath(versions, true) &&
 		workbuddyPlainInstallPath(version, true) &&
 		workbuddyPlainInstallPath(filepath.Join(version, runtimeName), false)
@@ -129,6 +141,9 @@ func (l *desktopLauncher) macWorkBuddyInstalls(ctx context.Context) []workbuddyI
 }
 
 func (a *App) discoverWorkBuddyInstalls(ctx context.Context) []workbuddyInstall {
+	if a.workbuddyDiscovery != nil {
+		return a.workbuddyDiscovery(ctx)
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || !workbuddySamePath(home, a.options.Home) {
 		return nil
@@ -144,6 +159,16 @@ func (a *App) discoverWorkBuddyInstalls(ctx context.Context) []workbuddyInstall 
 }
 
 func workbuddyProfileCapabilities(installs []workbuddyInstall, journal *workbuddyConfigJournal, home, explicit string) []workbuddyInstall {
+	// All installations of one edition consume the same models.json. A
+	// reviewed copy cannot opt an active newer copy into the overlay. The
+	// other edition has a separate profile and remains independently usable.
+	unsupported := map[string]bool{}
+	for _, item := range installs {
+		if item.Reason == "unsupported_version" {
+			unsupported[item.Edition] = true
+		}
+	}
+	installs = slices.Clone(installs)
 	found := map[string]bool{}
 	for i := range installs {
 		app := &installs[i]
@@ -160,8 +185,11 @@ func workbuddyProfileCapabilities(installs []workbuddyInstall, journal *workbudd
 			if app.Reason != "unsupported_version" {
 				app.Reason = "explicit_profile"
 			}
+		} else if app.CanConfigure && unsupported[app.Edition] {
+			app.CanConfigure = false
+			app.Reason = "not_configured"
 		} else if app.CanConfigure {
-			app.CanLaunch = app.CanRestore
+			app.CanLaunch = app.CanRestore && !journal.Targets[app.Edition].Deferred
 			app.Reason = "not_configured"
 			if app.CanLaunch {
 				app.Reason = ""

@@ -591,6 +591,9 @@ func (w *Window) syncBridgeAccessibility() {
 		detail := ""
 		if w.view == "connected" {
 			detail = provider(w.status, row.field).detailLabel()
+			if id == idGrok && label == launchMessages["provider_unsupported_version"] {
+				detail = launchMessages["grok_build_unreviewed"]
+			}
 		}
 		hint := detail
 		if id == idWorkBuddy && compatibility != "" {

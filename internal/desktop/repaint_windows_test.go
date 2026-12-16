@@ -474,6 +474,8 @@ func TestWindowsProviderActionsAndIndependentLaunchFeedback(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/claude/open", "/api/disconnect":
 			code, body = 400, `{"error":"desktop_not_found"}`
+		case "/api/grok/open":
+			code, body = 400, `{"error":"grok_build_unreviewed"}`
 		case "/api/cancel-codex":
 			body = `{"providers":{"codex":{"phase":"paused"},"workbuddy":{"phase":"failed","reason":"catalog_unavailable"}}}`
 		case "/api/toggle-workbuddy":
@@ -522,6 +524,13 @@ func TestWindowsProviderActionsAndIndependentLaunchFeedback(t *testing.T) {
 	w.render()
 	if label, _ := w.bridgeRowState(0); label != "Active" {
 		t.Fatal(label)
+	}
+	w.status["grokEnabled"] = true
+	w.status["grokDesktopLaunchSupported"] = true
+	w.render()
+	press(idOpenGrok, "/api/grok/open")
+	if label, _ := w.bridgeRowState(2); label != "Unsupported version" || !strings.Contains(w.providerTips[2].hint, "Grok Build") || !w.bridgeLauncherEnabled(idOpenGrok) {
+		t.Fatal("unreviewed update must be distinct from a missing app", label)
 	}
 	w.post("/api/disconnect", map[string]any{})
 	select {
