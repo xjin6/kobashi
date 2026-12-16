@@ -747,11 +747,18 @@ func (w *Window) accept(e event) {
 	if e.err != nil {
 		w.notice = e.err.Error()
 		if launchID != 0 {
-			label := "Open failed"
-			if launchID == idOpenGrok && text(e.value["error"]) == "grok_build_unreviewed" || launchID == idOpenWorkBuddy && text(e.value["error"]) == "workbuddy_unsupported_version" {
-				label = launchMessages["provider_unsupported_version"]
+			notice := launchNotice{label: "Open failed", until: time.Now().Add(6 * time.Second)}
+			code := text(e.value["error"])
+			if launchID == idOpenGrok && code == "grok_build_unreviewed" {
+				notice.label, notice.detail = launchMessages["provider_unsupported_version"], launchMessages[code]
+			} else if launchID == idOpenWorkBuddy {
+				switch code {
+				case "workbuddy_install_pending", "workbuddy_not_installed", "workbuddy_custom_models_unavailable", "workbuddy_model_format":
+					notice.label = launchMessages["provider_"+strings.TrimPrefix(code, "workbuddy_")]
+					notice.detail = launchMessages["provider_detail_"+code]
+				}
 			}
-			w.launches[launchID] = launchNotice{label, time.Now().Add(6 * time.Second)}
+			w.launches[launchID] = notice
 			w.scheduleLaunchNotices()
 			w.notice = ""
 		}
@@ -878,7 +885,7 @@ func (w *Window) accept(e event) {
 		w.refresh()
 	}
 	if e.value["restartRequired"] == true && object(e.value["providers"]) == nil {
-		w.launches[idOpenAntigravity] = launchNotice{launchMessages["provider_needs_restart"], time.Now().Add(10 * time.Second)}
+		w.launches[idOpenAntigravity] = launchNotice{label: launchMessages["provider_needs_restart"], until: time.Now().Add(10 * time.Second)}
 		w.scheduleLaunchNotices()
 	}
 	w.render()

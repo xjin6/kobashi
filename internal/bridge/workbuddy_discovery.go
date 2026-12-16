@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Root and bundle are used only by the launcher. Status never contains
@@ -23,30 +24,36 @@ type workbuddyInstall struct {
 	CanRestore   bool   `json:"canRestore"`
 	Root         string `json:"-"`
 	Bundle       string `json:"-"`
+	Executable   string `json:"-"`
+	Build        string `json:"-"`
 }
 
-var workbuddyVersionText = regexp.MustCompile(`^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$`)
+// Windows uses this value as one directory component. Build metadata and
+// differing numbers of numeric components are allowed, but paths are not.
+var workbuddyVersionText = regexp.MustCompile(`^[vV]?[0-9][A-Za-z0-9]*([._+-][A-Za-z0-9]+)*$`)
+
+func validWorkBuddyVersion(value string) bool {
+	return len(value) <= 128 && workbuddyVersionText.MatchString(value)
+}
 
 var (
-	errWorkBuddyUnsupported = errors.New("no verified supported WorkBuddy installation or explicit profile")
-	errWorkBuddyUpdating    = errors.New("WorkBuddy installation could not be verified during update; try again")
+	errWorkBuddyMissing      = errors.New("no verified WorkBuddy installation or explicit profile")
+	errWorkBuddyCustomModels = errors.New("WorkBuddy installation does not support the expected custom model settings")
+	errWorkBuddyUpdating     = errors.New("WorkBuddy installation could not be verified during update; try again")
 )
 
 func workbuddyIdentity(edition, root, version string, healthy bool) workbuddyInstall {
 	item := workbuddyInstall{Edition: edition, Root: root, Reason: "not_verified"}
-	if !workbuddyVersionText.MatchString(version) {
+	// A Mac bundle's display version is never part of a filesystem path.
+	if strings.TrimSpace(version) == "" || len(version) > 256 || strings.ContainsFunc(version, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return item
 	}
 	item.Version = version
 	if !healthy {
 		return item
 	}
-	if version != workbuddyReviewedVersion {
-		item.Reason = "unsupported_version"
-	} else {
-		item.CanConfigure = true
-		item.Reason = "not_configured"
-	}
+	item.CanConfigure = true
+	item.Reason = "not_configured"
 	return item
 }
 
@@ -56,13 +63,16 @@ func inspectWindowsWorkBuddy(root, edition, launcher, runtimeName string) workbu
 		return workbuddyIdentity(edition, root, "", false)
 	}
 	data, err := os.ReadFile(record)
-	fields := strings.Fields(string(data))
+	fields := strings.Fields(strings.TrimPrefix(string(data), "\ufeff"))
 	if err != nil || len(fields) < 4 || fields[0] != "WB-ACTIVATION-1" {
 		return workbuddyIdentity(edition, root, "", false)
 	}
 	// A staged or incomplete update is not proof of an active new version.
 	// Validate the version before using it as a single path component.
-	if fields[2] != "healthy" || !workbuddyVersionText.MatchString(fields[3]) {
+	if !validWorkBuddyVersion(fields[3]) {
+		return workbuddyIdentity(edition, root, "", false)
+	}
+	if fields[2] != "healthy" {
 		return workbuddyIdentity(edition, root, fields[3], false)
 	}
 	versions := filepath.Join(root, "versions")
@@ -71,7 +81,11 @@ func inspectWindowsWorkBuddy(root, edition, launcher, runtimeName string) workbu
 		workbuddyPlainInstallPath(versions, true) &&
 		workbuddyPlainInstallPath(version, true) &&
 		workbuddyPlainInstallPath(filepath.Join(version, runtimeName), false)
-	return workbuddyIdentity(edition, root, fields[3], healthy)
+	item := workbuddyIdentity(edition, root, fields[3], healthy)
+	if item.CanConfigure {
+		item.checkCapabilities(workbuddyProductStatus(version, "resources", edition))
+	}
+	return item
 }
 
 func workbuddySupportedInstall(root, launcher, runtimeName string) bool {
@@ -132,8 +146,15 @@ func (l *desktopLauncher) macWorkBuddyInstalls(ctx context.Context) []workbuddyI
 			}
 			name := str(info["CFBundleExecutable"])
 			healthy := name != "" && pathpkg.Base(name) == name && name != "." && name != ".." && l.Exists(pathpkg.Join(app, "Contents", "MacOS", name))
-			item := workbuddyIdentity(product.edition, app, str(info["CFBundleShortVersionString"]), healthy)
-			item.Bundle = product.bundle
+			version, build := str(info["CFBundleShortVersionString"]), str(info["CFBundleVersion"])
+			if strings.TrimSpace(version) == "" {
+				version = build
+			}
+			item := workbuddyIdentity(product.edition, app, version, healthy)
+			item.Bundle, item.Executable, item.Build = product.bundle, name, build
+			if item.CanConfigure && l.WorkBuddyBundleCheck != nil {
+				item.checkCapabilities(l.WorkBuddyBundleCheck(app, name, product.edition))
+			}
 			installed = append(installed, item)
 		}
 	}
@@ -150,7 +171,7 @@ func (a *App) discoverWorkBuddyInstalls(ctx context.Context) []workbuddyInstall 
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		l := desktopLauncher{Home: home, Exists: desktopExists, Run: boundedLaunch}
+		l := desktopLauncher{Home: home, Exists: desktopExists, Run: boundedLaunch, WorkBuddyBundleCheck: macWorkBuddyBundleStatus}
 		return l.macWorkBuddyInstalls(ctx)
 	case "windows":
 		return windowsWorkBuddyInstalls(windowsWorkBuddyRoots())
@@ -159,13 +180,12 @@ func (a *App) discoverWorkBuddyInstalls(ctx context.Context) []workbuddyInstall 
 }
 
 func workbuddyProfileCapabilities(installs []workbuddyInstall, journal *workbuddyConfigJournal, home, explicit string) []workbuddyInstall {
-	// All installations of one edition consume the same models.json. A
-	// reviewed copy cannot opt an active newer copy into the overlay. The
-	// other edition has a separate profile and remains independently usable.
-	unsupported := map[string]bool{}
+	// Copies of one edition share a profile. A version difference alone is
+	// harmless. Respect an explicit capability or profile conflict.
+	blocked := map[string]bool{}
 	for _, item := range installs {
-		if item.Reason == "unsupported_version" {
-			unsupported[item.Edition] = true
+		if item.Reason == "custom_models_unavailable" {
+			blocked[item.Edition] = true
 		}
 	}
 	installs = slices.Clone(installs)
@@ -180,14 +200,12 @@ func workbuddyProfileCapabilities(installs []workbuddyInstall, journal *workbudd
 		target := workbuddyConfigTarget{Name: app.Edition, Path: filepath.Join(dir, "models.json")}
 		app.CanRestore = workbuddyJournalForTarget(journal, target) != nil
 		app.CanLaunch = false
-		if explicit != "" && !workbuddySamePath(explicit, dir) {
+		if blocked[app.Edition] {
 			app.CanConfigure = false
-			if app.Reason != "unsupported_version" {
-				app.Reason = "explicit_profile"
-			}
-		} else if app.CanConfigure && unsupported[app.Edition] {
+			app.Reason = "custom_models_unavailable"
+		} else if explicit != "" && !workbuddySamePath(explicit, dir) {
 			app.CanConfigure = false
-			app.Reason = "not_configured"
+			app.Reason = "explicit_profile"
 		} else if app.CanConfigure {
 			app.CanLaunch = app.CanRestore && !journal.Targets[app.Edition].Deferred
 			app.Reason = "not_configured"

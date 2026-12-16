@@ -45,7 +45,7 @@ func TestWorkBuddyUpgradeDuringActivationAndRetry(t *testing.T) {
 			t.Fatal(w.Code, status)
 		}
 	}
-	setInstall(workbuddyReviewedVersion, true)
+	setInstall("5.12.3", true)
 	toggle(200, "active", "")
 	path := filepath.Join(a.options.Home, ".workbuddy-ai", "models.json")
 	before, err := os.ReadFile(path)
@@ -63,13 +63,50 @@ func TestWorkBuddyUpgradeDuringActivationAndRetry(t *testing.T) {
 		t.Fatal("retry lost recovery state", err)
 	}
 	setInstall("5.13.1", true)
-	toggle(400, "failed", "unsupported_version")
-	if workbuddyPathExists(a.workbuddyJournalPath()) {
-		t.Fatal("retired edition still registered")
+	toggle(200, "active", "")
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(before, data) || !workbuddyPathExists(a.workbuddyJournalPath()) {
+		t.Fatal("changing only the version rewrote or retired the overlay")
 	}
-	setInstall(workbuddyReviewedVersion, true)
+	toggle(200, "paused", "")
+	setInstall("99.2.3.456", true)
 	toggle(200, "active", "")
 	toggle(200, "paused", "")
+}
+
+func TestWorkBuddyUpgradeFailureDetailsAndRecovery(t *testing.T) {
+	a := workbuddyUpgradeApp(t)
+	a.state = session{Token: "fixture"}
+	a.rawModels, a.rawAt = []object{workbuddyTestModel()}, time.Now()
+	path := filepath.Join(a.options.Home, ".workbuddy", "models.json")
+	unknown := []byte(`{"providers":[{"id":"personal"}]}`)
+	if err := writeAtomic(path, unknown); err != nil {
+		t.Fatal(err)
+	}
+	fail := func(reason string) {
+		t.Helper()
+		w := controlCall(a, "/api/toggle-workbuddy", object{})
+		status := decodedServiceResponse(t, w)
+		provider := obj(nested(status, "providers", "workbuddy"))
+		if w.Code != 400 || provider["phase"] != "failed" || provider["reason"] != reason || provider["detail"] != "workbuddy_"+reason {
+			t.Fatal(w.Code, provider)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, unknown) || workbuddyPathExists(a.workbuddyJournalPath()) {
+			t.Fatal("failure changed an unrecognized profile", err)
+		}
+	}
+	fail("not_installed")
+	row := workbuddyIdentity(workbuddyDomestic, "domestic", "13.0.0", true)
+	a.workbuddyDiscovery = func(context.Context) []workbuddyInstall { return []workbuddyInstall{row} }
+	row.checkCapabilities("custom_models_unavailable")
+	fail("custom_models_unavailable")
+	row = workbuddyIdentity(workbuddyDomestic, "domestic", "13.0.1", true)
+	fail("model_format")
+	if err := writeAtomic(path, []byte(`{"models":[{"id":"personal"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if w := controlCall(a, "/api/toggle-workbuddy", object{}); w.Code != 200 || !a.active("workbuddy") {
+		t.Fatal("fixed configuration could not be retried", w.Code)
+	}
 }
 
 func TestWorkBuddyUpgradeSeparatesRefreshRestoreAndLaunch(t *testing.T) {
@@ -81,8 +118,8 @@ func TestWorkBuddyUpgradeSeparatesRefreshRestoreAndLaunch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	verifiedAI := workbuddyIdentity(workbuddyInternational, "international", workbuddyReviewedVersion, true)
-	verifiedDomestic := workbuddyIdentity(workbuddyDomestic, "domestic", workbuddyReviewedVersion, true)
+	verifiedAI := workbuddyIdentity(workbuddyInternational, "international", "5.12.3", true)
+	verifiedDomestic := workbuddyIdentity(workbuddyDomestic, "domestic", "5.12.3", true)
 	upgraded := workbuddyIdentity(workbuddyDomestic, "domestic", "5.13.1", true)
 	updating := workbuddyIdentity(workbuddyDomestic, "domestic", "5.13.1", false)
 	apply := func(id string, installs ...workbuddyInstall) error {
@@ -123,32 +160,35 @@ func TestWorkBuddyUpgradeSeparatesRefreshRestoreAndLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(ai, "personal", "next")
-	check(domestic, "personal")
+	check(domestic, "personal", "next")
 	journal, err = readWorkBuddyJournal(a.workbuddyJournalPath())
-	if err != nil || journal == nil || len(journal.Targets) != 1 || journal.Targets[workbuddyInternational].Deferred || journal.Routes["next"] != "next" {
-		t.Fatalf("retired edition still active: %+v %v", journal, err)
+	if err != nil || journal == nil || len(journal.Targets) != 2 || journal.Targets[workbuddyDomestic].Deferred || journal.Routes["next"] != "next" {
+		t.Fatalf("upgraded edition not refreshed: %+v %v", journal, err)
 	}
 	if err := apply("both", verifiedAI, verifiedDomestic); err != nil {
 		t.Fatal(err)
 	}
 	check(ai, "personal", "both")
 	check(domestic, "personal", "both")
-	if err := apply("ignored", upgraded, workbuddyIdentity(workbuddyInternational, "international", "5.12.4", true)); !errors.Is(err, errWorkBuddyUnsupported) {
-		t.Fatalf("reported success with only unverified versions: %v", err)
+	if err := apply("future", upgraded, workbuddyIdentity(workbuddyInternational, "international", "2040.8.7+42", true)); err != nil {
+		t.Fatal(err)
+	}
+	check(ai, "personal", "future")
+	check(domestic, "personal", "future")
+	if err := apply("domestic", upgraded); err != nil {
+		t.Fatal(err)
+	}
+	check(domestic, "personal", "domestic")
+	check(ai, "personal", "future")
+	if err := a.updateWorkBuddyForInstalls(t.Context(), nil, func(context.Context) []workbuddyInstall { return nil }); err != nil {
+		t.Fatal(err)
 	}
 	check(ai, "personal")
 	check(domestic, "personal")
-	if _, err := os.Stat(a.workbuddyJournalPath()); !os.IsNotExist(err) {
-		t.Fatal("retired journal retained", err)
-	}
-	if err := apply("ignored", upgraded); !errors.Is(err, errWorkBuddyUnsupported) {
-		t.Fatal(err)
-	}
-	check(domestic, "personal")
-	// The deliberate single-profile override remains available on its own,
-	// without making the unverified executable launchable.
+	// An explicit profile is still a single target. Installation verification
+	// is independent of the path override.
 	a.options.WorkBuddyHome = filepath.Dir(domestic)
-	if err := apply("explicit", verifiedAI, upgraded); err != nil {
+	if err := apply("explicit", verifiedAI, updating); err != nil {
 		t.Fatal(err)
 	}
 	check(domestic, "personal", "explicit")
@@ -164,11 +204,89 @@ func TestWorkBuddyUpgradeSeparatesRefreshRestoreAndLaunch(t *testing.T) {
 	check(domestic, "personal")
 }
 
+func TestWorkBuddyUpgradePreservesClientEncodingAndOrder(t *testing.T) {
+	a := workbuddyUpgradeApp(t)
+	paths := []string{
+		filepath.Join(a.options.Home, ".workbuddy", "models.json"),
+		filepath.Join(a.options.Home, ".workbuddy-ai", "models.json"),
+	}
+	for _, path := range paths {
+		if err := writeJSON(path, object{"models": []any{object{"id": "mine"}}, "availableModels": []string{"mine"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply := func(domestic, international string) error {
+		return a.updateWorkBuddyForInstalls(t.Context(), []object{workbuddyTestEntry("alias", a.workbuddyGatewayURL(), "synthetic")}, func(context.Context) []workbuddyInstall {
+			return []workbuddyInstall{
+				workbuddyIdentity(workbuddyDomestic, "domestic", domestic, true),
+				workbuddyIdentity(workbuddyInternational, "international", international, true),
+			}
+		})
+	}
+	if err := apply("5.12.3", "5.12.3"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]byte{}
+	for i, path := range paths {
+		doc := obj(readWorkBuddyTestValue(t, path))
+		rows := arr(doc["models"])
+		obj(rows[1])["apiKey"] = object{"$wbEncrypted": 1, "envelope": []string{"cn", "ai"}[i]}
+		rows[0], rows[1] = rows[1], rows[0]
+		want[path] = jsonBytes(doc)
+		if err := os.WriteFile(path, want[path], 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, versions := range [][2]string{{"5.13.1", "6.0.0"}, {"12.8.0+732", "5.12.3"}} {
+		if err := apply(versions[0], versions[1]); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range paths {
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want[path]) {
+				t.Fatalf("compatible upgrade rewrote a client-managed file: %v", err)
+			}
+		}
+	}
+	if err := a.restoreWorkBuddy(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		doc := obj(readWorkBuddyTestValue(t, path))
+		if rows := arr(doc["models"]); len(rows) != 1 || workbuddyModelID(rows[0]) != "mine" || !reflect.DeepEqual(stringsOf(doc["availableModels"]), []string{"mine"}) {
+			t.Fatal("restore did not preserve the personal row and allow-list")
+		}
+	}
+}
+
+func TestWorkBuddyUpgradeExplicitProfileRechecksCapabilitiesUnderLock(t *testing.T) {
+	a := workbuddyUpgradeApp(t)
+	a.options.WorkBuddyHome = filepath.Join(a.options.Home, ".workbuddy")
+	calls := 0
+	discover := func(context.Context) []workbuddyInstall {
+		row := workbuddyIdentity(workbuddyDomestic, "domestic", "6.1.2", true)
+		calls++
+		if calls > 1 {
+			row.checkCapabilities("custom_models_unavailable")
+		}
+		return []workbuddyInstall{row}
+	}
+	entries := []object{workbuddyTestEntry("test", a.workbuddyGatewayURL(), "synthetic")}
+	if err := a.updateWorkBuddyForInstalls(t.Context(), entries, discover); !errors.Is(err, errWorkBuddyUpdating) {
+		t.Fatal("installation changed during explicit profile update", err)
+	}
+	if err := a.updateWorkBuddyConfig(t.Context(), entries); !errors.Is(err, errWorkBuddyCustomModels) {
+		t.Fatal("disabled product was accepted on retry", err)
+	}
+	if workbuddyPathExists(filepath.Join(a.options.WorkBuddyHome, "models.json")) || workbuddyPathExists(a.workbuddyJournalPath()) {
+		t.Fatal("unexpected files for an unavailable target")
+	}
+}
+
 func TestWorkBuddyUpgradePreservesPendingAndConflictedOwnership(t *testing.T) {
 	a := workbuddyUpgradeApp(t)
 	domestic := filepath.Join(a.options.Home, ".workbuddy", "models.json")
 	entries := []object{workbuddyTestEntry("original", a.workbuddyGatewayURL(), "synthetic")}
-	verified := workbuddyIdentity(workbuddyDomestic, "domestic", workbuddyReviewedVersion, true)
+	verified := workbuddyIdentity(workbuddyDomestic, "domestic", "5.12.3", true)
 	upgraded := workbuddyIdentity(workbuddyDomestic, "domestic", "5.13.1", true)
 	if err := a.updateWorkBuddyForInstalls(t.Context(), entries, func(context.Context) []workbuddyInstall {
 		return []workbuddyInstall{verified}
@@ -209,7 +327,7 @@ func TestWorkBuddyUpgradePreservesPendingAndConflictedOwnership(t *testing.T) {
 	}
 	if err := a.updateWorkBuddyForInstalls(t.Context(), entries, func(context.Context) []workbuddyInstall {
 		return []workbuddyInstall{upgraded}
-	}); err == nil || errors.Is(err, errWorkBuddyUnsupported) || errors.Is(err, errWorkBuddyUpdating) {
+	}); err == nil || errors.Is(err, errWorkBuddyMissing) || errors.Is(err, errWorkBuddyUpdating) {
 		t.Fatal("external edit was not surfaced", err)
 	}
 	assertPreserved(edited)

@@ -598,58 +598,45 @@ func TestWorkBuddySecondEditionPublicationFailureRollsBackFirstExactly(t *testin
 	}
 }
 
-func TestWorkBuddyInstallDetectionRequiresReviewedVersionAndLayout(t *testing.T) {
-	root := t.TempDir()
-	launcher := filepath.Join(root, "WorkBuddy.exe")
-	if err := os.WriteFile(launcher, []byte("launcher"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, version := range []string{"5.12.2", "5.12.4", "5.13.1"} {
-		runtimePath := filepath.Join(root, "versions", version, "WorkBuddy-app.exe")
-		if err := os.MkdirAll(filepath.Dir(runtimePath), 0700); err != nil {
+func TestWorkBuddyUpgradeDetectionUsesHealthyActiveRuntime(t *testing.T) {
+	for _, name := range []string{"WorkBuddy", "WorkBuddyAI"} {
+		root := t.TempDir()
+		launcher, runtimeName := name+".exe", name+"-app.exe"
+		if err := writeAtomic(filepath.Join(root, launcher), []byte("launcher")); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(runtimePath, []byte("runtime"), 0600); err != nil {
-			t.Fatal(err)
+		supported := func() bool { return workbuddySupportedInstall(root, launcher, runtimeName) }
+		if supported() {
+			t.Fatal("launcher without an active record")
 		}
-	}
-	if workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
-		t.Fatal("an unreviewed WorkBuddy version was accepted")
-	}
-	verified := filepath.Join(root, "versions", "5.12.3", "WorkBuddy-app.exe")
-	if err := os.MkdirAll(filepath.Dir(verified), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(verified, []byte("runtime"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "activation.record"), []byte("WB-ACTIVATION-1\n1\nhealthy\n5.12.4\n-\n0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
-		t.Fatal("a retained 5.12.3 directory overrode the active future version")
-	}
-	if err := os.WriteFile(filepath.Join(root, "activation.record"), []byte("WB-ACTIVATION-1\n1\nhealthy\n5.12.3\n-\n0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if !workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
-		t.Fatal("the reviewed WorkBuddy 5.12.3 layout was not detected")
-	}
-	if err := os.WriteFile(filepath.Join(root, "activation.record"), []byte("WB-ACTIVATION-1\n1\nhealthy\n5.13.1\n-\n0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if workbuddySupportedInstall(root, "WorkBuddy.exe", "WorkBuddy-app.exe") {
-		t.Fatal("an unreviewed domestic WorkBuddy 5.13.1 installation was accepted")
-	}
-	if err := os.WriteFile(filepath.Join(root, "WorkBuddyAI.exe"), []byte("launcher"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	internationalRuntime := filepath.Join(root, "versions", "5.13.1", "WorkBuddyAI-app.exe")
-	if err := os.WriteFile(internationalRuntime, []byte("runtime"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if workbuddySupportedInstall(root, "WorkBuddyAI.exe", "WorkBuddyAI-app.exe") {
-		t.Fatal("domestic 5.13.1 evidence broadened the international client contract")
+		record := func(version, health string) {
+			t.Helper()
+			data := "\ufeffWB-ACTIVATION-1\r\n1\r\n" + health + "\r\n" + version + "\r\n-\r\n0\r\n"
+			if err := writeAtomic(filepath.Join(root, "activation.record"), []byte(data)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, version := range []string{"5.12.3", "5.12.4", "5.13.1", "5.12.2", "6.0", "v8.0.0", "2026.12.17.1", "27.1.0-rc.2+584", "100"} {
+			record(version, "healthy")
+			if supported() {
+				t.Fatal("used obsolete runtime for", version)
+			}
+			if err := writeAtomic(filepath.Join(root, "versions", version, runtimeName), []byte("runtime")); err != nil {
+				t.Fatal(err)
+			}
+			if !supported() {
+				t.Fatal("rejected compatible installation", name, version)
+			}
+			record(version, "staged")
+			if supported() {
+				t.Fatal("accepted unfinished update", version)
+			}
+		}
+		for _, v := range []string{"", ".", "..", "../other", "1.2/other", "1.2\\other", "C:\\work", "1:2", "1..2", "1.2.", "1*", "1%2", "1.2$", "1.0\n", "unknown", strings.Repeat("5", 129)} {
+			if validWorkBuddyVersion(v) {
+				t.Fatalf("accepted invalid path component %q", v)
+			}
+		}
 	}
 }
 

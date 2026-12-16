@@ -209,20 +209,26 @@ are separate products and profiles: the domestic client normally uses
 `~/.workbuddy-ai/models.json`. One Kobashi WorkBuddy toggle manages an additive
 custom-model overlay in every installed or already-created supported profile,
 without merging the profiles or adding another product row. Write only owned
-model entries and use each 5.12.3 client's native `openai-responses` contract so
+model entries and use each client's native `openai-responses` contract so
 instructions, input, tool calls and results, images, encrypted reasoning and SSE
 events remain on that client's harness. Do not create a second Electron profile
 or replace either product's official endpoint/authentication. Only a random
 loopback gateway key belongs in WorkBuddy configuration; GitHub and Copilot
 credentials remain in Kobashi.
-Automatic dual-edition discovery requires the exact reviewed 5.12.3 healthy
-active-version record plus runtime on Windows (and exact bundle/version on macOS);
-a leftover runtime/profile directory
-alone does not opt an unknown client version into writes. An explicit config-dir
-override is a deliberate single-target opt-in. Profiles already present in an
-ownership journal remain eligible for surgical refresh/restore so upgrades or
-uninstalls do not orphan owned rows, but that does not expand the verified client
-contract.
+WorkBuddy and WorkBuddy AI compatibility is independent of the release number.
+Do not use an exact version, an allowed range, or a minimum/maximum version
+to decide whether to configure or launch either edition. Use version and build
+metadata only to locate the active runtime, detect a switch during an operation,
+and identify a running copy or provide diagnostics. Windows requires a healthy
+activation record and the matching edition's runtime under its safe, single
+directory component. On macOS verify the bundle identity and executable.
+An old profile or a leftover runtime alone never authorizes new writes.
+Respect explicit restrictions from bundled custom-model metadata when present.
+Missing optional metadata alone is not a reason to reject a valid installation.
+An explicit config-dir override opts in to one profile only. Preserve recovery
+evidence while the installer is switching files. Recheck discovery under the
+locks and before launch. Changes to a version number alone must never remove
+or replace the user's configuration or retire the overlay.
 Windows uninstall-registry discovery may add an exact WorkBuddy or WorkBuddy AI
 `InstallLocation` on another local drive only after applying that same active
 version/runtime contract. Reject relative, UNC and device paths. The root,
@@ -243,7 +249,7 @@ vendor in model metadata; Kobashi ownership comes from the name suffix and seman
 owner field, not by replacing vendor identity. MAI/Microsoft uses an exact,
 version-pinned HTTPS icon URL with recorded provenance; never use a mutable
 `@latest` asset or attach account credentials to that request.
-WorkBuddy 5.12.3's title service inherits the selected conversation model while
+WorkBuddy's title service can inherit the selected conversation model while
 requesting reasoning effort `none`. When the selected model advertises reasoning
 but no `none`, map only that impossible value at the WorkBuddy boundary to its
 lowest advertised effort. Keep other unsupported efforts as errors. Strict model
@@ -281,10 +287,10 @@ Kobashi never stops or restarts WorkBuddy to apply it.
 When both editions are updated, acquire their locks in a deterministic order and
 treat both model files plus the v3 journal as one logical transaction. A later
 target or journal failure must restore the exact bytes written earlier in that
-transaction. The verified domestic and international contracts are 5.12.3;
-future or older variants that do not satisfy the same native Responses contract
-remain a separate compatibility scope and must fail closed rather than silently
-falling back to a bare Chat overlay.
+transaction. Keep the native Responses wire and reject incompatible model
+file structures without rewriting them. Never downgrade to bare Chat.
+Report the client versions actually exercised separately from version-independent
+discovery. Cover future major, patch, build and downgrade scenarios on both targets.
 Default and explicit target directories plus `models.json` must not be symlinks,
 junctions or other redirected paths. Validate with `Lstat` and resolved-path
 comparison before locking and again while locked; a journal's lexical path match

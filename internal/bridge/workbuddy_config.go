@@ -12,14 +12,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type workbuddyDocument struct {
@@ -111,10 +112,9 @@ func workbuddyPlainInstallPath(path string, directory bool) bool {
 		return false
 	}
 	if runtime.GOOS == "windows" {
-		// Lstat reports Windows name-surrogate reparse points as symlinks. Do
-		// not compare EvalSymlinks text here: Windows may canonicalize an
-		// ordinary 8.3/case-preserving runner path into a different spelling.
-		return true
+		// Match the launcher even for reparse points without the symlink bit.
+		// Comparing path text would also reject ordinary Windows 8.3 names.
+		return workbuddyPlainWindowsItem(info)
 	}
 	resolvedParent, parentErr := filepath.EvalSymlinks(filepath.Dir(path))
 	resolved, resolveErr := filepath.EvalSymlinks(path)
@@ -165,7 +165,14 @@ func workbuddyRegistryRoots(installs []workbuddyRegistryInstall) map[string][]st
 
 func (a *App) discoveredWorkBuddyTargets(installs []workbuddyInstall) []workbuddyConfigTarget {
 	if configured := a.explicitWorkBuddyDataDir(); configured != "" {
-		return []workbuddyConfigTarget{{Name: workbuddyTargetName(filepath.Join(configured, "models.json")), Path: filepath.Join(configured, "models.json")}}
+		path := filepath.Join(configured, "models.json")
+		name := workbuddyTargetName(path)
+		for _, item := range installs {
+			if item.Edition == name && item.Reason == "custom_models_unavailable" {
+				return nil
+			}
+		}
+		return []workbuddyConfigTarget{{Name: name, Path: path}}
 	}
 	installed := map[string]bool{}
 	for _, item := range installs {
@@ -305,31 +312,43 @@ func readWorkBuddyDocument(data []byte) (workbuddyDocument, error) {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return workbuddyDocument{array: true, models: []any{}}, nil
 	}
+	// Validate one complete JSON value, including the standard nesting bound,
+	// before walking tokens. Invalid UTF-8 must not be rewritten as U+FFFD.
+	if !utf8.Valid(trimmed) || !json.Valid(trimmed) {
+		return workbuddyDocument{}, errWorkBuddySchema
+	}
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
+	value, err := workbuddyJSONValue(decoder)
+	if err != nil {
 		return workbuddyDocument{}, err
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return workbuddyDocument{}, errors.New("unexpected data after WorkBuddy models.json")
-	}
+	var doc workbuddyDocument
 	switch value := value.(type) {
 	case []any:
-		return workbuddyDocument{array: true, models: value}, nil
+		doc = workbuddyDocument{array: true, models: value}
 	case object:
-		models := []any{}
-		if raw, exists := value["models"]; exists && raw != nil {
+		// An empty object or an allow-list alone can precede the first
+		// custom model. Do not add a legacy key to an unknown container.
+		raw, hasModels := value["models"]
+		if _, hasList := value["availableModels"]; !hasModels && !hasList && len(value) != 0 {
+			return workbuddyDocument{}, errWorkBuddySchema
+		}
+		doc = workbuddyDocument{root: value, models: []any{}}
+		if raw != nil {
 			var ok bool
-			models, ok = raw.([]any)
+			doc.models, ok = raw.([]any)
 			if !ok {
-				return workbuddyDocument{}, errors.New("WorkBuddy models.json models must be an array")
+				return workbuddyDocument{}, errWorkBuddySchema
 			}
 		}
-		return workbuddyDocument{root: value, models: models}, nil
 	default:
-		return workbuddyDocument{}, errors.New("WorkBuddy models.json must be an array or object")
+		return workbuddyDocument{}, errWorkBuddySchema
 	}
+	if err := validateWorkBuddyDocument(doc); err != nil {
+		return workbuddyDocument{}, err
+	}
+	return doc, nil
 }
 
 func workbuddyModelID(value any) string { return strings.TrimSpace(str(obj(value)["id"])) }
@@ -599,11 +618,20 @@ func stabilizeWorkBuddyEntries(entries []object, documents map[string]workbuddyD
 	}
 	occupied := map[string]bool{}
 	for _, document := range documents {
+		owned := map[string]bool{}
 		for _, value := range document.models {
-			if !workbuddyOwned(value) {
-				if id := workbuddyModelID(value); id != "" {
-					occupied[id] = true
-				}
+			id := workbuddyModelID(value)
+			if workbuddyOwned(value) {
+				owned[id] = true
+			} else {
+				occupied[id] = true
+			}
+		}
+		// An official model may exist only in this edition's allow-list.
+		// Reserve its ID so removing our overlay never removes that grant.
+		for _, id := range stringsOf(document.root["availableModels"]) {
+			if !owned[id] {
+				occupied[id] = true
 			}
 		}
 	}
@@ -673,7 +701,10 @@ func updateWorkBuddyDocument(document workbuddyDocument, entries []object, gatew
 			}
 			if journal.KeyHash != "" && !workbuddyEncryptedKey(model["apiKey"]) {
 				key := str(model["apiKey"])
-				if (key == "" || digest(key) != journal.KeyHash) && !keyRotated {
+				// Rotating the local key does not authorize replacing a third
+				// value written by the user or a new client-side encoding.
+				hash := digest(key)
+				if key == "" || (hash != journal.KeyHash && hash != desiredKeyHash) {
 					return document, false, fmt.Errorf("WorkBuddy model %q local key was edited outside Kobashi", id)
 				}
 			}
@@ -701,6 +732,9 @@ func updateWorkBuddyDocument(document workbuddyDocument, entries []object, gatew
 			occupied[id] = true
 		}
 	}
+	// The client can encrypt its keys, reorder rows and compact the JSON.
+	// If the effective overlay is unchanged, preserve those bytes verbatim.
+	changed := len(removed) != len(entries)
 	for _, entry := range entries {
 		id := workbuddyModelID(entry)
 		if id == "" || ids[id] {
@@ -726,9 +760,9 @@ func updateWorkBuddyDocument(document workbuddyDocument, entries []object, gatew
 				entry["apiKey"] = encryptedKey
 			}
 		}
+		changed = changed || !reflect.DeepEqual(oldOwned[id], entry)
 		kept = append(kept, entry)
 	}
-	document.models = kept
 	// A missing or empty allow-list means "show everything" and must stay that
 	// way. If the user already has a non-empty allow-list, keep it in sync only
 	// for Kobashi-owned IDs so managed models remain visible without hiding any
@@ -738,7 +772,7 @@ func updateWorkBuddyDocument(document workbuddyDocument, entries []object, gatew
 			next := []any{}
 			for _, value := range available {
 				id, stringID := value.(string)
-				if stringID && contains(removed, id) && !ids[id] {
+				if stringID && contains(removed, id) && !occupied[id] {
 					continue
 				}
 				next = append(next, value)
@@ -753,10 +787,16 @@ func updateWorkBuddyDocument(document workbuddyDocument, entries []object, gatew
 					next = append(next, id)
 				}
 			}
-			document.root["availableModels"] = next
+			if !reflect.DeepEqual(available, next) {
+				document.root["availableModels"] = next
+				changed = true
+			}
 		}
 	}
-	return document, true, nil
+	if changed {
+		document.models = kept
+	}
+	return document, changed, nil
 }
 
 func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error {
@@ -777,32 +817,27 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 	status := a.setWorkBuddyCompatibility(installs, journal)
 	eligible := a.discoveredWorkBuddyTargets(status)
 	targets := appendWorkBuddyJournalTargets(eligible, journal)
-	// Ownership survives updates and uninstalls. It permits restoration, not
-	// publishing another catalog into an unreviewed version. A transient gap
-	// in discovery is weaker evidence: leave existing rows untouched.
-	unsupported := map[string]bool{}
-	for _, item := range status {
-		if item.Reason == "unsupported_version" {
-			unsupported[item.Edition] = true
-		}
-	}
+	// When the updater swaps files, preserve existing rows and ownership.
+	// A changed version alone never retires an edition or deletes its models.
 	deferred := map[string]bool{}
 	if entries != nil {
 		for _, target := range targets[len(eligible):] {
-			if !unsupported[target.Name] {
-				deferred[target.Name] = true
-			}
+			deferred[target.Name] = true
 		}
-		if len(eligible) == 0 && (len(deferred) > 0 || len(installs) > 0 && len(unsupported) == 0) {
-			return errWorkBuddyUpdating
+		if len(eligible) == 0 {
+			for _, item := range status {
+				if item.Reason == "custom_models_unavailable" {
+					return errWorkBuddyCustomModels
+				}
+			}
+			if len(deferred) > 0 || len(installs) > 0 {
+				return errWorkBuddyUpdating
+			}
+			return errWorkBuddyMissing
 		}
 	}
-	unavailable := entries != nil && len(eligible) == 0
 	if len(targets) == 0 {
-		if entries == nil {
-			return nil
-		}
-		return errWorkBuddyUnsupported
+		return nil
 	}
 	targetNames := map[string]string{}
 	for _, target := range targets {
@@ -826,7 +861,7 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 	return withWorkBuddyLocks(ctx, targets, func() error {
 		// The active version may have changed while waiting for the client
 		// locks. Never promote a stale discovery result to write permission.
-		if entries != nil && a.explicitWorkBuddyDataDir() == "" {
+		if entries != nil {
 			recheck, cancel := context.WithTimeout(ctx, 2*time.Second)
 			current := a.discoverWorkBuddyInstalls(recheck)
 			err := recheck.Err()
@@ -880,9 +915,6 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 		activeDocuments := map[string]workbuddyDocument{}
 		for _, target := range eligible {
 			activeDocuments[target.Path] = documents[target.Path]
-		}
-		if unavailable {
-			entries = nil
 		}
 		prepared, err := stabilizeWorkBuddyEntries(entries, activeDocuments, persistedRoutes)
 		if err != nil {
@@ -979,9 +1011,6 @@ func (a *App) updateWorkBuddyConfig(ctx context.Context, entries []object) error
 			return err
 		}
 		a.setWorkBuddyCompatibility(installs, nextJournal)
-		if unavailable {
-			return errWorkBuddyUnsupported
-		}
 		return nil
 	})
 }

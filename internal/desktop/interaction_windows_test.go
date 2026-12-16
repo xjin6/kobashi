@@ -71,8 +71,7 @@ func TestProviderToggleFailureLabelsStayShortAndSpecific(t *testing.T) {
 		message string
 		want    string
 	}{
-		{false, "no verified WorkBuddy 5.12.3 installation or explicit profile", "Unsupported app"},
-		{false, "no verified supported WorkBuddy installation or explicit profile", "Unsupported app"},
+		{false, "no verified WorkBuddy installation or explicit profile", "App not found · Retry"},
 		{false, "no_workbuddy_models", "No models"},
 		{false, "models.json configuration conflict", "Config failed"},
 		{false, "network connection timed out", "Network failed"},

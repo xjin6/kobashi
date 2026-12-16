@@ -66,12 +66,12 @@ check((subject.controls["claude"] as? NativeButton)?.accessibilityValue() as? St
       subject.announcements.last == "Claude: Active",
       "VoiceOver receives the confirmed Active state after launch")
 subject.status["workbuddyEnabled"]=false;subject.toggleWorkBuddy()
-subject.togglePending?(nil,"no verified supported WorkBuddy installation or explicit profile")
-check(subject.providerToggleError["workbuddy"] == "Unsupported app" && subject.notice.isEmpty &&
+subject.togglePending?(nil,"no verified WorkBuddy installation or explicit profile")
+check(subject.providerToggleError["workbuddy"] == "App not found · Retry" && subject.notice.isEmpty &&
       subject.providerStatusIsError("workbuddy"),
       "Toggle failure stays on its provider row with a specific short reason")
-check((subject.controls["workbuddy"] as? NativeButton)?.accessibilityValue() as? String == "Unsupported app" &&
-      subject.announcements.last == "WorkBuddy: Unsupported app",
+check((subject.controls["workbuddy"] as? NativeButton)?.accessibilityValue() as? String == "App not found · Retry" &&
+      subject.announcements.last == "WorkBuddy: App not found · Retry",
       "VoiceOver announces the row-local toggle failure")
 subject.toggleWorkBuddy()
 check(subject.providerToggleError["workbuddy"] == nil,
@@ -145,15 +145,15 @@ let mixedRows: [String: Any] = [
 recovery.status = ["connected":true,"providers":mixedRows,"workbuddyEnabled":true,"workbuddyDesktopLaunchSupported":true,
                    "desktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true]
 recovery.status["workbuddyCompatibility"] = [
-    ["edition":"international","version":"5.13.1","reason":"unsupported_version"],
-    ["edition":"domestic","version":"5.12.3","reason":""]
+    ["edition":"international","version":"5.13.1","reason":""],
+    ["edition":"domestic","version":"8.0.0","reason":"custom_models_unavailable"]
 ]
 recovery.render()
 let wb = recovery.controls["workbuddy"] as! NativeButton
 let wbLaunch = recovery.controls["workbuddyLaunch"] as! NativeButton
-check(wb.toolTip?.contains("WorkBuddy AI 5.13.1 — Unsupported version") == true &&
-      wbLaunch.accessibilityHelp()?.contains("5.13.1") == true && wb.toolTip?.contains("5.12.3") == false,
-      "Only the unsupported edition and version are added to WorkBuddy help")
+check(wb.toolTip?.contains("WorkBuddy 8.0.0 — Custom models unavailable") == true &&
+      wbLaunch.accessibilityHelp()?.contains("8.0.0") == true && wb.toolTip?.contains("5.13.1") == false,
+      "Only an edition with a custom model restriction has a compatibility warning")
 check(!wbLaunch.isEnabled && wb.state == .off && wb.accessibilityValue() as? String == "Catalog failed · Retry",
       "A saved request cannot show as active or launch after failed startup")
 check(recovery.providerStatusText("antigravity") == "Restart required" &&
@@ -168,12 +168,13 @@ let codexDetail = recovery.controls["codex"] as! NativeButton
 check(codexDetail.toolTip?.contains("The Codex model catalog could not be updated") == true &&
       codexDetail.accessibilityHelp()?.contains("Close Codex, then retry") == true,
       "A safe actionable configuration detail appears in the tooltip and accessibility help")
-recovery.status["providers"] = ["workbuddy":["phase":"failed","reason":"unsupported_version","detail":"workbuddy_unsupported_version"],
+recovery.status["providers"] = ["workbuddy":["phase":"failed","reason":"model_format","detail":"workbuddy_model_format"],
                                 "grok":["phase":"active"]]
 recovery.status["grokDesktopLaunchSupported"] = true
 recovery.render()
-check(recovery.providerStatusText("workbuddy") == "Unsupported version" &&
-      wb.toolTip?.contains("5.13.1") == true && !wbLaunch.isEnabled, "WorkBuddy reports an unsupported update on its own row")
+check(recovery.providerStatusText("workbuddy") == "Check models.json" &&
+      wb.toolTip?.contains("left it unchanged") == true && !wbLaunch.isEnabled,
+      "WorkBuddy reports an unrecognized model file on its own row and preserves the file")
 recovery.openGrok()
 recovery.reply?(["error":"grok_build_unreviewed"], "Fixture")
 let grokLaunch = recovery.controls["grokLaunch"] as! NativeButton
@@ -198,6 +199,19 @@ check(recovery.requests.last == "/api/toggle-workbuddy", "A failed row sends a n
 recovery.reply?(["providers":["workbuddy":["phase":"active"]]], nil)
 check(wbLaunch.isEnabled && wb.state == .on && recovery.providerStatusText("workbuddy") == "Active",
       "A successful retry restores the launch control and accessible switch")
+for (code, label, explanation) in [
+    ("workbuddy_install_pending", "Check install · Retry", "update finish"),
+    ("workbuddy_custom_models_unavailable", "Models unavailable", "settings unchanged")
+] {
+    recovery.openWorkBuddy()
+    recovery.reply?(["error":code], "Fixture")
+    check(recovery.providerStatusText("workbuddy") == label && wbLaunch.isEnabled && wbLaunch.failed &&
+          wbLaunch.accessibilityHelp()?.contains(explanation) == true && recovery.providerStatusIsError("workbuddy"),
+          "Launch revalidation explains the retry and preserves the active WorkBuddy gateway")
+}
+recovery.setProviderLaunchStatus("workbuddy",nil)
+check(recovery.providerStatusText("workbuddy") == "Active" && wbLaunch.toolTip?.contains("settings unchanged") == false,
+      "Transient WorkBuddy launch feedback clears without a stale hint")
 let recoveryToken = recovery.controls["token"] as! NSSecureTextField
 recovery.disconnect()
 recovery.reply?(["providers":mixedRows], "Synthetic disconnect failure")

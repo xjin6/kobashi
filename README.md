@@ -5,8 +5,9 @@ your GitHub Copilot subscription.
 
 Kobashi is a local bridge for macOS and Windows. It discovers the models enabled
 for your Copilot account, exposes compatible models to each client, and manages
-the local configuration needed to use them. [Kobashi 3.2.4](docs/releases/3.2.4.md)
-improves client update handling while retaining the 3.1.3 Codex configuration path.
+the local configuration needed to use them. [Kobashi 3.2.5](docs/releases/3.2.5.md)
+lets WorkBuddy and WorkBuddy AI update independently of Kobashi while retaining
+the 3.1.3 Codex configuration path.
 See the [client update guide](docs/NON_CODEX_COMPATIBILITY.md) for supported
 versions, upgrade behavior and testing limits.
 
@@ -196,8 +197,8 @@ from `google_web_search`. [Compatibility and validation](docs/NON_CODEX_COMPATIB
   Chat-only Neon is converted inside Kobashi with reasoning opaque data, tool
   images and Gemini thought signatures preserved across turns. Model limits,
   vision support and reasoning levels come from the live Copilot catalog.
-- Kobashi adds owned custom-model rows to each installed or already-created
-  WorkBuddy profile. The domestic client uses `~/.workbuddy/models.json`; the
+- Kobashi adds owned custom-model rows to each eligible WorkBuddy profile.
+  The domestic client uses `~/.workbuddy/models.json` and the
   international WorkBuddy AI client uses `~/.workbuddy-ai/models.json`. One UI
   row and toggle manage both editions without merging their profiles or adding
   another launcher icon.
@@ -236,26 +237,24 @@ from `google_web_search`. [Compatibility and validation](docs/NON_CODEX_COMPATIB
   but WorkBuddy 5.12.3 tasks already opened on the old raw custom ID must select
   the new friendly model once (or start a new task) because client-side aliases
   do not bypass its preflight model lookup.
-- The verified native Responses contract is 5.12.3 for both domestic WorkBuddy
-  and international WorkBuddy AI. `WORKBUDDY_CONFIG_DIR` and
-  `CODEBUDDY_CONFIG_DIR` overrides remain single-target explicit overrides.
-  Automatic discovery requires the reviewed 5.12.3 active-version record/runtime
-  on Windows or exact bundle/version on macOS. Windows also checks exact
-  WorkBuddy uninstall-registry entries for installations on another local drive,
-  then applies the same activation, runtime and redirected-path checks.
-  An old leftover profile directory by itself is not modified. Redirected profile
-  directories or `models.json` symlinks/junctions fail closed.
-  Enterprise policy may hide local custom models; Kobashi does not bypass that
-  policy.
-  Domestic WorkBuddy 5.13.1 has only been observed through an explicit
-  `WORKBUDDY_CONFIG_DIR` override with model hot-load and a normal conversation.
-  Automatic discovery remains disabled until its tools, images, reasoning, SSE,
-  key encryption, locking and restore contract are exercised.
-- Kobashi checks the active installation when applying models and opening
-  WorkBuddy. If the updater is still switching files, let it finish and retry.
-  Hover over the WorkBuddy row for edition and version details. Two copies
-  of the same edition share one profile, so a verified old copy cannot
-  authorize a new unverified copy. The other edition is evaluated separately.
+- **Client upgrades.** Neither edition requires a particular release number.
+  The two editions can run different versions. Kobashi checks the installation
+  at startup when enabled, when applying models and when opening the client.
+  A version change alone leaves the model file intact, including keys encrypted
+  by WorkBuddy. If an update is still in progress, let it finish and retry.
+  Hover over the WorkBuddy row for edition and version details.
+- Windows follows the healthy activation record to the active runtime, including
+  installations on another local drive found through the uninstall registry.
+  macOS checks the app's bundle identity and executable. A leftover profile
+  alone cannot enable automatic configuration. Redirected profile paths are
+  rejected. `WORKBUDDY_CONFIG_DIR` and `CODEBUDDY_CONFIG_DIR` still select
+  one profile and do not authorize launching an unrelated installation.
+- If bundled metadata explicitly disables custom models or specifies a different
+  profile, Kobashi skips that edition. Copies of the same edition share a
+  profile. If the model file has an unfamiliar structure, the update stops
+  before either file is replaced. A new configuration format, native Responses
+  protocol or installation layout may require a Kobashi update. WorkBuddy
+  still controls enterprise policy and access to custom models.
 - The fifth platform row and desktop launcher are implemented for Windows and
   Apple Silicon macOS. The native release uses a compact 400×456
   logical-pixel dashboard with one continuous five-row panel; the launcher

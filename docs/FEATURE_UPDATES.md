@@ -4,7 +4,7 @@
 它记录实际行为、实现入口、验证方式和适用范围；TokenX 可以先按稳定的 `KB-*`
 编号核对能力，再阅读上次同步日期之后的更新。
 
-基线核对日期为 **2026-12-16**。当前源码与最新公开正式版为 **3.2.4**。
+基线核对日期为 **2026-12-16**。当前源码为 **3.2.5**，最新公开正式版为 **3.2.4**。
 原生迁移以已发布 **v2.4.3** 的行为为基准。各构建与发布状态见更新记录。这里的
 “源码已具备”不代表所有历史能力都在每个平台重新实测，具体构建与验证状态见最新
 更新记录。
@@ -213,6 +213,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-008 · 五个桌面启动图标
 
+- **3.2.5。** WorkBuddy 两个产品都按当前安装及已提交的配置启动。不同的发行版本可以共存。启动时核对已运行实例和磁盘上的安装，遇到安装切换会提示重试。Grok Build 的核验范围保持不变。
+
 - **3.2.4。** Windows Store 启动 Codex 期间若包路径变化，按同一应用 ID 重新确认新路径。WorkBuddy 及 Grok Build 的未核验版本通过各自行提示及辅助功能说明。
 
 - **3.2.0 源码。** WorkBuddy 启动和配置共用已核验安装信息，只启动已配置且已验证的版本。Antigravity 在桥接开关或启动时改变受管配置后，打开旧窗口能提示手动重开。
@@ -235,6 +237,8 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   `legacy/test/codex-launch-ui.test.js`。TokenX 需核对应用识别、已有窗口和失败提示。
 
 ### KB-009 · 面板尺寸、主题与 hover glow
+
+- **3.2.5。** Cocoa 与 Win32 的 WorkBuddy 行分别提示安装未完成、未安装、自定义模型不可用或模型文件格式异常。悬浮和辅助说明提供细节。仅版本号变化不会显示不支持。
 
 - **3.2.0 源码。** 两端均显示各桥接的准备、可用、暂停、失败、待恢复和需重开状态。可取消准备或单独重试。登录页可恢复冲突项。Win32 启动反馈按行到期，两个界面都提供 WorkBuddy 兼容提示。
 
@@ -522,7 +526,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
 
 ### KB-015 · WorkBuddy 原生 Responses 网关与个人账号 / Remote 共存
 
-- **3.2.4。** 写入时重新核验安装状态，同一产品混装时旧副本不再为未经审核的升级提供自动授权。安装记录暂缺时保留旧条目与摘要，禁止用暂存条目决定启动。确认已升级至未验证版本后只撤回归属明确的托管条目，保留外部编辑冲突。两版独立评估，自动接入仍限 5.12.3。
+- **3.2.5。** 取消 3.2.4 的 5.12.3 限制及遇到其他版本时撤回模型的行为。安装、配置和启动均不要求特定发行号或版本区间。保留持锁后复核、更新未完成时保留条目和摘要、暂存记录不授权启动、外部编辑冲突保护。配置内容未变时保留客户端已经加密、排序或重新排版的文件原字节。
 
 - **3.2.0 源码。** 双版本写入前增加仅含受管内容摘要的中断记录，支持再次启动时恢复。相同内容不再替换模型文件。流式工具保留调用身份，长推理文本改为增量缓冲。`none` 到最低支持档位的兼容作用于符合条件的请求，不依赖标题提示词。
 
@@ -559,7 +563,7 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   最低档，其他未知或不受支持的 effort 仍返回 400。严格模型目录继续拒绝 stale 权限，
   仅对 408、5xx 与读取中断执行最多三次、总退避 600 毫秒的刷新，403 不重试，最终 503
   明确记录尝试次数。
-- **同 profile 共存。** 一个 WorkBuddy toggle 同时向精确识别为 5.12.3 或显式指定的国内 `~/.workbuddy/models.json` 与国际
+- **同 profile 共存。** 一个 WorkBuddy toggle 同时向符合安装与配置条件的国内 `~/.workbuddy/models.json` 与国际
   `~/.workbuddy-ai/models.json` 累加相同的
   `KOBASHI_WORKBUDDY_OWNER: "v1"` 原生 Responses 条目；显式
   `WORKBUDDY_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` 仍是单目标 override。不改
@@ -609,14 +613,14 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   不停止进程；只有一个 WorkBuddy 图标和 toggle。
 - Windows 3.1.3 还能从当前用户与机器的卸载注册表读取精确 `WorkBuddy` /
   `WorkBuddy AI` `InstallLocation`，支持安装在其他本地盘符。注册表候选仍须满足
-  `WB-ACTIVATION-1`、`healthy`、精确 5.12.3、active runtime 和变体文件名，并逐级拒绝
+  `WB-ACTIVATION-1`、`healthy`、当前激活目录和对应产品运行文件名，并逐级拒绝
   root、`versions`、版本目录、launcher 或 runtime 的 reparse point。固定路径优先，
   自定义候选稳定排序。UNC、设备路径、相对路径和相似产品名不会取得启动或配置资格。
-- **生效与限制：** WorkBuddy 企业 custom-model policy 可以隐藏/拒绝本地条目，Kobashi
-  不绕过。已验证的客户端合同是国内 WorkBuddy 与国际 WorkBuddy AI 5.12.3；更旧或未来
-  不满足相同 Responses contract 的版本不静默降级成 bare Chat。自动发现要求 Windows
-  `activation.record` 当前 healthy version 与 5.12.3 runtime 同时精确匹配，或 macOS
-  精确 bundle/version；只剩旧 runtime/profile 目录不会
+- **生效与限制。** WorkBuddy 企业策略可以隐藏或拒绝本地模型。Kobashi 遵守该策略。
+  5.12.3 是已有的协议验证样本。保留原生 Responses，不自动降级到 Chat。
+  Windows 根据 `activation.record` 定位当前运行文件，macOS 核对应用标识与可执行文件。
+  可选清单明确关闭自定义模型或指向不同配置目录时，同一产品的副本暂停自动接入。
+  仅缺少可选清单仍可识别。只剩旧 runtime/profile 目录不会
   新取得写入资格。default/override profile parent 与 `models.json` 均拒绝 symlink、junction
   或 resolved-path 重定向，并在持锁前后复核。WorkBuddy 正在打开不妨碍热更新，Kobashi 不会
   自动停止或重启它。
@@ -625,6 +629,15 @@ Go race/静态检查、300 项 JS 行为对照、隔离真实 Codex 集成和 ma
   双目标第五模块；不能把 CC Switch 的配置写入等同于 Copilot 协议桥已经实现。
 
 ## 更新记录
+
+### 2026-12-16 · 3.2.5 WorkBuddy 独立升级
+
+- **触发与范围。** 用户希望 WorkBuddy 升级时无需同步升级 Kobashi。涉及 KB-008、KB-009、KB-010、KB-015。Apple Silicon 与 Windows x64 的国内版和国际版同时取消版本白名单。Codex 配置、Grok Build 和独立 Gemini CLI 的条件保留原样。
+- **实现。** `internal/bridge/client_compatibility.go`、`workbuddy_discovery.go`、`workbuddy_product.go`、`workbuddy_install_*.go`、`desktop_launch*.go` 根据产品、当前安装、可选公开清单和已提交的目标判断可用性。版本信息用于定位、展示及发现安装切换。`workbuddy_config.go`、`workbuddy_schema.go` 识别数组与对象结构，保护个人模型、已有可见列表和密钥加密格式。遇到重复字段、未知容器或无法安全更新的受管条目时停止写入。`providers.go`、`assets/native-messages.json`、`macos/main.swift` 和 `internal/desktop` 统一状态、提示与辅助说明。`.github/workflows/native.yml` 将升级和配置结构回归纳入双端检查。
+- **生效与边界。** 手动换用新版后，按已启用状态启动、重试或从 Kobashi 打开 WorkBuddy 时复核安装。若更新仍在替换文件，等完成后再重试。新安装布局、配置结构或原生 Responses 协议变化仍可能需要适配，未改动企业权限。见[兼容性记录](NON_CODEX_COMPATIBILITY.md)。
+- **验证。** 本机只读核对 WorkBuddy AI 5.12.3 应用包，模拟国内和国际版的升级、混装、回退、中断、密钥加密及文件保护。完成 28 组 Cocoa 与 WebKit 参考对照，检查深浅主题的安装及配置错误提示。未使用个人登录或用户会话，未实测未来发行版。
+- **本地构建与检查。** Apple Silicon 通过全仓 Go 竞态测试和静态检查、278 项 Cocoa 检查、88 项服务对照及两项配对检查。Windows x64 通过静态检查及交叉编译。`-target all` 从同一份暂存源码生成两个 ZIP，222 项输入的来源摘要为 `47d125ce82f2bf4b173cde1559371b33810a7fb8efa9cc2f3871fc88117432da`，配对及 ZIP 校验通过。Mac 包验证解压后的架构、可执行权限、签名、运行自检及 PDF。Windows 本地验证 PE、资源、ZIP 单成员及 EXE 字节一致性。Windows 原生运行和双端公开发布待工作流验证。
+- **TokenX 对照。** 核对安装发现、能力声明与双目标启动条件，模拟同一产品多副本、锁内切换、不同版本共存及升级不改写文件。未检查 TokenX 当前源码。
 
 ### 2026-12-16 · 3.2.4 客户端更新与协议兼容
 

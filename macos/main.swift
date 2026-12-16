@@ -576,7 +576,16 @@ final class NativeButton: NSButton {
 }
 
 enum BridgeStartupState: Equatable {case waiting, ready, failed}
-enum ProviderLaunchStatus: Equatable {case opening, failed, restartRequired, unsupportedVersion}
+enum ProviderLaunchStatus: Equatable {
+    case opening, failed, restartRequired, unsupportedVersion, workBuddyIssue(String)
+
+    var isFailure: Bool {
+        switch self {
+        case .opening, .restartRequired: return false
+        case .failed, .unsupportedVersion, .workBuddyIssue: return true
+        }
+    }
+}
 
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, NSMenuDelegate {
     var window: NSWindow!
@@ -767,7 +776,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
     func toggleFailureLabel(_ key:String,_ message:String)->String {
         let value=message.lowercased()
-        if (value.contains("no verified") && value.contains("workbuddy")) || value.contains("unsupported installation") {return "Unsupported app"}
+        if value.contains("no verified") && value.contains("workbuddy") {return launchMessages["provider_not_installed"] ?? "App not found · Retry"}
+        if value.contains("unsupported installation") {return "Unsupported app"}
         if value.contains("no_workbuddy_models") || value.contains("no available") && value.contains("model") {return "No models"}
         if value.contains("config") || value.contains("models.json") || value.contains("profile") {return "Config failed"}
         if value.contains("network") || value.contains("timeout") || value.contains("timed out") || value.contains("connection") || value.contains("eof") {return "Network failed"}
@@ -803,7 +813,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         case "pending_restore": return launchMessages["provider_pending_restore"] ?? "Restore pending · Retry"
         case "failed":
             let reason = providerState(key)["reason"] as? String ?? ""
-            if ["catalog_unavailable", "configuration_failed", "storage_failed", "unsupported_version", "install_pending", "not_installed"].contains(reason),
+            if ["catalog_unavailable", "configuration_failed", "storage_failed", "install_pending", "not_installed", "custom_models_unavailable", "model_format"].contains(reason),
                let label = launchMessages["provider_"+reason] { return label }
             return launchMessages["provider_failed"] ?? "Enable failed · Retry"
         default: break
@@ -813,6 +823,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         case .opening: return "Opening…"
         case .failed: return "Open failed"
         case .unsupportedVersion: return launchMessages["provider_unsupported_version"] ?? "Unsupported version"
+        case .workBuddyIssue(let reason): return launchMessages["provider_"+reason] ?? "Open failed"
         case .restartRequired: return "Restart required"
         case nil:
             if phase == "needs_restart" { return launchMessages["provider_needs_restart"] ?? "Restart required" }
@@ -823,10 +834,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         if activePath == "/api/toggle-\(key)" || providerLaunchStatus[key] == .opening { return false }
         if ["pending_restore","failed","needs_restart"].contains(providerPhase(key)) { return true }
         if providerToggleError[key] != nil {return true}
-        return [.failed, .restartRequired, .unsupportedVersion].contains(providerLaunchStatus[key])
+        return providerLaunchStatus[key] != nil
     }
     func providerDetailText(_ key:String)->String {
         if key == "grok", providerLaunchStatus[key] == .unsupportedVersion {return launchMessages["grok_build_unreviewed"] ?? ""}
+        if key == "workbuddy", providerActive(key), case .workBuddyIssue(let reason) = providerLaunchStatus[key] {
+            return launchMessages["provider_detail_workbuddy_"+reason] ?? ""
+        }
         guard let detail=providerState(key)["detail"] as? String,!detail.isEmpty else{return ""}
         return launchMessages["provider_detail_"+detail] ?? ""
     }
@@ -1363,10 +1377,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             self.notice = launchProvider == nil && toggleProviderKey == nil ? error ?? "":""
             if let launchKey {(self.controls[launchKey] as? NativeButton)?.failed=error != nil}
             if let launchProvider,error != nil {
-                let code = value?["error"] as? String
-                let unsupported = (launchProvider == "grok" && code == "grok_build_unreviewed") ||
-                    (launchProvider == "workbuddy" && code == "workbuddy_unsupported_version")
-                self.setProviderLaunchStatus(launchProvider,unsupported ? .unsupportedVersion : .failed,clearAfter:6)
+                let code = value?["error"] as? String ?? ""
+                var failure = ProviderLaunchStatus.failed
+                if launchProvider == "grok" && code == "grok_build_unreviewed" {
+                    failure = .unsupportedVersion
+                } else if launchProvider == "workbuddy",
+                          ["workbuddy_install_pending","workbuddy_not_installed","workbuddy_custom_models_unavailable","workbuddy_model_format"].contains(code) {
+                    failure = .workBuddyIssue(String(code.dropFirst("workbuddy_".count)))
+                }
+                self.setProviderLaunchStatus(launchProvider,failure,clearAfter:6)
             }
             if let key=toggleProviderKey, let error {
                 self.setProviderToggleError(key,self.toggleFailureLabel(key,error))
@@ -1583,7 +1602,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                 providerActive(name)
             button?.alphaValue=busy && activePath=="/api/\(name)/open" ? 0.65:1
             if button?.isEnabled != true {button?.setHover(false)}
-            button?.failed = providerLaunchStatus[name] == .failed || providerLaunchStatus[name] == .unsupportedVersion
+            button?.failed = providerLaunchStatus[name]?.isFailure == true
         }
         for (key, field) in [("startup", "startAtLogin"), ("tray", "closeToTray")] {
             (controls[key] as? NSButton)?.state = settings[field] as? Bool == true ? .on : .off

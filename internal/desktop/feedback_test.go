@@ -69,7 +69,8 @@ func TestProviderStatusOverridesSavedIntent(t *testing.T) {
 		{"failed", "catalog_unavailable", "Catalog failed · Retry", false},
 		{"failed", "configuration_failed", "Config failed · Retry", false},
 		{"failed", "storage_failed", "Save failed · Retry", false},
-		{"failed", "unsupported_version", "Unsupported version", false},
+		{"failed", "custom_models_unavailable", "Models unavailable", false},
+		{"failed", "model_format", "Check models.json", false},
 		{"failed", "install_pending", "Check install · Retry", false},
 		{"failed", "not_installed", "App not found · Retry", false},
 		{"failed", "unknown", "Enable failed · Retry", false},
@@ -102,7 +103,7 @@ func TestProviderFailureDetailUsesOnlyBundledMessages(t *testing.T) {
 
 func TestLaunchNoticesExpireOnIndependentDeadlines(t *testing.T) {
 	now := time.Unix(1000, 0)
-	feedback := launchNotices{1: {"Open failed", now.Add(6 * time.Second)}, 2: {"Restart required", now.Add(10 * time.Second)}}
+	feedback := launchNotices{1: {label: "Open failed", until: now.Add(6 * time.Second)}, 2: {label: "Restart required", until: now.Add(10 * time.Second)}}
 	if feedback.expire(now.Add(5999*time.Millisecond)) || len(feedback) != 2 {
 		t.Fatal("cleared a row early")
 	}

@@ -68,12 +68,13 @@ func (a *App) workBuddyIssue(err error) string {
 	if errors.Is(err, errWorkBuddyUpdating) {
 		return "install_pending"
 	}
-	if errors.Is(err, errWorkBuddyUnsupported) {
-		for _, installation := range a.workbuddyCompatibilitySnapshot() {
-			if installation.Reason == "unsupported_version" {
-				return "unsupported_version"
-			}
-		}
+	if errors.Is(err, errWorkBuddySchema) {
+		return "model_format"
+	}
+	if errors.Is(err, errWorkBuddyCustomModels) {
+		return "custom_models_unavailable"
+	}
+	if errors.Is(err, errWorkBuddyMissing) {
 		return "not_installed"
 	}
 	return ""
@@ -325,8 +326,8 @@ func (a *App) enableProvider(name string, persist bool) error {
 	if err != nil {
 		if name == "workbuddy" {
 			if issue := a.workBuddyIssue(err); issue != "" {
-				// No partial writes to compensate: the transaction either
-				// deferred all changes or only retired the incompatible overlay.
+				// These checks stop before publication. Preserve any existing
+				// owned rows and evidence through an interrupted upgrade.
 				a.mu.Lock()
 				a.state.WorkBuddy = before
 				a.mu.Unlock()

@@ -291,7 +291,7 @@ func TestWindowsToggleFailureStaysOnRowAndDeviceErrorIsVisible(t *testing.T) {
 	w.app = a
 	defer a.Stop()
 	w.client = &http.Client{Transport: previewTransport(func(r *http.Request) (*http.Response, error) {
-		message := "no verified supported WorkBuddy installation or explicit profile"
+		message := "no verified WorkBuddy installation or explicit profile"
 		if r.URL.Path == "/api/start" {
 			message = "Couldn't reach GitHub device login. Check your connection or proxy, or use Paste it instead."
 		}
@@ -307,7 +307,7 @@ func TestWindowsToggleFailureStaysOnRowAndDeviceErrorIsVisible(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("toggle failure request did not finish")
 	}
-	if label, kind := w.bridgeRowState(4); label != "Unsupported app" || kind != "error" || w.notice != "" {
+	if label, kind := w.bridgeRowState(4); label != "App not found · Retry" || kind != "error" || w.notice != "" {
 		t.Fatal("toggle failure was not retained on the WorkBuddy row", label, kind, w.notice)
 	}
 	if proc("IsWindowVisible", w.control(12)) != 0 {
@@ -476,6 +476,8 @@ func TestWindowsProviderActionsAndIndependentLaunchFeedback(t *testing.T) {
 			code, body = 400, `{"error":"desktop_not_found"}`
 		case "/api/grok/open":
 			code, body = 400, `{"error":"grok_build_unreviewed"}`
+		case "/api/workbuddy/open":
+			code, body = 400, `{"error":"workbuddy_install_pending"}`
 		case "/api/cancel-codex":
 			body = `{"providers":{"codex":{"phase":"paused"},"workbuddy":{"phase":"failed","reason":"catalog_unavailable"}}}`
 		case "/api/toggle-workbuddy":
@@ -524,6 +526,15 @@ func TestWindowsProviderActionsAndIndependentLaunchFeedback(t *testing.T) {
 	w.render()
 	if label, _ := w.bridgeRowState(0); label != "Active" {
 		t.Fatal(label)
+	}
+	press(idOpenWorkBuddy, "/api/workbuddy/open")
+	if label, _ := w.bridgeRowState(4); label != "Check install · Retry" || !strings.Contains(w.providerTips[4].hint, "update finish") || !w.bridgeLauncherEnabled(idOpenWorkBuddy) {
+		t.Fatal("temporary installation change must preserve the active bridge and explain retry", label)
+	}
+	w.launches.expire(w.launches[idOpenWorkBuddy].until)
+	w.render()
+	if label, _ := w.bridgeRowState(4); label != "Active" || w.providerTips[4].hint != "" {
+		t.Fatal("stale WorkBuddy launch feedback", label)
 	}
 	w.status["grokEnabled"] = true
 	w.status["grokDesktopLaunchSupported"] = true
@@ -609,7 +620,11 @@ func TestWindowsDeviceTerminalAndPendingPolls(t *testing.T) {
 
 func TestWorkBuddyCompatibilityUsesNativeTooltip(t *testing.T) {
 	w := isolatedPaintWindow(t, 144)
-	w.status["workbuddyCompatibility"] = []any{map[string]any{"edition": "international", "version": "5.13.1", "reason": "unsupported_version"}}
+	w.status["workbuddyEnabled"] = true
+	w.status["workbuddyCompatibility"] = []any{
+		map[string]any{"edition": "international", "version": "5.13.1", "reason": ""},
+		map[string]any{"edition": "domestic", "version": "8.0.0", "reason": "custom_models_unavailable"},
+	}
 	w.render()
 	const getToolCount = 0x400 + 13
 	if w.providerTips[4].handle == 0 || proc("SendMessageW", w.providerTips[4].handle, getToolCount, 0, 0) != 3 {
@@ -617,8 +632,15 @@ func TestWorkBuddyCompatibilityUsesNativeTooltip(t *testing.T) {
 	}
 	var title [256]uint16
 	proc("GetWindowTextW", w.control(idWorkBuddy), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
-	if !strings.Contains(syscall.UTF16ToString(title[:]), "WorkBuddy AI 5.13.1 — Unsupported version") {
-		t.Fatal("missing version in the accessible name")
+	if got := syscall.UTF16ToString(title[:]); !strings.Contains(got, "WorkBuddy 8.0.0 — Custom models unavailable") || strings.Contains(got, "5.13.1") || !w.bridgeLauncherEnabled(idOpenWorkBuddy) {
+		t.Fatal("only the restricted edition should have a warning", got)
+	}
+	w.status["providers"] = map[string]any{"workbuddy": map[string]any{
+		"phase": "failed", "reason": "model_format", "detail": "workbuddy_model_format",
+	}}
+	w.render()
+	if label, _ := w.bridgeRowState(4); label != "Check models.json" || !strings.Contains(w.providerTips[4].hint, "left it unchanged") || w.bridgeLauncherEnabled(idOpenWorkBuddy) {
+		t.Fatal("unrecognized settings must show the file-specific reason and disable launch", label)
 	}
 	w.view = "idle"
 	w.render()

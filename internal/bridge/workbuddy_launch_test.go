@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestWorkBuddySharedProfileCannotBeAuthorizedByOldCopy(t *testing.T) {
+func TestWorkBuddyUpgradeMixedVersionsShareConfiguredProfile(t *testing.T) {
 	home := t.TempDir()
 	journal := &workbuddyConfigJournal{Version: 3, Targets: map[string]workbuddyTargetJournal{
 		workbuddyInternational: {Path: filepath.Join(home, ".workbuddy-ai", "models.json")},
@@ -19,7 +19,7 @@ func TestWorkBuddySharedProfileCannotBeAuthorizedByOldCopy(t *testing.T) {
 	for _, spec := range []struct{ edition, name, version string }{
 		{workbuddyInternational, "WorkBuddyAI", "5.12.3"},
 		{workbuddyInternational, "WorkBuddyAI", "5.13.1"},
-		{workbuddyDomestic, "WorkBuddy", "5.12.3"},
+		{workbuddyDomestic, "WorkBuddy", "97.4.0"},
 	} {
 		root := t.TempDir()
 		windowsRoots[spec.edition] = append(windowsRoots[spec.edition], root)
@@ -43,16 +43,19 @@ func TestWorkBuddySharedProfileCannotBeAuthorizedByOldCopy(t *testing.T) {
 		if strings.Contains(path, "WorkBuddy AI.app") {
 			return `{"CFBundleIdentifier":"com.workbuddy.workbuddy-ai","CFBundleExecutable":"Electron","CFBundleShortVersionString":"5.12.3"}`, nil
 		}
-		return `{"CFBundleIdentifier":"com.tencent.workbuddy.mac","CFBundleExecutable":"Electron","CFBundleShortVersionString":"5.12.3"}`, nil
+		return `{"CFBundleIdentifier":"com.tencent.workbuddy.mac","CFBundleExecutable":"Electron","CFBundleShortVersionString":"97.4.0"}`, nil
 	}}
 	for platform, installs := range map[string][]workbuddyInstall{
 		"mac": mac.macWorkBuddyInstalls(t.Context()), "windows": windowsWorkBuddyInstalls(windowsRoots),
 	} {
 		rows := workbuddyProfileCapabilities(installs, journal, home, "")
-		if len(rows) != 3 || rows[0].CanLaunch || rows[0].CanConfigure || !rows[0].CanRestore ||
-			rows[1].CanLaunch || rows[1].CanConfigure || rows[1].Reason != "unsupported_version" ||
-			!rows[2].CanLaunch || !rows[2].CanConfigure {
-			t.Errorf("%s shared profile permitted an unverified upgrade or blocked the independent edition: %+v", platform, rows)
+		if len(rows) != 3 || rows[0].Version != "5.12.3" || rows[1].Version != "5.13.1" || rows[2].Version != "97.4.0" {
+			t.Fatalf("%s lost an installed version: %+v", platform, rows)
+		}
+		for _, row := range rows {
+			if !row.CanLaunch || !row.CanConfigure || !row.CanRestore || row.Reason != "" {
+				t.Errorf("%s blocked a healthy configured installation: %+v", platform, row)
+			}
 		}
 	}
 	// An inactive installation with only a launcher and an obsolete record
@@ -62,7 +65,7 @@ func TestWorkBuddySharedProfileCannotBeAuthorizedByOldCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := workbuddyProfileCapabilities(windowsWorkBuddyInstalls(windowsRoots), journal, home, "")
-	if !rows[0].CanConfigure || !rows[0].CanLaunch {
+	if !rows[0].CanConfigure || !rows[0].CanLaunch || rows[1].CanConfigure || rows[1].CanLaunch {
 		t.Fatal("an obsolete activation record disabled the verified installation")
 	}
 }
@@ -78,6 +81,12 @@ func configuredMacWorkBuddy(l *desktopLauncher, edition string) func(context.Con
 	}
 }
 
+func workbuddyRunningInfo(root, executable, version string) string {
+	return `"LSBundlePath"="` + root + `"
+"CFBundleExecutablePath"="` + root + `/Contents/MacOS/` + executable + `"
+"CFBundleShortVersionString"="` + version + `"`
+}
+
 func TestWorkBuddyMacLauncherUsesVerifiedInternationalBundleIdentity(t *testing.T) {
 	var opened bool
 	launcher := &desktopLauncher{
@@ -90,10 +99,10 @@ func TestWorkBuddyMacLauncherUsesVerifiedInternationalBundleIdentity(t *testing.
 		Run: func(_ context.Context, file string, args, _ []string) (string, error) {
 			switch file {
 			case "/usr/bin/plutil":
-				return `{"CFBundleIdentifier":"com.workbuddy.workbuddy-ai","CFBundleExecutable":"Electron","CFBundleShortVersionString":"5.12.3"}`, nil
+				return `{"CFBundleIdentifier":"com.workbuddy.workbuddy-ai","CFBundleExecutable":"Electron","CFBundleShortVersionString":"17.2.0 (Build 234)","CFBundleVersion":"234"}`, nil
 			case "/usr/bin/lsappinfo":
 				if args[0] == "info" {
-					return `"LSBundlePath"="/Applications/WorkBuddy AI.app"`, nil
+					return workbuddyRunningInfo("/Applications/WorkBuddy AI.app", "Electron", "17.2.0 (Build 234)"), nil
 				}
 				return "ASN:0x0-0x123:", nil
 			case "/usr/bin/open":
@@ -126,7 +135,7 @@ func TestWorkBuddyMacLauncherSupportsVerifiedDomesticBundleIdentity(t *testing.T
 		Run: func(_ context.Context, file string, args, _ []string) (string, error) {
 			switch file {
 			case "/usr/bin/plutil":
-				return `{"CFBundleIdentifier":"com.tencent.workbuddy.mac","CFBundleExecutable":"Electron","CFBundleShortVersionString":"5.12.3"}`, nil
+				return `{"CFBundleIdentifier":"com.tencent.workbuddy.mac","CFBundleExecutable":"Electron","CFBundleVersion":"18402"}`, nil
 			case "/usr/bin/lsappinfo":
 				return "", nil
 			case "/usr/bin/open":
@@ -145,7 +154,10 @@ func TestWorkBuddyMacLauncherSupportsVerifiedDomesticBundleIdentity(t *testing.T
 		launcher.Run = func(_ context.Context, file string, args, _ []string) (string, error) {
 			if file == "/usr/bin/lsappinfo" {
 				if args[0] == "info" {
-					return `"LSBundlePath"="/Applications/WorkBuddy.app"`, nil
+					return `"LSBundlePath"="/Applications/WorkBuddy.app"
+"CFBundleExecutablePath"="/Applications/WorkBuddy.app/Contents/MacOS/Electron"
+"CFBundleShortVersionString"=[ NULL ]
+"CFBundleVersion"="18402"`, nil
 				}
 				return "ASN:0x0-0x456:", nil
 			}
@@ -159,24 +171,93 @@ func TestWorkBuddyMacLauncherSupportsVerifiedDomesticBundleIdentity(t *testing.T
 	}
 }
 
+func TestWorkBuddyUpgradeMacLaunchSnapshot(t *testing.T) {
+	const root = "/Applications/WorkBuddy AI.app"
+	const initial = `{"CFBundleIdentifier":"com.workbuddy.workbuddy-ai","CFBundleExecutable":"Electron","CFBundleShortVersionString":"9.0.1","CFBundleVersion":"9080"}`
+	for _, tc := range []struct{ name, replacement, running string }{
+		{"version changed", strings.Replace(initial, "9.0.1", "10.0.0", 1), ""},
+		{"build changed", strings.Replace(initial, "9080", "9081", 1), ""},
+		{"bundle changed", strings.Replace(initial, "com.workbuddy.workbuddy-ai", "com.tencent.workbuddy.mac", 1), ""},
+		{"executable changed", strings.Replace(initial, "Electron", "Other", 1), ""},
+		{"metadata missing", "{}", ""},
+		{"old process", initial, workbuddyRunningInfo(root, "Electron", "8.0.1")},
+		{"old build", initial, workbuddyRunningInfo(root, "Electron", "9.0.1") + "\n" + `"CFBundleVersion"="9079"`},
+		{"other copy", initial, workbuddyRunningInfo("/isolated/Applications/WorkBuddy AI.app", "Electron", "9.0.1")},
+		{"wrong process", initial, workbuddyRunningInfo(root, "Other", "9.0.1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := initial
+			l := &desktopLauncher{Platform: "darwin", Home: "/isolated", pending: map[string]*launchOperation{},
+				Exists: func(path string) bool { return strings.HasPrefix(path, root+"/Contents/") },
+				Run: func(_ context.Context, file string, args, _ []string) (string, error) {
+					switch file {
+					case "/usr/bin/plutil":
+						return current, nil
+					case "/usr/bin/lsappinfo":
+						current = tc.replacement
+						if args[0] == "info" {
+							return tc.running, nil
+						}
+						if tc.running != "" {
+							return "ASN:0x0-0x123:", nil
+						}
+						return "", nil
+					}
+					t.Fatalf("unverified installation was opened with %q", file)
+					return "", nil
+				},
+			}
+			l.WorkBuddyCandidates = configuredMacWorkBuddy(l, workbuddyInternational)
+			if _, err := l.open(t.Context(), "workbuddy"); err == nil || err.Error() != "workbuddy_install_pending" {
+				t.Fatalf("unexpected state after in-flight update: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkBuddyUpgradeLaunchRequiresConfiguredTarget(t *testing.T) {
+	for _, platform := range []string{"darwin", "windows"} {
+		for reason, want := range map[string]string{
+			"custom_models_unavailable": "workbuddy_custom_models_unavailable",
+			"not_verified":              "workbuddy_install_pending",
+			"not_configured":            "desktop_not_found",
+			"explicit_profile":          "desktop_not_found",
+		} {
+			l := &desktopLauncher{
+				Platform: platform, pending: map[string]*launchOperation{},
+				WorkBuddyCandidates: func(context.Context) ([]workbuddyInstall, error) {
+					return []workbuddyInstall{{Edition: workbuddyDomestic, Reason: reason, Version: "9.9.9", Root: "ignored", CanRestore: true}}, nil
+				},
+				Run: func(context.Context, string, []string, []string) (string, error) {
+					t.Fatal("non-launchable target reached the operating system")
+					return "", nil
+				},
+			}
+			if _, err := l.open(t.Context(), "workbuddy"); err == nil || err.Error() != want {
+				t.Errorf("%s %s: got %v, want %s", platform, reason, err, want)
+			}
+		}
+	}
+}
+
 func TestWorkBuddyWindowsLauncherUsesBoundedKnownExecutableScript(t *testing.T) {
 	launcher := &desktopLauncher{
 		Platform: "windows",
 		WorkBuddyCandidates: func(context.Context) ([]workbuddyInstall, error) {
 			return []workbuddyInstall{
-				{Edition: workbuddyDomestic, Root: "D:/Reviewed", Version: workbuddyReviewedVersion, CanLaunch: true},
-				{Edition: workbuddyInternational, Root: "D:/Unconfigured", Version: workbuddyReviewedVersion},
+				{Edition: workbuddyDomestic, Root: "D:/Configured", Version: "20.4.0", CanLaunch: true},
+				{Edition: workbuddyInternational, Root: "D:/Unconfigured", Version: "5.12.3"},
 			}, nil
 		},
 		Run: func(_ context.Context, file string, args, env []string) (string, error) {
-			if !contains(env, `KOBASHI_WORKBUDDY_TARGETS={"domestic":["D:/Reviewed"]}`) {
+			if !contains(env, `KOBASHI_WORKBUDDY_TARGETS={"domestic":[{"root":"D:/Configured","version":"20.4.0"}]}`) {
 				t.Fatal("unconfigured edition was included or the alternate drive disappeared")
 			}
 			if file != "powershell.exe" || len(args) < 5 {
 				t.Fatalf("unexpected Windows launcher: %s %#v", file, args)
 			}
 			script := args[len(args)-1]
-			for _, required := range []string{"WorkBuddyAI.exe", "WorkBuddyAI-app.exe", "WorkBuddy.exe", "WorkBuddy-app.exe", "KOBASHI_WORKBUDDY_TARGETS", "activation.record", "WB-ACTIVATION-1", "healthy", "5.12.3", "PlainInstallItem", "ReparsePoint", "GetTopWindow", "SetForegroundWindow", "GetForegroundWindow", "launch_failed"} {
+			for _, required := range []string{"WorkBuddyAI.exe", "WorkBuddyAI-app.exe", "WorkBuddy.exe", "WorkBuddy-app.exe", "KOBASHI_WORKBUDDY_TARGETS", "activation.record", "WB-ACTIVATION-1", "healthy", workbuddyVersionText.String(), "PlainInstallItem", "ReparsePoint", "GetTopWindow", "SetForegroundWindow", "GetForegroundWindow", "launch_failed"} {
 				if !strings.Contains(script, required) {
 					t.Fatalf("Windows launcher missing %s", required)
 				}
@@ -184,7 +265,7 @@ func TestWorkBuddyWindowsLauncherUsesBoundedKnownExecutableScript(t *testing.T) 
 			if strings.Contains(script, "Stop-Process") || strings.Contains(script, "taskkill") {
 				t.Fatal("Windows launcher can stop the user's WorkBuddy")
 			}
-			for _, check := range []string{"-cne 'healthy'", "-cne 'WB-ACTIVATION-1'", "ReviewedWorkBuddyApp $selected.App.Spec $selected.App.Root", "ReviewedWorkBuddyApp $candidate.Spec $candidate.Root"} {
+			for _, check := range []string{"-cne 'healthy'", "-cne 'WB-ACTIVATION-1'", "ActiveWorkBuddyApp $selected.App.Spec $selected.App.Target", "ActiveWorkBuddyApp $candidate.Spec $candidate.Target", "workbuddy_install_pending"} {
 				if !strings.Contains(script, check) {
 					t.Errorf("Windows launcher did not revalidate the active version: %s", check)
 				}
@@ -211,7 +292,7 @@ func TestWorkBuddyMixedInstallAndRunningUnverifiedCopy(t *testing.T) {
 				return `{"CFBundleIdentifier":"com.tencent.workbuddy.mac","CFBundleExecutable":"Electron","CFBundleShortVersionString":"5.12.3"}`, nil
 			case "/usr/bin/lsappinfo":
 				if args[0] == "info" {
-					return `"LSBundlePath"="/Applications/WorkBuddy.app"`, nil
+					return workbuddyRunningInfo("/Applications/WorkBuddy.app", "Electron", "5.12.3"), nil
 				}
 				if args[len(args)-1] != "com.tencent.workbuddy.mac" {
 					t.Fatal("running unconfigured edition queried")
@@ -242,7 +323,7 @@ func TestWorkBuddyCompatibilitySnapshotDoesNotPublishPaths(t *testing.T) {
 	journal := &workbuddyConfigJournal{Version: 3, Targets: map[string]workbuddyTargetJournal{workbuddyDomestic: {Path: filepath.Join(home, ".workbuddy", "models.json")}}}
 	a.setWorkBuddyCompatibility(installs, journal)
 	first := a.workbuddyCompatibilitySnapshot()
-	if len(first) != 2 || first[0].Reason != "unsupported_version" || first[0].CanConfigure || first[0].CanLaunch || !first[0].CanRestore || !first[1].CanConfigure || first[1].CanLaunch {
+	if len(first) != 2 || first[0].Reason != "" || !first[0].CanConfigure || !first[0].CanLaunch || !first[0].CanRestore || !first[1].CanConfigure || first[1].CanLaunch {
 		t.Fatal(first)
 	}
 	first[0].Version = "edited"

@@ -2,10 +2,16 @@ package bridge
 
 import (
 	"encoding/binary"
+	"os"
 	"strings"
 	"syscall"
 	"unsafe"
 )
+
+func workbuddyPlainWindowsItem(info os.FileInfo) bool {
+	data, ok := info.Sys().(*syscall.Win32FileAttributeData)
+	return ok && data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
 
 var workbuddyRegEnumKey = advapi.NewProc("RegEnumKeyExW")
 var workbuddyExpandEnvironment = kernel.NewProc("ExpandEnvironmentStringsW")

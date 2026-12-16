@@ -41,9 +41,9 @@ final class VisualNative: AppDelegate {
         providerLaunchStatus.removeAll()
         providerToggleError.removeAll()
         if view=="connected-launch-error" {providerLaunchStatus["claude"] = .failed}
-        if view=="connected-toggle-error" {providerToggleError["workbuddy"] = "Unsupported app"}
+        if view=="connected-toggle-error" {providerToggleError["workbuddy"] = "App not found · Retry"}
         if view=="client-update" {
-            status["providers"] = ["grok":["phase":"active"],"workbuddy":["phase":"failed","reason":"unsupported_version"]]
+            status["providers"] = ["grok":["phase":"active"],"workbuddy":["phase":"failed","reason":"model_format","detail":"workbuddy_model_format"]]
             providerLaunchStatus["grok"] = .unsupportedVersion
         }
         if view=="provider-phases" {

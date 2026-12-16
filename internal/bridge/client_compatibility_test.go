@@ -21,7 +21,7 @@ func TestReviewedClientContracts(t *testing.T) {
 				t.Fatal("unexpected client restriction", row.Product)
 			}
 		case "WorkBuddy", "WorkBuddy AI":
-			if !row.Configure || !row.Launch || row.Version != "5.12.3" || !strings.Contains(windowsWorkBuddyOpen, "-ne '"+row.Version+"'") || !workbuddyIdentity("", "", row.Version, true).CanConfigure {
+			if !row.Configure || !row.Launch || row.Version != "" || strings.Contains(windowsWorkBuddyOpen, "5.12.3") || !workbuddyIdentity("", "", "27.1.5.82", true).CanConfigure {
 				t.Fatalf("mismatched configuration and launcher contracts for %s", row.Product)
 			}
 		case "Gemini CLI":

@@ -92,7 +92,7 @@ func (p providerState) label() (string, string) {
 		return launchMessages["provider_"+p.phase], "error"
 	case "failed":
 		switch p.reason {
-		case "catalog_unavailable", "configuration_failed", "storage_failed", "unsupported_version", "install_pending", "not_installed":
+		case "catalog_unavailable", "configuration_failed", "storage_failed", "install_pending", "not_installed", "custom_models_unavailable", "model_format":
 			return launchMessages["provider_"+p.reason], "error"
 		}
 	}
@@ -107,8 +107,8 @@ func (p providerState) detailLabel() string {
 }
 
 type launchNotice struct {
-	label string
-	until time.Time
+	label, detail string
+	until         time.Time
 }
 
 type launchNotices map[int]launchNotice

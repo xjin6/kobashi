@@ -39,7 +39,7 @@ jobs:
       - name: Verify client upgrades and protocol revisions
         run: >-
           go test -count=1 -v -run
-          '^Test(ReviewedClientContracts|WindowsCodexCatalogPrefersInstalledCLIOverUpdatedCache|CodexCatalogSkipsBrokenUpgradeCandidates|CodexUpgradeProcessIdentification|CodexStoreUpdateBetweenDiscoveryAndActivation|ClaudeGetModelMatchesPublishedCatalog|ClaudeHostedSearchDirectToolRevisions|ClaudeRepeatedBetaHeadersOnMessagesOnly|AntigravityGenAIEndpointVersions|AntigravityStableGenAIBoundaries|WorkBuddySharedProfileCannotBeAuthorizedByOldCopy|WorkBuddyUpgrade.*|MacGrokBuildRejectsUnreviewedIdentities|WindowsGrokBuild.*|GeminiCLIVersionedGenAIShapes)$'
+          '^Test(ReviewedClientContracts|WindowsCodexCatalogPrefersInstalledCLIOverUpdatedCache|CodexCatalogSkipsBrokenUpgradeCandidates|CodexUpgradeProcessIdentification|CodexStoreUpdateBetweenDiscoveryAndActivation|ClaudeGetModelMatchesPublishedCatalog|ClaudeHostedSearchDirectToolRevisions|ClaudeRepeatedBetaHeadersOnMessagesOnly|AntigravityGenAIEndpointVersions|AntigravityStableGenAIBoundaries|WorkBuddyUpgrade.*|WorkBuddySchema.*|MacGrokBuildRejectsUnreviewedIdentities|WindowsGrokBuild.*|GeminiCLIVersionedGenAIShapes)$'
           ./internal/bridge
       - name: Test shared core and platform code
         env:

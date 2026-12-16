@@ -2,7 +2,7 @@
 
 覆盖 Apple Silicon macOS 和 Windows x64。工作约定见 [AGENTS.md](../AGENTS.md)，能力和发布历史见 [FEATURE_UPDATES.md](FEATURE_UPDATES.md)。
 
-## 2026-12-16 · 3.2.4 客户端升级核对
+## 2026-12-16 · 3.2.5 客户端升级核对
 
 版本号变化和接口变化是两种不同的风险。下表中的“无固定版本”只说明 Kobashi 不按客户端的版本数字拒绝接入。安装身份、配置结构、网关协议、工具定义和账号权限仍须匹配。
 
@@ -10,17 +10,21 @@
 | --- | --- | --- |
 | Codex | 否 | 维持 3.1.3 配置注入和恢复。Windows 优先读 Programs 安装的 CLI，缺失或目录不可用时按顺序尝试其他候选。Store 在启动中换路径时复核相同应用 ID。目录更新后须完整重开客户端才能刷新 picker |
 | Claude Code、Claude Desktop | 否 | 继续使用 Messages 接口，模型详情只匹配各自可见的模型 ID。合并重复的 `anthropic-beta` 头。托管搜索额外兼容明确使用 `allowed_callers: ["direct"]` 的 `web_search_20260209` 和 `web_search_20260318`。动态过滤、代码执行和未知搜索格式不会强制转换 |
-| WorkBuddy、WorkBuddy AI | 两端自动接入限定 5.12.3 | 启用、启动恢复和从 Kobashi 打开时重新识别。安装切换中保留旧内容，完成后点重试。确认升级到未核验版本时只撤回该产品可证明归属的条目。另一产品可独立使用。外部编辑冲突时保留现场。显式目录仍是单目标配置，不授予自动启动资格 |
+| WorkBuddy、WorkBuddy AI | 否 | 启用、启动恢复和从 Kobashi 打开时重新识别。安装切换中保留旧内容，完成后点重试。升级、降级和两版版本号不同均可接入。显式目录只选一个配置目标，启动仍需核验安装 |
 | Antigravity | 否 | 支持 GenAI `v1beta` 与 `v1` 的列表、详情、令牌估算、生成和流式生成。`/v1/models` 使用本地 Bearer 时返回 OpenAI 列表，仅传本地 Google API key 头时返回 GenAI 列表。受管配置变更后按提示手动重开受管窗口 |
 | Grok | macOS 原生 Grok.app 和 Windows Grok Build 无固定版本 | 保留应用身份及受管目录核验。Windows 已有受管进程暂时没有窗口时有界等待，不重复打开 |
 | macOS Grok Build | 3.33.38 和已审查的 commit | 仍优先使用原生 Grok.app。签名、品牌通过但版本或 commit 未经核验时，启动图标提示版本不支持，网关仍可用。更新中程序文件被替换时本次启动停止，需重新点击核验 |
 | 独立 Gemini CLI | 专用搜索限 0.73.0 | 此限制仅用于识别特定的 `google_web_search` 辅助请求，普通 GenAI 对话与读文件不按该版本号拦截 |
 
-**验证范围。** 新旧版本切换、混装、工具请求和模型路由使用临时目录及模拟上游。另在本机用官方 Codex 程序副本检查内置目录、原生登录和模拟推理，用已签名 Grok Build 3.33.38 的解析器离线读取测试配置。没有用个人配置、真实账号或未来客户端实测。下文 2026-12-13 的真实客户端记录保留原有验证范围。
+**WorkBuddy 更新。** 3.2.5 取消了 3.2.4 只允许 5.12.3 的规则。Windows 依照健康的激活记录定位该产品当前运行文件，macOS 核对应用标识与可执行文件。版本和构建信息用于定位、展示及识别更新过程中的切换。两端均在持锁后复核安装，在启动前再次确认所选目标。客户端已加密密钥或调整 JSON 排版时，若模型内容和可见列表不变，Kobashi 保留文件原样。
+
+**兼容边界。** 可选的应用清单如果明确关闭 `CustomModelsJSON` 或指向其他配置目录，暂停该产品的自动接入。同产品的多个副本共用一个目录，另一产品独立判断。缺少可选清单仍可识别安装。无法识别的 `models.json` 结构会中止整次双目录写入。现有清单没有原生 Responses 协议能力标志，无法预先判断未来的工具、附件或流式响应是否有变化。企业权限仍由客户端决定。
+
+**验证范围。** 3.2.5 在本机只读检查 WorkBuddy AI 5.12.3 应用包，其他版本的切换、混装、回退和异常配置使用隔离样例。3.2.4 在本机用官方 Codex 程序副本检查内置目录、原生登录和模拟推理，用已签名 Grok Build 3.33.38 的解析器离线读取测试配置。没有用个人配置、真实账号或未来客户端实测。下文 2026-12-13 的真实客户端记录保留原有验证范围。
 
 协议参考包括 [Anthropic Models](https://platform.claude.com/docs/en/api/models/retrieve)、[Web search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)、Google GenAI [v1](https://generativelanguage.googleapis.com/$discovery/rest?version=v1) 和 [v1beta](https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta)。版本和能力对照见[客户端清单](../internal/bridge/client_compatibility.go)。
 
-## 2026-12-15 源码核对
+## 2026-12-15 源码核对（历史记录，WorkBuddy 版本限制已由 3.2.5 取消）
 
 [客户端兼容清单](../internal/bridge/client_compatibility.go)列出客户端、平台、适用版本、检测依据、配置和启动权限、工具与搜索路径，以及上次真实客户端验收的范围。[兼容检查](../internal/bridge/client_compatibility_test.go)另行对照两个 Grok 配置和各客户端入口。下方 3.1.3 的实测记录保留原日期。本次使用隔离回归样例，未重新验证真实账号或桌面会话。
 
@@ -58,6 +62,6 @@ Antigravity 的输入框已经把 PDF 作为 `application/pdf` 发给了 Kobashi
 - **工具和账号。** 客户端本机工具仍由客户端执行。只有适配了对应接口且账号有权限时，托管搜索才可用。`countTokens` 为本地估算。Google 登录关联的 Voice、插件和 Marketplace、Grok Voice/Imagine、WorkBuddy 企业自定义模型策略，以及 Grok Build 的 private-inference 权限，均由原服务控制。WorkBuddy 的 Chat-only 模型需要客户端重放会话内容，无法仅凭其他服务的 `previous_response_id` 取回旧会话。
 - **Windows 真机。** 本轮在 Apple Silicon 执行了共享核心竞态测试、Cocoa 隔离检查、系统 PDF 解码和表中的客户端验证。Windows 端完成共享源码与 Win32/WinRT 适配检查、x64 交叉编译和静态检查。实际 Windows 桌面及 WinRT PDF 的运行结果仍待 Windows 主机复核。
 - **其他桌面验收。** 已装的 Claude Desktop 18.35363.2 即使使用临时用户目录，其凭据后端仍会访问当前用户的 macOS 钥匙串，主输入框的隔离验收需要单独的测试登录用户。本机安装的是国际版 WorkBuddy AI，国内 5.12.3 只有配置和协议测试覆盖。Grok Build 的桌面验证止于托管实例的启动与复用。商业上游的推理表现和账号权益未在这轮测试中测量。
-- **未来 WorkBuddy 版本。** 自动配置仍限定经过完整合同验收的 5.12.3。Windows 国内版 5.13.1 的现有反馈覆盖显式 override、模型热加载和普通对话，尚未覆盖工具、图片、PDF、encrypted reasoning、并行调用、SSE 中断、加密 key、锁和恢复，因此继续使用显式单目标 opt-in。Windows 的受支持 5.12.3 可通过经过 activation/runtime/reparse 校验的卸载注册表路径发现。
+- **WorkBuddy 实测范围。** 早期 Windows 国内版 5.13.1 的反馈覆盖显式目录、模型热加载和普通对话，尚未完整实测工具、图片、PDF、加密推理、并行调用、SSE 中断、密钥加密、锁和恢复。自 3.2.5 起该版也可自动发现，无需为版本号指定目录。其他本地盘的注册表候选与默认安装目录采用相同的激活记录、运行文件和路径核验。
 
 接口实现与可复核的回归样本见 [网关源码与测试](../internal/bridge)、[系统 PDF 解码器](../internal/pdfinput)、[双页 PDF 样本](../internal/bridge/testdata/document-two-pages.pdf) 和 [打包验证](../cmd/build/verify.go)。

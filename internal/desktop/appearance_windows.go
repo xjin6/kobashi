@@ -518,7 +518,9 @@ func bridgeToggleIndex(path string) int {
 func bridgeToggleFailureLabel(enabled bool, message string) string {
 	value := strings.ToLower(message)
 	switch {
-	case strings.Contains(value, "no verified") && strings.Contains(value, "workbuddy"), strings.Contains(value, "unsupported installation"):
+	case strings.Contains(value, "no verified") && strings.Contains(value, "workbuddy"):
+		return launchMessages["provider_not_installed"]
+	case strings.Contains(value, "unsupported installation"):
 		return "Unsupported app"
 	case strings.Contains(value, "no_workbuddy_models"), strings.Contains(value, "no available") && strings.Contains(value, "model"):
 		return "No models"
@@ -590,9 +592,10 @@ func (w *Window) syncBridgeAccessibility() {
 		id := ids[i]
 		detail := ""
 		if w.view == "connected" {
-			detail = provider(w.status, row.field).detailLabel()
-			if id == idGrok && label == launchMessages["provider_unsupported_version"] {
-				detail = launchMessages["grok_build_unreviewed"]
+			state := provider(w.status, row.field)
+			detail = state.detailLabel()
+			if notice, ok := w.launches[row.openID]; ok && state.active() && notice.detail != "" {
+				detail = notice.detail
 			}
 		}
 		hint := detail

@@ -97,7 +97,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           dashboardNotice('claude-launch-feedback');
           \(view=="token-error" ? "document.getElementById('token-input').value='example';tokenFail('invalid_token');document.getElementById('token-input').setSelectionRange(0,0);document.getElementById('token-input').blur();" : "")
           \(view=="connected-launch-error" ? "document.getElementById('claude-launch').classList.add('launch-error');document.getElementById('claude-text').textContent='Open failed';document.getElementById('claude-dot').className='dot dot-error';" : "")
-          \(view=="connected-toggle-error" ? "document.getElementById('workbuddy-text').textContent='Unsupported app';document.getElementById('workbuddy-text').style.color='var(--disconnect-color)';document.getElementById('workbuddy-dot').className='dot dot-error';" : "")
+          \(view=="connected-toggle-error" ? "document.getElementById('workbuddy-text').textContent='App not found · Retry';document.getElementById('workbuddy-text').style.color='var(--disconnect-color)';document.getElementById('workbuddy-dot').className='dot dot-error';" : "")
           // The legacy HTML predates recovery actions. Add them only to this
           // offline fixture, in the same viewport as the native controls.
           document.querySelectorAll('.recovery-preview').forEach(e=>e.remove());
@@ -129,9 +129,9 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
           if ('\(view)'==='client-update') {
             setToggle('grok',true);
             document.getElementById('grok-launch').classList.add('launch-error');
-            for (const key of ['grok','workbuddy']) {
+            for (const [key,value] of [['grok','Unsupported version'],['workbuddy','Check models.json']]) {
               const label=document.getElementById(key+'-text');
-              label.textContent='Unsupported version';
+              label.textContent=value;
               label.style.color='var(--disconnect-color)';
               document.getElementById(key+'-dot').className='dot dot-error';
             }
